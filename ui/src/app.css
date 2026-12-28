@@ -1,0 +1,9 @@
+/* Minimal base styles; the ride UI brings its own (implementation-plan §11). */
+:root {
+  color-scheme: light dark;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+}

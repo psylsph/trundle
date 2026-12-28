@@ -1,0 +1,9 @@
+[package]
+name = "ride-record"
+version.workspace = true
+edition.workspace = true
+description = "Ride log, crash recovery and FIT export for local-ride"
+
+[dependencies]
+serde.workspace = true
+thiserror.workspace = true

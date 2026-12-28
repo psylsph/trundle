@@ -1,0 +1,195 @@
+# FTMS test vectors for ride-trainer::ftms (implementation-plan §3, §4.2).
+# Byte layout verified against the Bluetooth SIG Fitness Machine Service spec
+# (Tables 4.10, 4.15, 4.20, 4.23, 4.24, 4.26) — see byte-layout.md.
+#
+# Conventions:
+#   * All multi-byte values little endian.
+#   * Indoor Bike Data flags: bit 0 ("More Data") inverted — 0 =
+#     Instantaneous Speed present; bits 1-12 normal — 1 = field present
+#     (spec Table 4.10; the only inverted bit is bit 0).
+#   * Vector sources are named in `note`. Vectors marked
+#     `verify = "spike-a"` must be re-checked against a real KICKR CORE.
+
+# --- Control Point writes -------------------------------------------------
+
+[[control]]
+name = "Request Control"
+write = "00"
+
+[[control]]
+name = "Reset"
+write = "01"
+
+[[control]]
+name = "Start or Resume"
+write = "07"
+
+[[control]]
+name = "Stop"
+write = "08 01"
+
+[[control]]
+name = "Pause"
+write = "08 02"
+
+# --- Set Indoor Bike Simulation Parameters (0x11) ------------------------
+
+[[simulation]]
+name = "build plan §4 example: 3.5% climb, no wind, Crr 0.005, Cw 0.39"
+write = "11 00 00 5E 01 32 27"
+wind_mps = 0.0
+grade_pct = 3.5
+crr = 0.005
+cw = 0.39
+note = "verified against spec Table 4.20; build plan example is correct"
+
+[[simulation]]
+name = "5.00% climb, no wind, Crr 0.0040, Cw 0.51"
+write = "11 00 00 F4 01 28 33"
+wind_mps = 0.0
+grade_pct = 5.0
+crr = 0.004
+cw = 0.51
+note = "opulion.dev vector, derived from spec Table 4.20"
+
+[[simulation]]
+name = "2.5 m/s headwind on 3% descent, Crr 0.0040, Cw 0.51"
+write = "11 C4 09 D4 FE 28 33"
+wind_mps = 2.5
+grade_pct = -3.0
+crr = 0.004
+cw = 0.51
+note = "opulion.dev vector; grade -300 = 0xFED4 low byte first"
+
+[[simulation]]
+name = "sweep low point: -5%, no wind, Crr 0.005, Cw 0.39"
+write = "11 00 00 0C FE 32 27"
+wind_mps = 0.0
+grade_pct = -5.0
+crr = 0.005
+cw = 0.39
+note = "spike A sweep start; -500 = 0xFE0C, low byte first"
+verify = "spike-a"
+
+[[simulation]]
+name = "sweep high point: +10%, no wind, Crr 0.005, Cw 0.39"
+write = "11 00 00 E8 03 32 27"
+wind_mps = 0.0
+grade_pct = 10.0
+crr = 0.005
+cw = 0.39
+note = "spike A sweep end; 1000 = 0x03E8, low byte first"
+verify = "spike-a"
+
+# --- Control Point responses (indications) ------------------------------
+
+[[response]]
+name = "Request Control success"
+bytes = "80 00 01"
+request_op = 0
+result = "Success"
+
+[[response]]
+name = "Start success"
+bytes = "80 07 01"
+request_op = 7
+result = "Success"
+
+[[response]]
+name = "Simulation parameters success"
+bytes = "80 11 01"
+request_op = 17
+result = "Success"
+
+[[response]]
+name = "Stop success"
+bytes = "80 08 01"
+request_op = 8
+result = "Success"
+
+[[response]]
+name = "Control Not Permitted (another app holds control)"
+bytes = "80 05 05"
+request_op = 5
+result = "ControlNotPermitted"
+
+[[response]]
+name = "Operation Failed (Start while already started)"
+bytes = "80 07 04"
+request_op = 7
+result = "OperationFailed"
+
+[[response]]
+name = "Invalid Parameter"
+bytes = "80 11 03"
+request_op = 17
+result = "InvalidParameter"
+
+[[response]]
+name = "Op Code Not Supported"
+bytes = "80 13 02"
+request_op = 19
+result = "OpCodeNotSupported"
+
+# --- Indoor Bike Data (0x2AD2) -------------------------------------------
+# Flags 0x0000 = speed only (bit 0 = 0 → speed present, all else absent).
+# Flags 0x0044 = speed + instantaneous cadence + instantaneous power.
+# Flags 0x0A44 = speed + cadence + power + heart rate + elapsed time.
+
+[[bike_data]]
+name = "speed only: 10.00 km/h (flags 0x0000)"
+bytes = "00 00 E8 03"
+speed_kmh = 10.0
+
+[[bike_data]]
+name = "speed 30.00 km/h + cadence 90 rpm + power 250 W (flags 0x0044)"
+bytes = "44 00 B8 0B B4 00 FA 00"
+speed_kmh = 30.0
+cadence_rpm = 90.0
+power_w = 250
+note = "decodes cleanly once bit 2 is read per Table 4.10 (1 = present); the old 'trailing bytes' story came from wrongly inverting bit 2"
+verify = "spike-a"
+
+[[bike_data]]
+name = "standing start: speed 0.00 km/h, cadence 0, power 0 (flags 0x0044)"
+bytes = "44 00 00 00 00 00 00 00"
+speed_kmh = 0.0
+cadence_rpm = 0.0
+power_w = 0
+
+[[bike_data]]
+name = "rich frame (flags 0x0A44): speed + cadence + power + heart rate + elapsed time"
+bytes = "44 0A B8 0B B4 00 FA 00 55 D2 04"
+speed_kmh = 30.0
+cadence_rpm = 90.0
+power_w = 250
+heart_rate_bpm = 85
+elapsed_time_s = 1234
+verify = "spike-a"
+
+[[bike_data]]
+name = "flags 0x0044 but the power field is truncated"
+bytes = "44 00 B8 0B B4 00"
+expect_error = "Truncated"
+
+[[bike_data]]
+name = "flags 0x0041 (bit 0 = 1 → speed absent; power only) but two bytes too many"
+bytes = "41 00 FA 00 B8 0B"
+expect_error = "TrailingBytes"
+
+# --- Machine Status (0x2ADA) --------------------------------------------
+
+[[machine_status]]
+name = "Control Permission Lost"
+bytes = "FF"
+op = 255
+
+[[machine_status]]
+name = "Target Power Changed to 250 W"
+bytes = "08 FA 00"
+op = 8
+
+[[machine_status]]
+name = "Simulation Parameters Changed (3.5% example)"
+bytes = "12 00 00 5E 01 32 27"
+op = 18

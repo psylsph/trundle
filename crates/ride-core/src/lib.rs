@@ -1,0 +1,16 @@
+//! ride-core — physics, road graph, navigation, GPX, engine, area types.
+//!
+//! Rules (implementation-plan §1, §2): **no IO, no async, no networking, no
+//! Tauri, no clock.** Pure data in, pure data out. Everything seeded: same
+//! inputs plus same seed equals byte-identical outputs, so scripted rides can
+//! be golden-tested.
+//!
+//! Modules land in Stage 1 (implementation-plan §4.1):
+//!
+//! - `physics` — force breakdown, integration, steady-state helper
+//! - `graph` — nodes, segments, spatial index
+//! - `nav` — junction lookahead, exit ranking, selection lock, U-turns
+//! - `engine` — the 20 Hz fixed step, `RideConfig`, `RideAction`, `Snapshot`
+//! - `gpx` — parse to `GpxTrack`
+//! - `area` — `AreaPack` load/save
+//! - `config` — rider settings, gradient-feel settings, units

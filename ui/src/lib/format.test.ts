@@ -1,0 +1,33 @@
+import { describe, expect, it } from 'vitest'
+
+import { formatDistance, formatSpeed, mToKm, mpsToKmh } from './format'
+
+describe('mpsToKmh', () => {
+  it('converts m/s to km/h rounded to one decimal', () => {
+    expect(mpsToKmh(8.3333)).toBe(30)
+    expect(mpsToKmh(2.7778)).toBe(10)
+    expect(mpsToKmh(0)).toBe(0)
+  })
+})
+
+describe('mToKm', () => {
+  it('converts metres to km rounded to two decimals', () => {
+    expect(mToKm(1234)).toBe(1.23)
+    expect(mToKm(999)).toBe(1)
+    expect(mToKm(0)).toBe(0)
+  })
+})
+
+describe('formatSpeed', () => {
+  it('formats with one decimal and unit', () => {
+    expect(formatSpeed(8.3333)).toBe('30.0 km/h')
+    expect(formatSpeed(0)).toBe('0.0 km/h')
+  })
+})
+
+describe('formatDistance', () => {
+  it('formats with two decimals and unit', () => {
+    expect(formatDistance(1234)).toBe('1.23 km')
+    expect(formatDistance(500)).toBe('0.50 km')
+  })
+})

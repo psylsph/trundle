@@ -1,0 +1,10 @@
+[package]
+name = "ride-data"
+version.workspace = true
+edition.workspace = true
+description = "Map and elevation download, area building and cache for local-ride"
+
+[dependencies]
+georaster.workspace = true
+lonlat_bng.workspace = true
+thiserror.workspace = true

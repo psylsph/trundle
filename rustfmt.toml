@@ -1,0 +1,3 @@
+# Deliberately default rustfmt (implementation-plan §2 task 2).
+# Options documented at https://rust-lang.github.io/rustfmt/ — add only if
+# the team agrees; CI runs `cargo fmt --check` against these defaults.

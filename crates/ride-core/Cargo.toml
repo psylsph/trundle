@@ -1,0 +1,12 @@
+[package]
+name = "ride-core"
+version.workspace = true
+edition.workspace = true
+description = "Physics, road graph, navigation, GPX, engine and area types for local-ride"
+
+[dependencies]
+serde.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true

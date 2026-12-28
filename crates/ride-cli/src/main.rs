@@ -1,0 +1,122 @@
+//! ride-cli — headless rides, area tools, FTMS spikes (implementation-plan §2).
+//!
+//! Stage 0 adds the two spike programs (`spike ble`, `spike hill`); Stage 1
+//! adds `run` for scripted rides against fixtures.
+
+use std::path::PathBuf;
+
+use clap::{Parser, Subcommand};
+
+#[derive(Parser)]
+#[command(name = "ride-cli", version)]
+struct Cli {
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Stage 0 spike A: scan, connect and control a KICKR CORE over FTMS.
+    Ble(BleArgs),
+    /// Stage 0 spike B: sample a DTM GeoTIFF along a line, print a gradient CSV.
+    Hill(HillArgs),
+}
+
+#[derive(clap::Args)]
+struct BleArgs {
+    /// Seconds to scan for FTMS trainers.
+    #[arg(long, default_value_t = 8)]
+    scan_secs: u64,
+    /// First gradient of the sweep, percent.
+    #[arg(long, default_value_t = -5.0)]
+    min_pct: f64,
+    /// Last gradient of the sweep, percent.
+    #[arg(long, default_value_t = 10.0)]
+    max_pct: f64,
+    /// Gradient step between points, percent.
+    #[arg(long, default_value_t = 2.5)]
+    step_pct: f64,
+    /// Seconds to hold each gradient point while reading power.
+    #[arg(long, default_value_t = 4)]
+    hold_secs: u64,
+}
+
+#[derive(clap::Args)]
+struct HillArgs {
+    /// Path to the DTM GeoTIFF tile.
+    tile: PathBuf,
+    /// Semicolon-separated WGS84 points "lat,lon", bottom of the hill first.
+    #[arg(long)]
+    line: String,
+    /// Sampling distance along the line, metres.
+    #[arg(long, default_value_t = 1.0)]
+    step_m: f64,
+    /// Gradient baseline window, metres.
+    #[arg(long, default_value_t = 20.0)]
+    window_m: f64,
+    /// Cross-sampling offset from the centre line, metres.
+    #[arg(long, default_value_t = 1.5)]
+    offset_m: f64,
+    /// Moving-average smoothing window before grading, metres (0 disables).
+    #[arg(long, default_value_t = 30.0)]
+    smooth_m: f64,
+}
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    tracing_subscriber::fmt()
+        .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
+        .init();
+
+    match Cli::parse().command {
+        Command::Ble(args) => {
+            let opts = ride_trainer::ble::SpikeOptions {
+                scan_secs: args.scan_secs,
+                sweep_min_pct: args.min_pct,
+                sweep_max_pct: args.max_pct,
+                sweep_step_pct: args.step_pct,
+                hold_secs: args.hold_secs,
+                ..Default::default()
+            };
+            ride_trainer::ble::run(&opts).await?;
+        }
+        Command::Hill(args) => {
+            let line = parse_line(&args.line)?;
+            let mut grid = ride_data::dtm::DtmGrid::open(&args.tile)?;
+            let points = ride_data::dtm::profile_line(
+                &mut grid,
+                &line,
+                args.step_m,
+                args.window_m,
+                args.offset_m,
+                args.smooth_m,
+            )?;
+            print!("{}", ride_data::dtm::profile_csv(&points));
+        }
+    }
+    Ok(())
+}
+
+/// Parse `--line "lat,lon;lat,lon;..."` into WGS84 points.
+fn parse_line(s: &str) -> Result<Vec<(f64, f64)>, std::io::Error> {
+    s.split(';')
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+        .map(|p| {
+            let mut parts = p.split(',');
+            let lat: f64 = parts.next().unwrap_or("").parse().map_err(|_| bad(p))?;
+            let lon: f64 = parts.next().unwrap_or("").parse().map_err(|_| bad(p))?;
+            if parts.next().is_some() {
+                return Err(bad(p));
+            }
+            Ok((lat, lon))
+        })
+        .collect()
+}
+
+fn bad(point: &str) -> std::io::Error {
+    std::io::Error::new(
+        std::io::ErrorKind::InvalidInput,
+        format!("expected \"lat,lon\", got \"{point}\""),
+    )
+}

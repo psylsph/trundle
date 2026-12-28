@@ -1,0 +1,33 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/ride-core",
+    "crates/ride-trainer",
+    "crates/ride-data",
+    "crates/ride-record",
+    "crates/ride-cli",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.8"
+thiserror = "2"
+tracing = "0.1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync"] }
+clap = { version = "4", features = ["derive"] }
+btleplug = "0.13"
+tokio-stream = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+georaster = "0.2"
+lonlat_bng = "0.9"
+proptest = "1"
+
+ride-core = { path = "crates/ride-core" }
+ride-trainer = { path = "crates/ride-trainer" }
+ride-data = { path = "crates/ride-data" }
+ride-record = { path = "crates/ride-record" }
