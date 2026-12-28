@@ -52,9 +52,13 @@ async fn matches_the_golden_trace() {
     // a round trip through `from_str` breaks equality even when the sim is
     // bit-identical. The serializer that wrote the file is the reference.
     let live = serde_json::to_string_pretty(&summary).expect("summary serialises");
+    // Normalise line endings: git may check this file out with CRLF on Windows,
+    // but serde_json always emits LF. Only CRLF→LF is folded, so a genuine
+    // value difference still fails the assert.
+    let golden = text.replace("\r\n", "\n");
     assert_eq!(
         live,
-        text.trim_end(),
+        golden.trim_end(),
         "seed 7 must reproduce the golden trace"
     );
 }

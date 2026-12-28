@@ -1,0 +1,23 @@
+# Keep every text file LF, in the repo and on checkout. The golden-trace test
+# byte-compares a fixture against serde_json output (always LF), and a Windows
+# checkout with CRLF would break it; LF-everywhere removes that whole class of
+# bug and keeps sources consistent across the three CI OSes.
+* text=auto eol=lf
+
+# Binary files must never be line-ending-normalised (it would corrupt them).
+*.png binary
+*.ico binary
+*.icns binary
+*.bin binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.webp binary
+*.bmp binary
+*.pdf binary
+*.woff binary
+*.woff2 binary
+*.tif binary
+*.tiff binary
+*.zip binary
+*.gz binary
