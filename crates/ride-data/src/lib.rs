@@ -4,7 +4,7 @@
 //! never calls a service directly, so the source can change
 //! (implementation-plan §5.2).
 //!
-//! Stage 0 (spike B) adds:
+//! Stage 0 (spike B) added:
 //!
 //! - `coords` — WGS84 ↔ British National Grid with the OSTN15 correction
 //!   (the plan names `ostn15`; no crate by that name exists, `lonlat_bng`
@@ -12,8 +12,30 @@
 //!   that does exactly this conversion)
 //! - `dtm` — GeoTIFF DTM sampling for gradient profiling
 //!
-//! Task 6 adds the `Source` trait, Overpass/EA LIDAR sources, tile cache and
-//! prefetch; task 7 adds the graph build and the full elevation pipeline.
+//! Task 6 adds the data layer:
+//!
+//! - `source` — the [`source::Source`] trait (`roads(bbox)`, `elevation(bbox)`),
+//!   shared [`source::RoadWay`] / [`source::ElevationRaster`] types and the
+//!   [`source::RoadFilter`] policy (applied at graph-build time, not in sources)
+//! - `tiles` — the 5 km BNG tile grid, [`tiles::Bbox`], and the prefetch
+//!   decisions (`near_edge`, `tiles_to_prefetch`)
+//! - `overpass` — [`overpass::OverpassSource`]: all `highway` ways in a box
+//! - `ealidar` — [`ealidar::EaLidarSource`]: England 1 m DTM via GeoServer WCS
+//! - `cache` — [`cache::AreaCache`] (permanent `cache/areas/<tile-id>/` + SQLite
+//!   DTM catalogue) and [`cache::CachedSource`] (cache wrapper, manual refresh,
+//!   background edge prefetch)
+//! - `fixture` — [`fixture::FixtureSource`] for tests (no network)
+//!
+//! Task 7 adds the graph build and the full elevation pipeline on top.
 
+pub mod cache;
 pub mod coords;
 pub mod dtm;
+pub mod ealidar;
+pub mod fixture;
+pub mod overpass;
+pub mod source;
+pub mod tiles;
+
+pub use source::{DataError, ElevationRaster, RoadFilter, RoadWay, Source};
+pub use tiles::{Bbox, TileId};

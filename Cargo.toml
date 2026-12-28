@@ -29,6 +29,10 @@ georaster = "0.2"
 lonlat_bng = "0.9"
 proptest = "1"
 rand = "0.9"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+rusqlite = { version = "0.37", features = ["bundled"] }
+tempfile = "3"
+async-trait = "0.1"
 
 ride-core = { path = "crates/ride-core" }
 ride-trainer = { path = "crates/ride-trainer" }

@@ -1,0 +1,192 @@
+//! The `Source` trait — the seam between ride code and map/elevation services.
+//!
+//! Ride code never calls a service directly; it goes through this trait, so the
+//! backend can change (Overpass → a Geofabrik extract → prepared area packs)
+//! without touching ride code (implementation-plan §5.2, build plan §7).
+//!
+//! Implementations: [`crate::overpass::OverpassSource`] (roads),
+//! [`crate::ealidar::EaLidarSource`] (England 1 m DTM), [`crate::cache::CachedSource`]
+//! (persistent cache wrapper) and [`crate::fixture::FixtureSource`] (tests).
+//!
+//! Bounding boxes are in BNG metres — the tile frame everything else is built
+//! on. Implementations convert to whatever the upstream service wants
+//! (Overpass takes WGS84 lat/lon; the EA WCS takes BNG `E`/`N` directly).
+
+use std::collections::BTreeMap;
+
+use async_trait::async_trait;
+use thiserror::Error;
+
+use crate::coords::CoordError;
+use crate::tiles::Bbox;
+
+/// One road polyline with its OSM tags. Vertices are WGS84 `[lon, lat]` pairs
+/// in document order (the order Overpass returns them); the graph build
+/// (task 7) converts to BNG and splits them at junctions.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct RoadWay {
+    /// OSM way id.
+    pub id: i64,
+    /// Polyline vertices, `[lon, lat]`.
+    pub geometry: Vec<[f64; 2]>,
+    /// OSM tags: `highway`, `name`, `oneway`, `bridge`, `tunnel`, `layer`, …
+    pub tags: BTreeMap<String, String>,
+}
+
+/// Raw elevation data for one BNG box: a north-up GeoTIFF.
+///
+/// Stored verbatim in the tile cache and catalogued in SQLite (tile id, bbox,
+/// source, date). The graph build opens it with [`crate::dtm::DtmGrid`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct ElevationRaster {
+    /// The BNG box this raster covers.
+    pub bbox: Bbox,
+    /// Raw GeoTIFF bytes.
+    pub tiff: Vec<u8>,
+}
+
+/// Anything that can go wrong fetching or caching map/elevation data.
+#[derive(Debug, Error)]
+pub enum DataError {
+    /// The HTTP request itself failed (network, TLS, timeout).
+    #[error("{service}: request failed: {message}")]
+    Request { service: String, message: String },
+    /// The service replied with a non-2xx status.
+    #[error("{service}: HTTP {status}")]
+    Status { service: String, status: u16 },
+    /// The service replied, but the body could not be parsed.
+    #[error("{service}: cannot parse response: {message}")]
+    Parse { service: String, message: String },
+    /// The service has no data for this tile (e.g. elevation outside LIDAR
+    /// coverage, or a road-only source asked for DTM).
+    #[error("{service}: no data for this tile")]
+    NoData { service: String },
+    /// A local cache read/write failed.
+    #[error("cache: {message}")]
+    Cache { message: String },
+    /// A SQLite catalogue operation failed.
+    #[error("catalogue: {message}")]
+    Catalogue { message: String },
+    /// A coordinate conversion failed.
+    #[error(transparent)]
+    Coord(#[from] CoordError),
+}
+
+impl DataError {
+    /// Shorthand for a failed HTTP request against a named service.
+    pub(crate) fn req(service: &str, e: reqwest::Error) -> Self {
+        DataError::Request {
+            service: service.to_string(),
+            message: e.to_string(),
+        }
+    }
+}
+
+/// Which road classes the graph build keeps (build plan §7: "exclude
+/// motorways, private roads, steps and footpaths; show bridleways as an
+/// option").
+///
+/// Filtering lives here, not in the source: sources return *everything* the
+/// service knows about, so the policy stays in one testable place and can
+/// change without touching any source.
+#[derive(Debug, Clone, Default)]
+pub struct RoadFilter {
+    /// Bridleways are kept only when this is on (default off).
+    pub include_bridleway: bool,
+}
+
+impl RoadFilter {
+    /// True if a way with these tags should be kept in the graph.
+    pub fn keep(&self, tags: &BTreeMap<String, String>) -> bool {
+        // Private / no-access land is never rideable, whatever the class.
+        match tags.get("access").map(String::as_str) {
+            Some("private") | Some("no") => return false,
+            _ => {}
+        }
+        let Some(highway) = tags.get("highway") else {
+            // No highway tag: not a road we ride.
+            return false;
+        };
+        match highway.as_str() {
+            "motorway" | "motorway_link" => false,
+            "steps" | "footpath" => false,
+            "bridleway" => self.include_bridleway,
+            // residential, tertiary, cycleway, track, path-with-bicycle, …
+            _ => true,
+        }
+    }
+}
+
+/// A map/elevation data source.
+///
+/// Bounding boxes are BNG metres. `roads` returns ways unfiltered (apply
+/// [`RoadFilter`] at graph-build time); `elevation` returns a raw GeoTIFF.
+/// A source that only serves one of the two returns
+/// [`DataError::NoData`] for the other.
+#[async_trait]
+pub trait Source: Send + Sync {
+    /// Human-readable name, recorded in the DTM catalogue.
+    fn name(&self) -> &'static str;
+
+    /// All highway ways intersecting `bbox`, unfiltered.
+    async fn roads(&self, bbox: &Bbox) -> Result<Vec<RoadWay>, DataError>;
+
+    /// Elevation raster covering `bbox`, as raw GeoTIFF bytes.
+    async fn elevation(&self, bbox: &Bbox) -> Result<ElevationRaster, DataError>;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tags(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
+        pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect()
+    }
+
+    #[test]
+    fn filter_keeps_normal_roads() {
+        let f = RoadFilter::default();
+        assert!(f.keep(&tags(&[("highway", "residential")])));
+        assert!(f.keep(&tags(&[("highway", "tertiary")])));
+        assert!(f.keep(&tags(&[("highway", "cycleway")])));
+        assert!(f.keep(&tags(&[("highway", "track")])));
+    }
+
+    #[test]
+    fn filter_drops_motorway_steps_footpath() {
+        let f = RoadFilter::default();
+        assert!(!f.keep(&tags(&[("highway", "motorway")])));
+        assert!(!f.keep(&tags(&[("highway", "motorway_link")])));
+        assert!(!f.keep(&tags(&[("highway", "steps")])));
+        assert!(!f.keep(&tags(&[("highway", "footpath")])));
+    }
+
+    #[test]
+    fn filter_drops_private_access() {
+        let f = RoadFilter::default();
+        assert!(!f.keep(&tags(&[("highway", "track"), ("access", "private")])));
+        assert!(!f.keep(&tags(&[("highway", "residential"), ("access", "no")])));
+    }
+
+    #[test]
+    fn bridleway_is_opt_in() {
+        let off = RoadFilter::default();
+        assert!(!off.keep(&tags(&[("highway", "bridleway")])));
+        let on = RoadFilter {
+            include_bridleway: true,
+        };
+        assert!(on.keep(&tags(&[("highway", "bridleway")])));
+        // But private still wins over the opt-in.
+        assert!(!on.keep(&tags(&[("highway", "bridleway"), ("access", "private")])));
+    }
+
+    #[test]
+    fn filter_needs_a_highway_tag() {
+        let f = RoadFilter::default();
+        assert!(!f.keep(&tags(&[("name", "Main St")])));
+        assert!(!f.keep(&tags(&[])));
+    }
+}

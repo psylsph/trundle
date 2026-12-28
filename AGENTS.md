@@ -25,7 +25,7 @@ EA LIDAR / Overpass data routes — read it before touching map data.
 | --- | --- |
 | `crates/ride-core/` | Physics, road graph, nav, engine, GPX, area types. Pure: no IO/async/clock/networking/Tauri. |
 | `crates/ride-trainer/` | FTMS codec (`ftms`, pure/sync), simulator (`sim`), BLE spike (`ble`, throwaway; the only module that touches the radio). |
-| `crates/ride-data/` | DTM tiles, coordinate transforms, (later) Overpass/EA sources, graph build, AreaPack. |
+| `crates/ride-data/` | Coordinate transforms, DTM sampling, 5 km tile grid, `Source` trait + Overpass/EA LIDAR sources, persistent cache + SQLite DTM catalogue, edge prefetch. Graph build / AreaPack land with Task 7. |
 | `crates/ride-record/` | Recorder, FIT writer (Stage 4). Skeleton only so far. |
 | `crates/ride-cli/` | `ride-cli spike ble` / `spike hill`; `run <script.toml>` scripted rides; `build-village` writes the fixture area pack. |
 | `ui/` | Svelte 5 + Vite + TS app: connection screen, 20 Hz frame channel, keyboard map (`lib/keys.ts`), offline MapLibre map (`lib/MapView.svelte`), debug panel. |
@@ -95,5 +95,17 @@ only.
    screen with TEST MODE badge, keyboard map, junction banner, debug panel,
    offline map). Golden-trace test compares serialised bytes — serde_json's
    float parser is not correctly rounded, so struct round-trips lose a ULP.
+   (It also normalises CRLF→LF first: git checks the fixture out CRLF on
+   Windows, serde_json emits LF.)
+6. ✅ Task 6 `ride-data` data layer: `Source` trait (`roads`/`elevation`),
+   `OverpassSource` (all `highway` ways — needs `User-Agent` +
+   `Accept: application/json` or the server returns 406), `EaLidarSource`
+   (GeoServer WCS 2.0.1, `E`/`N` axis labels), the 5 km `tiles` grid with
+   prefetch decisions, `AreaCache` (`cache/areas/<tile-id>/` + SQLite DTM
+   catalogue: tile id, bbox, source, date) and `CachedSource` (write-through,
+   manual refresh, "next tile within 2 km of the edge" prefetch), and
+   `FixtureSource` for tests. Filtering (motorway/private/steps/footpath out,
+   bridleway opt-in) lives in `RoadFilter`, applied at graph-build time. No
+   test touches a live service.
 
 Git: private repo `psylsph/local-ride` on GitHub (`origin`, branch `main`).
