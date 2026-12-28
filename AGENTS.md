@@ -1,0 +1,90 @@
+# AGENTS.md — local-ride
+
+Desktop cycling app: a Tauri 2 + Svelte window that drives a Wahoo KICKR CORE
+over FTMS so trainer resistance follows real road gradient. Windows first,
+home in England, personal use, no server/accounts/multiplayer, no ERG mode
+in v1. Read `README`-style orientation here before changing anything.
+
+## Plans and precedence
+
+Two planning docs at the repo root — read the relevant section before work:
+
+- `local-ride-plan.md` — the **build plan**: product shape, physics spec
+  (§6), graph rules (§7), free-ride rules (§8).
+- `implementation-plan.md` — the **implementation plan**: crate layout (§2),
+  module tables (§4.1), test strategy (§10), task order (§11), deferred
+  decisions (§12).
+
+Precedence: the build plan wins on product questions; the implementation plan
+wins on engineering detail. `SPIKES.md` tracks Stage 0 spike status and the
+EA LIDAR / Overpass data routes — read it before touching map data.
+
+## Layout
+
+| Path | What it is |
+| --- | --- |
+| `crates/ride-core/` | Physics, road graph, nav, engine, GPX, area types. Pure: no IO/async/clock/networking/Tauri. |
+| `crates/ride-trainer/` | FTMS codec (`ftms`, pure/sync), simulator (`sim`), BLE spike (`ble`, throwaway; the only module that touches the radio). |
+| `crates/ride-data/` | DTM tiles, coordinate transforms, (later) Overpass/EA sources, graph build, AreaPack. |
+| `crates/ride-record/` | Recorder, FIT writer (Stage 4). Skeleton only so far. |
+| `crates/ride-cli/` | `ride-cli spike ble` / `spike hill`; later `run` for scripted rides. |
+| `ui/` | Svelte 5 + Vite + TS scaffold (Stage 1 UI comes later). |
+| `fixtures/` | Committed test data: `ftms/` (byte layout + vectors), `dtm/` (Hardknott profile), `overpass/` (cached OSM geometry). |
+| `cache/` | Gitignored runtime data (DTM GeoTIFFs etc.). Never commit; never read in tests. |
+
+## Commands
+
+```sh
+cargo fmt
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+cargo run -p ride-cli -- spike hill <tile.tif> --line "<BNG line>"
+cargo run -p ride-data --example tilebox -- --margin-m 300 <lat,lon ...>
+cd ui && npm run lint && npm run test:run && npm run build
+```
+
+CI (`.github/workflows/ci.yml`) runs exactly those plus the UI scripts on
+three OSes. **No CI step may call a live map service.** Tests read `fixtures/`
+only.
+
+## Conventions
+
+- `ride-core` is sync and deterministic: `f64` floats, metres / m·s⁻¹ / watts
+  internally, WGS84 only at edges, `thiserror` typed errors, seeded for golden
+  tests. Same inputs + same seed ⇒ byte-identical outputs.
+- `ride-trainer::ftms` and `ride-trainer::sim` stay pure/sync; only `ble.rs`
+  touches the radio, and it is throwaway (Stage 3 `BleTrainer` replaces it
+  behind a trait).
+- FTMS decoding follows spec Table 4.10 literally: **only bit 0 of the flags
+  is inverted**; Total Distance is UINT24; Resistance is raw UINT8; bit 8 gates
+  expended energy. See `fixtures/ftms/byte-layout.md` §7 for open questions.
+- Coordinates: use `lonlat_bng` wrapped by `ride-data::coords` (there is no
+  `ostn15` crate); GeoTIFFs via `georaster`.
+- Geometry work happens in BNG metres; segments are directed; one-ways are
+  respected in `Graph::outgoing_at`.
+- Plots: no matplotlib in this environment — hand-roll SVG in Python if a
+  picture is needed (see `fixtures/dtm/hardknott-profile.svg`).
+- Commits: small and focused per milestone.
+
+## Data routes (detail in SPIKES.md)
+
+- EA LIDAR DTM 1 m via GeoServer **WCS 2.0.1 GetCoverage**; axis labels are
+  **E/N** (EPSG:27700), not long/lat; needs a `User-Agent` header; coverage id
+  and bbox recipe in `SPIKES.md`.
+- OSM road geometry via Overpass, cached permanently in `fixtures/overpass/`;
+  overpass-api.de returns 406 without `User-Agent` and `Accept: application/json`.
+- Validated on Hardknott Pass: DTM summit 393.4 m vs published 393 m; cleaned
+  max grade +25.3 % (BBC's "25 %" figure); LiDAR strip-seam sawtooth fully
+  removed by the cleaning pipeline.
+
+## Status (§11 task order)
+
+1. ✅ Workspace, toolchain, CI, UI scaffold.
+2. ⏳ Stage 0 spikes: B done on real EA data; **A (BLE) and C (Windows Tauri)
+   need hardware the dev box lacks** — closable later, tracked in `SPIKES.md`.
+3. 🚧 `ride-core`: physics ✅, graph ✅, nav ✅; engine / gpx / area / config
+   remain.
+4. `ride-trainer` simulator + faults; `ride-cli run` + village fixture.
+5. Minimal Tauri window (Stage 1 gate) — `src-tauri/` deliberately deferred.
+
+Git: private repo `psylsph/local-ride` on GitHub (`origin`, branch `main`).
