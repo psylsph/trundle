@@ -6,6 +6,7 @@ description = "Physics, road graph, navigation, GPX, engine and area types for l
 
 [dependencies]
 serde.workspace = true
+bincode.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]

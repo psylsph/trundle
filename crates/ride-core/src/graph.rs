@@ -114,7 +114,7 @@ impl Dir {
 
 /// The finished road graph: nodes, segments, adjacency and a uniform grid
 /// spatial index for snapping and proximity queries.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Graph {
     nodes: Vec<Node>,
     segments: Vec<Segment>,
