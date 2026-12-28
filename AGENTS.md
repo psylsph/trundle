@@ -27,9 +27,9 @@ EA LIDAR / Overpass data routes — read it before touching map data.
 | `crates/ride-trainer/` | FTMS codec (`ftms`, pure/sync), simulator (`sim`), BLE spike (`ble`, throwaway; the only module that touches the radio). |
 | `crates/ride-data/` | DTM tiles, coordinate transforms, (later) Overpass/EA sources, graph build, AreaPack. |
 | `crates/ride-record/` | Recorder, FIT writer (Stage 4). Skeleton only so far. |
-| `crates/ride-cli/` | `ride-cli spike ble` / `spike hill`; later `run` for scripted rides. |
+| `crates/ride-cli/` | `ride-cli spike ble` / `spike hill`; `run <script.toml>` scripted rides; `build-village` writes the fixture area pack. |
 | `ui/` | Svelte 5 + Vite + TS scaffold (Stage 1 UI comes later). |
-| `fixtures/` | Committed test data: `ftms/` (byte layout + vectors), `dtm/` (Hardknott profile), `overpass/` (cached OSM geometry). |
+| `fixtures/` | Committed test data: `ftms/` (byte layout + vectors), `dtm/` (Hardknott profile), `overpass/` (cached OSM geometry), `village/` (hand-built area pack + ride script). |
 | `cache/` | Gitignored runtime data (DTM GeoTIFFs etc.). Never commit; never read in tests. |
 
 ## Commands
@@ -39,6 +39,8 @@ cargo fmt
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 cargo run -p ride-cli -- spike hill <tile.tif> --line "<BNG line>"
+cargo run -p ride-cli -- build-village   # writes fixtures/village/pack.bin
+cargo run -p ride-cli -- run fixtures/village/hill-loop.toml
 cargo run -p ride-data --example tilebox -- --margin-m 300 <lat,lon ...>
 cd ui && npm run lint && npm run test:run && npm run build
 ```
@@ -82,9 +84,11 @@ only.
 1. ✅ Workspace, toolchain, CI, UI scaffold.
 2. ⏳ Stage 0 spikes: B done on real EA data; **A (BLE) and C (Windows Tauri)
    need hardware the dev box lacks** — closable later, tracked in `SPIKES.md`.
-3. 🚧 `ride-core`: physics ✅, graph ✅, nav ✅; engine / gpx / area / config
-   remain.
-4. `ride-trainer` simulator + faults; `ride-cli run` + village fixture.
+3. ✅ `ride-core`: physics, graph, nav, engine, area pack, settings. (`gpx`
+   lands with Task 10 per §11.)
+4. ✅ `ride-trainer`: FTMS codec both directions, simulator (DirectPower +
+   RiderModel + six faults), `Trainer` trait; `ride-cli run` scripted rides
+   with `fixtures/village` and an integration test that checks determinism.
 5. Minimal Tauri window (Stage 1 gate) — `src-tauri/` deliberately deferred.
 
 Git: private repo `psylsph/local-ride` on GitHub (`origin`, branch `main`).

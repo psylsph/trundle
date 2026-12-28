@@ -6,6 +6,7 @@
 use std::path::PathBuf;
 
 use clap::{Parser, Subcommand};
+use ride_cli::{script, village};
 
 #[derive(Parser)]
 #[command(name = "ride-cli", version)]
@@ -19,6 +20,26 @@ enum Command {
     /// Stage 0 spike programs (implementation-plan §3).
     #[command(subcommand)]
     Spike(Spike),
+    /// Write the hand-built village fixture area pack (§11 Task 4).
+    BuildVillage(BuildVillageArgs),
+    /// Run a scripted ride against an area pack (§11 Task 4).
+    Run(RunArgs),
+}
+
+#[derive(clap::Args)]
+struct BuildVillageArgs {
+    /// Where to write the bincode area pack.
+    #[arg(long, default_value = "fixtures/village/pack.bin")]
+    out: PathBuf,
+}
+
+#[derive(clap::Args)]
+struct RunArgs {
+    /// Path to the ride script TOML.
+    script: PathBuf,
+    /// Print the per-second trace as JSON instead of the summary line.
+    #[arg(long)]
+    json: bool,
 }
 
 #[derive(Subcommand)]
@@ -99,6 +120,31 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 args.smooth_m,
             )?;
             print!("{}", ride_data::dtm::profile_csv(&points));
+        }
+        Command::BuildVillage(args) => {
+            let pack = village::build();
+            pack.save(&args.out)?;
+            println!(
+                "wrote {} ({} segments, {} nodes)",
+                args.out.display(),
+                pack.graph.segment_count(),
+                pack.graph.node_count()
+            );
+        }
+        Command::Run(args) => {
+            let text = std::fs::read_to_string(&args.script)?;
+            let script: script::Script =
+                toml::from_str(&text).map_err(|e| format!("{}: {e}", args.script.display()))?;
+            let base = args.script.parent().unwrap_or(std::path::Path::new("."));
+            let summary = script::run(&script, base).await.map_err(|e| {
+                eprintln!("script failed: {e}");
+                std::process::exit(1);
+            })?;
+            if args.json {
+                println!("{}", serde_json::to_string_pretty(&summary)?);
+            } else {
+                println!("{}", script::summary_line(&summary));
+            }
         }
     }
     Ok(())

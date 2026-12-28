@@ -40,6 +40,9 @@ pub enum FtmsError {
     /// A simulation parameter is outside what the field can hold.
     #[error("parameter out of range: {0}")]
     OutOfRange(&'static str),
+    /// A control point frame carried an opcode this codec does not know.
+    #[error("unknown FTMS control opcode {0:#04x}")]
+    UnknownOp(u8),
 }
 
 /// Indoor Bike Simulation Parameters (spec Table 4.20).
@@ -110,6 +113,41 @@ impl ControlCommand {
             }
         })
     }
+
+    /// Decode the bytes written to the Control Point characteristic.
+    ///
+    /// Mirror of [`ControlCommand::encode`]; the simulator reads what the
+    /// app sends through this.
+    pub fn decode(bytes: &[u8]) -> Result<ControlCommand, FtmsError> {
+        let Some((&op, rest)) = bytes.split_first() else {
+            return Err(FtmsError::Truncated { need: 1, got: 0 });
+        };
+        Ok(match op {
+            0x00 => ControlCommand::RequestControl,
+            0x01 => ControlCommand::Reset,
+            0x07 => ControlCommand::Start,
+            0x08 => match rest.first() {
+                Some(0x01) => ControlCommand::Stop,
+                Some(0x02) => ControlCommand::Pause,
+                _ => return Err(FtmsError::OutOfRange("stop/pause subopcode")),
+            },
+            0x11 => {
+                if rest.len() < 6 {
+                    return Err(FtmsError::Truncated {
+                        need: 6 - rest.len(),
+                        got: rest.len(),
+                    });
+                }
+                ControlCommand::SetSimulation(SimParams {
+                    wind_mps: i16::from_le_bytes([rest[0], rest[1]]) as f64 / 1000.0,
+                    grade_pct: i16::from_le_bytes([rest[2], rest[3]]) as f64 / 100.0,
+                    crr: rest[4] as f64 / 10_000.0,
+                    cw_kg_per_m: rest[5] as f64 / 100.0,
+                })
+            }
+            other => return Err(FtmsError::UnknownOp(other)),
+        })
+    }
 }
 
 /// Round to the nearest integer and check it fits the field.
@@ -136,6 +174,20 @@ pub enum ResultCode {
     ControlNotPermitted,
     /// Anything outside 0x01..=0x05; carries the raw byte.
     Reserved(u8),
+}
+
+impl ResultCode {
+    /// The wire byte for this result (spec Table 4.24 is 1-based).
+    pub fn code(self) -> u8 {
+        match self {
+            ResultCode::Success => 0x01,
+            ResultCode::OpCodeNotSupported => 0x02,
+            ResultCode::InvalidParameter => 0x03,
+            ResultCode::OperationFailed => 0x04,
+            ResultCode::ControlNotPermitted => 0x05,
+            ResultCode::Reserved(n) => n,
+        }
+    }
 }
 
 /// A decoded `0x80 <op> <result>` control response.
@@ -316,6 +368,115 @@ pub fn decode_bike_data(bytes: &[u8]) -> Result<BikeData, FtmsError> {
         });
     }
     Ok(data)
+}
+
+impl BikeData {
+    /// Encode as an Indoor Bike Data notification frame.
+    ///
+    /// Mirror of [`decode_bike_data`]: a `None` field is omitted and its
+    /// flag bit cleared. Bit 0 stays the inverted one — 0 means Instantaneous
+    /// Speed is present, 1 means it is not (spec Table 4.10). The simulator
+    /// emits frames through this so the app decodes exactly what it would
+    /// receive off the radio.
+    pub fn encode(&self) -> Vec<u8> {
+        // bit 0 inverted: 0 = speed present.
+        let mut flags = if self.speed_kmh.is_some() {
+            0u16
+        } else {
+            0x0001
+        };
+        if self.average_speed_kmh.is_some() {
+            flags |= 0x0002;
+        }
+        if self.instantaneous_cadence_rpm.is_some() {
+            flags |= 0x0004;
+        }
+        if self.average_cadence_rpm.is_some() {
+            flags |= 0x0008;
+        }
+        if self.total_distance_m.is_some() {
+            flags |= 0x0010;
+        }
+        if self.resistance_level.is_some() {
+            flags |= 0x0020;
+        }
+        if self.instantaneous_power_w.is_some() {
+            flags |= 0x0040;
+        }
+        if self.average_power_w.is_some() {
+            flags |= 0x0080;
+        }
+        let energy = self.expended_energy_total.is_some()
+            || self.expended_energy_per_hour.is_some()
+            || self.expended_energy_per_minute.is_some();
+        if energy {
+            flags |= 0x0100;
+        }
+        if self.heart_rate_bpm.is_some() {
+            flags |= 0x0200;
+        }
+        if self.metabolic_rate.is_some() {
+            flags |= 0x0400;
+        }
+        if self.elapsed_time_s.is_some() {
+            flags |= 0x0800;
+        }
+        if self.remaining_time_s.is_some() {
+            flags |= 0x1000;
+        }
+
+        let u16le = |v: f64| -> u16 { (v * 100.0).round().clamp(0.0, 65_435.0) as u16 };
+        let mut out = Vec::with_capacity(32);
+        out.extend_from_slice(&flags.to_le_bytes());
+        if let Some(v) = self.speed_kmh {
+            out.extend_from_slice(&u16le(v).to_le_bytes());
+        }
+        if let Some(v) = self.average_speed_kmh {
+            out.extend_from_slice(&u16le(v).to_le_bytes());
+        }
+        if let Some(v) = self.instantaneous_cadence_rpm {
+            out.extend_from_slice(&((v * 2.0).round() as u16).to_le_bytes());
+        }
+        if let Some(v) = self.average_cadence_rpm {
+            out.extend_from_slice(&((v * 2.0).round() as u16).to_le_bytes());
+        }
+        if let Some(v) = self.total_distance_m {
+            let d = (v.round() as u64) & 0xFF_FFFF;
+            out.extend_from_slice(&(d as u32).to_le_bytes()[..3]);
+        }
+        if let Some(v) = self.resistance_level {
+            out.push(v.round().clamp(0.0, 255.0) as u8);
+        }
+        if let Some(v) = self.instantaneous_power_w {
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+        if let Some(v) = self.average_power_w {
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+        if energy {
+            out.extend_from_slice(&self.expended_energy_total.unwrap_or(0xFFFF).to_le_bytes());
+            out.extend_from_slice(
+                &self
+                    .expended_energy_per_hour
+                    .unwrap_or(0xFFFF)
+                    .to_le_bytes(),
+            );
+            out.push(self.expended_energy_per_minute.unwrap_or(0xFF));
+        }
+        if let Some(v) = self.heart_rate_bpm {
+            out.push(v);
+        }
+        if let Some(v) = self.metabolic_rate {
+            out.push(v);
+        }
+        if let Some(v) = self.elapsed_time_s {
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+        if let Some(v) = self.remaining_time_s {
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+        out
+    }
 }
 
 /// A Machine Status notification (spec Table 4.26).

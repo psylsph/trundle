@@ -1154,7 +1154,10 @@ dependencies = [
  "ride-core",
  "ride-data",
  "ride-trainer",
+ "serde",
+ "serde_json",
  "tokio",
+ "toml 0.8.23",
  "tracing-subscriber",
 ]
 
@@ -1190,6 +1193,8 @@ name = "ride-trainer"
 version = "0.1.0"
 dependencies = [
  "btleplug",
+ "rand 0.9.5",
+ "ride-core",
  "serde",
  "thiserror",
  "tokio",

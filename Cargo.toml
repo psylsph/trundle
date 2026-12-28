@@ -27,6 +27,7 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 georaster = "0.2"
 lonlat_bng = "0.9"
 proptest = "1"
+rand = "0.9"
 
 ride-core = { path = "crates/ride-core" }
 ride-trainer = { path = "crates/ride-trainer" }

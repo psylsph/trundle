@@ -6,6 +6,8 @@ description = "Trainer trait, FTMS codec, simulated bike and Bluetooth for local
 
 [dependencies]
 btleplug.workspace = true
+rand.workspace = true
+ride-core.workspace = true
 serde.workspace = true
 thiserror.workspace = true
 tokio.workspace = true

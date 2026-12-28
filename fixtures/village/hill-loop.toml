@@ -1,0 +1,47 @@
+# Scripted ride over the village fixture (implementation-plan §11 Task 4).
+#
+# Run from the repo root:
+#   cargo run -p ride-cli -- build-village          # once, writes pack.bin
+#   cargo run -p ride-cli -- run fixtures/village/hill-loop.toml
+#   cargo run -p ride-cli -- run fixtures/village/hill-loop.toml --json
+#
+# The same seed always produces the same trace (§10).
+
+seed = 7
+# Resolved relative to this script's directory.
+area = "pack.bin"
+dt_s = 0.05
+default_power_w = 200.0
+max_s = 600.0
+
+[start]
+home = true
+
+# Climb the named hill hard.
+[[steps]]
+at = "0s"
+power = 240.0
+
+# First roundabout: take the bridge north (the left-hand turn).
+[[steps]]
+at = "junction:2"
+turn = "left"
+
+# Ease off over the bridge and the Top Lane.
+[[steps]]
+at = "90s"
+power = 120.0
+
+# The radio drops for four seconds mid-ride; the runner must not crash and
+# the bike must reconnect on its own.
+[[steps]]
+at = "150s"
+fault = "disconnect"
+
+# Sprint back up the hill.
+[[steps]]
+at = "300s"
+power = 260.0
+
+[expect]
+distance_m = { min = 1500, max = 12000 }
