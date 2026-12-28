@@ -33,6 +33,7 @@ pub mod coords;
 pub mod dtm;
 pub mod ealidar;
 pub mod fixture;
+pub mod graphbuild;
 pub mod overpass;
 pub mod source;
 pub mod tiles;
