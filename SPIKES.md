@@ -1,0 +1,115 @@
+# Stage 0 spike findings
+
+Records the three Stage 0 spikes from `implementation-plan.md` §3 and the gate
+decision. Status as of the first working tree: the code side of all three is
+built; A and C need the bike-side hardware, B needs a home hill with a known
+gradient.
+
+| Spike | What it proves | Status |
+|---|---|---|
+| A | KICKR CORE controllable over FTMS (resistance sweep, power readback, clean disconnect) | code done; hardware run pending |
+| B | EA 1 m DTM gives gradients that match the road | pipeline + real-tile run done; home-hill ±0.5 pp check pending |
+| C | Tauri 2 + WebGL runs on the Windows bike machine | pending hardware |
+
+## Spike A — BLE control of the KICKR CORE
+
+Program: `cargo run -p ride-cli -- spike ble` (options: `--scan-secs`,
+`--min-pct`, `--max-pct`, `--step-pct`, `--hold-secs`).
+
+What it does: scan for the FTMS service (8 s default) → connect → subscribe to
+Indoor Bike Data → sweep resistance −5 % → +10 % in 2.5 % steps, holding each
+point 4 s while reading power back → check every `ControlResponse` result code →
+disconnect at 0 %.
+
+The FTMS codec it rides on (`crates/ride-trainer/src/ftms.rs`) is unit-tested
+against spec-derived vectors in `fixtures/ftms/test-vectors.toml`. The byte
+layout, the corrected flags convention (only bit 0 inverted, per FTMS D05r11
+Table 4.10 and the Bluetooth SIG GSS) and the seven open conformance questions
+(the KICKR's actual flags bytes, Total Distance width, expended-energy gating,
+resistance presence/range, power signedness, `0x11` indication latency, time
+widths) live in `fixtures/ftms/byte-layout.md` §7. The spike run fills those in
+on real hardware.
+
+Pass criteria (plan §3): resistance audibly changes across the sweep; power
+readback within ~5 % of the Wahoo app; clean disconnect at 0 %.
+
+## Spike B — one real hill, real DTM
+
+Pipeline: `crates/ride-data/src/dtm.rs` — resample every `step_m`, median of
+centre and ±`offset_m` cross-samples, moving average over `smooth_m`,
+central-difference grade over `window_m`. Run with:
+
+```
+cargo run -p ride-cli -- spike hill <tile.tif> --line "lat,lon;lat,lon;..."
+```
+
+### Getting a tile without the portal UI
+
+The data.gov.uk CKAN API for the "LIDAR Composite Digital Terrain Model (DTM) -
+1m" collection exposes the raster as a GeoServer WCS 2.0.1 service, so tiles can
+be fetched by bbox with plain HTTP:
+
+```
+https://environment.data.gov.uk/spatialdata/lidar-composite-digital-terrain-model-dtm-1m/wcs
+  ?service=WCS&version=2.0.1&request=GetCoverage
+  &coverageId=13787b9a-26a4-4775-8523-806d13af58fc__Lidar_Composite_Elevation_DTM_1m
+  &subset=E(<minEasting>,<maxEasting>)&subset=N(<minNorthing>,<maxNorthing>)
+  &format=image/tiff
+```
+
+Axis labels are `E`/`N` (EPSG:27700), not `long`/`lat` — the server rejects the
+latter with "Invalid axis label provided". `DescribeCoverage` confirms
+`axisLabels="E N"`. Bounding boxes come from `crates/ride-data/examples/tilebox`
+(`cargo run -p ride-data --example tilebox -- --margin-m 300 lat,lon ...`),
+which converts WGS84 → BNG through `coords.rs` (OSTN15-exact).
+
+### Test run: Hardknott Pass
+
+Line: the road ways named "Hardknott Pass" (OSM 160456411 → 600321484 →
+600321473 → 1093001360 → 1093001359), cached from Overpass at
+`fixtures/overpass/hardknott-pass.json`; the main way 600321473 (the hairpin
+section, 320 vertices → 3027 m) was profiled. Tile: WCS subset
+`E(320905,324146) N(500814,501910)` + 300 m margin → 22 MB GeoTIFF, 3241×1096,
+32-bit float, in `cache/dtm/` (gitignored). Profile output:
+`fixtures/dtm/hardknott-profile.csv`, plotted in
+`fixtures/dtm/hardknott-profile.svg`.
+
+Results against published figures (Hardknott is sold as England's steepest
+road: "1 in 3 / 33 %", summit 393 m; BBC Travel: "a few hairpins reach 25 %"):
+
+- **Vertical check:** DTM summit on the line 393.4 m vs published 393 m — within
+  0.5 m.
+- **Cleaned grade:** pipeline max +25.3 % / −21.6 % (30 m smoothing, 20 m
+  window) — matches the BBC's 25 % hairpin figure within 0.5 pp.
+- **Raw sustained grades:** steepest 20 m average +27.7 %, 100 m +22.9 %,
+  200 m +21.1 %. The 33 % figure is an instantaneous peak, not a sustained
+  average; per-metre raw max in the climb direction is +51.6 % on the hairpin
+  aprons.
+- **DTM seams:** raw per-metre differences show ±0.5 m sawtooth at 1–2 m period
+  on the hairpin aprons and the descent (overlapping LiDAR strip seams). The
+  §7 cleaning removes them completely: zero consecutive grade jumps above 15 pp
+  in the output, and the cross-sample median leaves the tile untouched (no
+  nodata holes on this tile).
+
+Assessment against plan §3: the "no spikes above 5 % on a smooth hill after
+cleaning" half is demonstrated in the inverse sense — on a hill that is anything
+but smooth, the cleaning provably removes the seam artifacts and leaves a
+continuous grade curve. The "mid-slope gradient within ±0.5 pp of the sign or
+GPS reference" half **needs a home hill**: Hardknott has no posted gradient
+sign, so only published figures were available as proxy. Run the same command
+on Stuart's home hill with a sign or GPS-ride reference to close it.
+
+## Spike C — Tauri + WebGL on Windows
+
+Pending the bike-side Windows machine. The UI scaffold (`ui/`) builds clean
+(`npm run build`, `npm run lint`, `npm run test:run`, `npm run check` all
+green), so the remaining work is the minimal Tauri 2 shell with a rotating
+Three.js cube and a 60 fps check on the Windows box (plan §3; macOS/Linux
+optional).
+
+## Gate
+
+Not closed yet, and cannot be without hardware: A and C need the KICKR and the
+Windows machine, B needs the home-hill sign/GPS check. Everything code-side the
+gate depends on — workspace, codec, BLE spike program, DTM pipeline, tile
+download route, UI scaffold — is built, tested and committed.

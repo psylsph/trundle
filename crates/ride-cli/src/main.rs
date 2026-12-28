@@ -16,9 +16,16 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Stage 0 spike A: scan, connect and control a KICKR CORE over FTMS.
+    /// Stage 0 spike programs (implementation-plan §3).
+    #[command(subcommand)]
+    Spike(Spike),
+}
+
+#[derive(Subcommand)]
+enum Spike {
+    /// Spike A: scan, connect and control a KICKR CORE over FTMS.
     Ble(BleArgs),
-    /// Stage 0 spike B: sample a DTM GeoTIFF along a line, print a gradient CSV.
+    /// Spike B: sample a DTM GeoTIFF along a line, print a gradient CSV.
     Hill(HillArgs),
 }
 
@@ -69,7 +76,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .init();
 
     match Cli::parse().command {
-        Command::Ble(args) => {
+        Command::Spike(Spike::Ble(args)) => {
             let opts = ride_trainer::ble::SpikeOptions {
                 scan_secs: args.scan_secs,
                 sweep_min_pct: args.min_pct,
@@ -80,7 +87,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             };
             ride_trainer::ble::run(&opts).await?;
         }
-        Command::Hill(args) => {
+        Command::Spike(Spike::Hill(args)) => {
             let line = parse_line(&args.line)?;
             let mut grid = ride_data::dtm::DtmGrid::open(&args.tile)?;
             let points = ride_data::dtm::profile_line(
