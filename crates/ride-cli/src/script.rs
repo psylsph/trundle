@@ -140,7 +140,7 @@ fn parse_at(s: &str) -> Result<At, String> {
 }
 
 /// One row of the `--json` trace, once per simulated second.
-#[derive(Debug, PartialEq, serde::Serialize)]
+#[derive(Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct TracePoint {
     pub t_s: f64,
     pub distance_m: f64,
@@ -150,7 +150,7 @@ pub struct TracePoint {
     pub chosen: Option<usize>,
 }
 
-#[derive(Debug, PartialEq, serde::Serialize)]
+#[derive(Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Summary {
     pub seed: u64,
     pub elapsed_s: f64,

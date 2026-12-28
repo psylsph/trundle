@@ -58,6 +58,17 @@ pub struct SimParams {
     pub cw_kg_per_m: f64,
 }
 
+impl Default for SimParams {
+    fn default() -> Self {
+        Self {
+            wind_mps: 0.0,
+            grade_pct: 0.0,
+            crr: 0.005,
+            cw_kg_per_m: 0.39,
+        }
+    }
+}
+
 /// A Fitness Machine Control Point command (spec Table 4.15).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum ControlCommand {

@@ -18,7 +18,7 @@ use tokio::sync::watch;
 use crate::ftms::{ControlCommand, SimParams};
 
 /// What the app learns when a trainer connects (build plan §4).
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct TrainerInfo {
     /// Machine name as advertised, e.g. "KICKR CORE" or the sim's name.
     pub name: String,

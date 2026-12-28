@@ -39,6 +39,26 @@ async fn hill_loop_runs_green_and_deterministic() {
     );
 }
 
+/// The committed golden trace (§4.5): a fixed seed must reproduce the same
+/// ride byte for byte, on any machine, forever.
+#[tokio::test]
+async fn matches_the_golden_trace() {
+    let (script, base) = script_and_base();
+    let summary = script::run(&script, &base).await.expect("script passes");
+    let golden_path = base.join("golden-hill-loop.json");
+    let text = std::fs::read_to_string(&golden_path).expect("golden trace fixture");
+    // Compare the serialised bytes, not parsed structs: serde_json's float
+    // parser is not correctly rounded (1.0.157 drops a ULP on this trace), so
+    // a round trip through `from_str` breaks equality even when the sim is
+    // bit-identical. The serializer that wrote the file is the reference.
+    let live = serde_json::to_string_pretty(&summary).expect("summary serialises");
+    assert_eq!(
+        live,
+        text.trim_end(),
+        "seed 7 must reproduce the golden trace"
+    );
+}
+
 #[tokio::test]
 async fn bad_fault_name_is_an_error_not_a_panic() {
     let (mut script, base) = script_and_base();

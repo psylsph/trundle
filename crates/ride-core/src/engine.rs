@@ -19,7 +19,7 @@ use crate::physics;
 pub const GRADIENT_AHEAD_M: f64 = 20.0;
 
 /// One way out of a junction, as the UI sees it.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct JunctionView {
     pub node: NodeId,
     /// Ranked exits (build plan §8: U-turn last, same name, then straightest).
@@ -52,7 +52,7 @@ impl Default for TrainerStatus {
 }
 
 /// What the rider (or a test script) asks the engine to do.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 pub enum RideAction {
     /// `←`/`→` at a junction: index into the ranked exits.
     SelectExit(i32),
@@ -100,7 +100,7 @@ pub struct Start {
 }
 
 /// One frame for the UI (§4.1).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Snapshot {
     pub position: [f64; 2],
     /// Radians, CCW from east, along travel direction.
@@ -184,6 +184,34 @@ pub struct Engine {
     want_home: bool,
     feel: FeelPipeline,
     trainer: TrainerStatus,
+    /// Exponential moving average of elevation, seconds-scale; the debug
+    /// panel's "smoothed elevation" (§4.4) and a future feel input.
+    elev_ema_m: f64,
+    /// Debug override (§4.4): fixes the gradient regardless of terrain.
+    override_grade_pct: Option<f64>,
+}
+
+/// Read-only engine internals for the debug panel (§4.4). Pulled on demand
+/// (F1), not part of the 20 Hz snapshot.
+#[derive(Clone, Copy, Debug, Serialize)]
+pub struct DebugInfo {
+    /// Elevation from the area pack at the current position, metres.
+    pub elev_m: f64,
+    /// Smoothed (EMA) elevation, metres.
+    pub elev_smooth_m: f64,
+    /// True gradient from the DTM-cleaned profile, %.
+    pub true_grade_pct: f64,
+    /// True gradient after the feel scale (§7), %.
+    pub scaled_grade_pct: f64,
+    /// What the feel pipeline is currently holding, %.
+    pub sent_grade_pct: f64,
+    pub forces: physics::ForceBreakdown,
+    pub segment: SegmentId,
+    pub at_m: f64,
+    pub paused: bool,
+    pub braking: bool,
+    /// Set from the debug panel's gradient override, if any.
+    pub override_grade_pct: Option<f64>,
 }
 
 impl Engine {
@@ -194,6 +222,7 @@ impl Engine {
             "start segment {} not in area",
             start.segment
         );
+        let elev_ema_m = area.elev_at(start.segment, start.at_m).unwrap_or(0.0);
         Self {
             cfg,
             area,
@@ -211,6 +240,54 @@ impl Engine {
             want_home: false,
             feel: FeelPipeline::new(),
             trainer: TrainerStatus::default(),
+            elev_ema_m,
+            override_grade_pct: None,
+        }
+    }
+
+    /// Apply an action outside `step` (the shell drains a key queue each
+    /// tick and may hold several actions at once).
+    pub fn press(&mut self, action: RideAction) {
+        self.apply(action);
+    }
+
+    /// Nearest point on the graph to `pos` (BNG metres), for map-click
+    /// teleport (§4.4).
+    pub fn nearest(&self, pos: [f64; 2]) -> Option<(SegmentId, f64)> {
+        self.area.graph.nearest(pos).map(|(seg, at, _)| (seg, at))
+    }
+
+    /// Debug panel gradient override (§4.4); `None` clears it.
+    pub fn set_gradient_override(&mut self, pct: Option<f64>) {
+        self.override_grade_pct = pct;
+    }
+
+    /// Debug-panel view of engine internals (§4.4).
+    pub fn debug(&self) -> DebugInfo {
+        let grade_pct = self.area.grade_pct_along(self.seg, self.dir, self.at_m);
+        let brake_n = if self.braking {
+            self.cfg.rider.brake_force_n
+        } else {
+            0.0
+        };
+        DebugInfo {
+            elev_m: self.area.elev_at(self.seg, self.at_m).unwrap_or(0.0),
+            elev_smooth_m: self.elev_ema_m,
+            true_grade_pct: grade_pct,
+            scaled_grade_pct: grade_pct * self.cfg.feel.scale(),
+            sent_grade_pct: self.trainer.resistance_pct,
+            override_grade_pct: self.override_grade_pct,
+            forces: physics::forces(
+                &self.cfg.rider,
+                self.v,
+                grade_pct / 100.0,
+                self.power,
+                brake_n,
+            ),
+            segment: self.seg,
+            at_m: self.at_m,
+            paused: self.paused,
+            braking: self.braking,
         }
     }
 
@@ -293,7 +370,9 @@ impl Engine {
     }
 
     fn integrate(&mut self, dt: f64, power_w: f64) {
-        let grade_pct = self.area.grade_pct_along(self.seg, self.dir, self.at_m);
+        let grade_pct = self
+            .override_grade_pct
+            .unwrap_or_else(|| self.area.grade_pct_along(self.seg, self.dir, self.at_m));
         let brake_n = if self.braking {
             self.cfg.rider.brake_force_n
         } else {
@@ -313,6 +392,11 @@ impl Engine {
             Dir::Reverse => self.at_m -= d,
         }
         self.distance += d;
+        if let Some(elev) = self.area.elev_at(self.seg, self.at_m) {
+            // ~2 s time constant: smooths LiDAR strip seams for display.
+            let alpha = 1.0 - (-dt / 2.0).exp();
+            self.elev_ema_m += (elev - self.elev_ema_m) * alpha;
+        }
     }
 
     /// Crossing a node: take the chosen exit, or the default continuation —
@@ -355,9 +439,12 @@ impl Engine {
 
     fn update_feel(&mut self, dt: f64) {
         let look = self.v * self.cfg.feel.lookahead_s;
-        let true_pct = self
-            .area
-            .gradient_ahead(self.seg, self.dir, self.at_m, look);
+        let true_pct = match self.override_grade_pct {
+            Some(pct) => pct,
+            None => self
+                .area
+                .gradient_ahead(self.seg, self.dir, self.at_m, look),
+        };
         let target = true_pct * self.cfg.feel.scale();
         if let Some(sent) = self
             .feel
@@ -728,5 +815,22 @@ mod tests {
             out
         };
         assert_eq!(run(), run(), "same seed, same trace");
+    }
+
+    #[test]
+    fn debug_panel_fields_are_sane() {
+        let mut e = engine(hill_area(), 0, 5.0);
+        for _ in 0..200 {
+            e.step(0.05, 200.0, RideAction::Camera);
+        }
+        let d = e.debug();
+        assert!(d.elev_m > 0.0, "the village hill has elevation");
+        // After 10 s of riding the 2 s EMA is close to the raw elevation.
+        assert!((d.elev_smooth_m - d.elev_m).abs() < 1.0);
+        // Slider at 50 % means scale 1.0 (§7), so scaled equals true.
+        assert_eq!(d.scaled_grade_pct, d.true_grade_pct);
+        assert!((-10.0..=10.0).contains(&d.sent_grade_pct));
+        assert!(d.forces.net().is_finite());
+        assert!(d.at_m >= 0.0);
     }
 }

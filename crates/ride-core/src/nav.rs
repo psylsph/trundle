@@ -5,6 +5,8 @@
 //! Pure: geometry and tags in, decisions out. The engine owns the state
 //! machine; this module owns what the decisions are.
 
+use serde::Serialize;
+
 use crate::graph::{Dir, Graph, NodeId, SegmentId};
 
 /// Exits are shown from 150 m before the junction (build plan §8).
@@ -15,7 +17,7 @@ pub const LOOKAHEAD_M: f64 = 150.0;
 pub const LOCK_M: f64 = 10.0;
 
 /// One way out of a junction node.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Exit {
     pub segment: SegmentId,
     /// Travel direction on that segment.

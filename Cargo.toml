@@ -6,6 +6,7 @@ members = [
     "crates/ride-data",
     "crates/ride-record",
     "crates/ride-cli",
+    "src-tauri",
 ]
 
 [workspace.package]

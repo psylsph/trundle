@@ -79,7 +79,7 @@ impl Fault {
 }
 
 /// What the app reads off the bike each tick.
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, serde::Serialize)]
 pub struct Telemetry {
     pub power_w: f64,
     pub cadence_rpm: f64,
@@ -170,6 +170,16 @@ impl SimBike {
     }
 
     /// Direct-power target, watts (§5 keyboard: ↑/↓, 1–5, 0).
+    /// The direct-power target currently set by the app (shell key map).
+    pub fn direct_power_w(&self) -> f64 {
+        self.direct_target_w
+    }
+
+    /// The cadence target currently set by the app (shell key map).
+    pub fn cadence_rpm(&self) -> f64 {
+        self.cadence_target_rpm
+    }
+
     pub fn set_direct_power(&mut self, watts: f64) {
         self.direct_target_w = watts.max(0.0);
     }

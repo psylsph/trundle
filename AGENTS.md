@@ -28,7 +28,8 @@ EA LIDAR / Overpass data routes — read it before touching map data.
 | `crates/ride-data/` | DTM tiles, coordinate transforms, (later) Overpass/EA sources, graph build, AreaPack. |
 | `crates/ride-record/` | Recorder, FIT writer (Stage 4). Skeleton only so far. |
 | `crates/ride-cli/` | `ride-cli spike ble` / `spike hill`; `run <script.toml>` scripted rides; `build-village` writes the fixture area pack. |
-| `ui/` | Svelte 5 + Vite + TS scaffold (Stage 1 UI comes later). |
+| `ui/` | Svelte 5 + Vite + TS app: connection screen, 20 Hz frame channel, keyboard map (`lib/keys.ts`), offline MapLibre map (`lib/MapView.svelte`), debug panel. |
+| `src-tauri/` | Tauri 2 shell — the only crate that knows Tauri exists. 20 Hz tokio loop steps the engine, speaks FTMS bytes to the sim, pushes frames over an IPC channel. |
 | `fixtures/` | Committed test data: `ftms/` (byte layout + vectors), `dtm/` (Hardknott profile), `overpass/` (cached OSM geometry), `village/` (hand-built area pack + ride script). |
 | `cache/` | Gitignored runtime data (DTM GeoTIFFs etc.). Never commit; never read in tests. |
 
@@ -89,6 +90,10 @@ only.
 4. ✅ `ride-trainer`: FTMS codec both directions, simulator (DirectPower +
    RiderModel + six faults), `Trainer` trait; `ride-cli run` scripted rides
    with `fixtures/village` and an integration test that checks determinism.
-5. Minimal Tauri window (Stage 1 gate) — `src-tauri/` deliberately deferred.
+5. ✅ Stage 1 gate: `src-tauri/` shell (20 Hz loop, `RideCmd` IPC, message
+   ring, gradient override + fault injection) and the full UI (connection
+   screen with TEST MODE badge, keyboard map, junction banner, debug panel,
+   offline map). Golden-trace test compares serialised bytes — serde_json's
+   float parser is not correctly rounded, so struct round-trips lose a ULP.
 
 Git: private repo `psylsph/local-ride` on GitHub (`origin`, branch `main`).
