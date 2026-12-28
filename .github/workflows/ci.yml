@@ -25,6 +25,11 @@ jobs:
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
+      - name: Install Linux system deps
+        if: matrix.os == 'ubuntu-latest'
+        # btleplug talks to BlueZ over D-Bus; libdbus-sys builds against
+        # the system dbus-1 (implementation-plan §2: ride-trainer owns BLE).
+        run: sudo apt-get update && sudo apt-get install -y libdbus-1-dev
       - name: Format
         run: cargo fmt --check
       - name: Clippy
