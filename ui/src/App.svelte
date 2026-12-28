@@ -180,7 +180,7 @@
           </span>
           {#each frame.snap.junction.exits as exit, i (i)}
             <button
-              class:chosen={frame?.snap.junction?.chosen === i}
+              class={frame?.snap.junction?.chosen === i ? 'chosen' : ''}
               onclick={() => send({ kind: 'selectExit', index: i })}
             >
               {i}: {exit.name ?? 'unnamed'}{exit.uturn ? ' (U-turn)' : ''}
