@@ -550,6 +550,14 @@ the UI lint/tests/build. No CI step calls a live map service.
 
 ## 14. Backlog
 
+- **AI riding friends** (planned, not built): virtual companions on the ride
+  map that keep you company on solo spins. Simple models first, per the
+  rider: start as scripted pace partners (hold a target power/pace, chat
+  canned lines at junctions), then graduate to small local models — the
+  home machine already runs llama.cpp/Gemma-class models for other projects —
+  for conversation or pacing advice while riding. Offline-first like the map:
+  no cloud, local model behind a trait, optional. Never blocks the ride; the
+  engine doesn't depend on the friend existing.
 - ESP32 handlebar buttons for turns, braking, U-turn
 - ~~Heart rate strap~~ (built: matched a watch 2026-12-29; one 28 s gap to
   explain — strap events now shown in debug and saved as log notes)
