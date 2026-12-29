@@ -40,6 +40,9 @@
   let debugOpen = $state(false)
   let err = $state<string | null>(null)
   let dem = $state<{ url: string; maxZoom: number } | null>(null)
+  /** Drawn once for each map, which can take a while on the first ride. */
+  let hills = $state<'drawing' | 'ready' | 'failed'>('drawing')
+  let slow = $state(false)
   let view = $state<'2d' | '3d' | 'fp'>('3d')
   let overlaysGeo = $state.raw<{ features: unknown[] } | null>(null)
   let sceneryProblem = $state<string | null>(null)
@@ -52,8 +55,12 @@
     demTiles()
       .then((d) => {
         dem = { url: convertFileSrc(d.tiles_dir), maxZoom: d.max_zoom }
+        hills = 'ready'
       })
-      .catch(() => {})
+      .catch(() => {
+        hills = 'failed'
+      })
+    const wait = window.setTimeout(() => (slow = true), 1500)
     // Show what is saved at once, then fetch the rest, however long the map
     // service is out.
     let timer: number | undefined
@@ -75,6 +82,7 @@
     loadOverlays(false)
     return () => {
       over = true
+      window.clearTimeout(wait)
       window.clearTimeout(timer)
     }
   })
@@ -221,6 +229,15 @@
 {#if frame?.record_problem}
   <div class="banner" data-testid="record-banner">
     This ride is not being saved: {frame.record_problem}
+  </div>
+{/if}
+{#if view !== '2d' && hills === 'drawing' && slow}
+  <div class="banner quiet" data-testid="hills-banner">
+    Drawing the hills. This is only needed once for each map; until then the ground is flat.
+  </div>
+{:else if view !== '2d' && hills === 'failed'}
+  <div class="banner quiet" data-testid="hills-banner">
+    The hills could not be drawn, so the ground is flat. Your gradients are not affected.
   </div>
 {/if}
 {#if sceneryProblem}

@@ -282,6 +282,117 @@ fn level_roads(grid: &mut [f64], places: &[[f64; 2]], spans: &[Span], tile: (u8,
     }
 }
 
+/// Tiles are drawn on this many threads at most; each needs its own copy of
+/// the ground it is drawing.
+const MAX_PAINTERS: usize = 6;
+
+/// Draws tiles one after another, keeping open the rasters it needs.
+struct Painter<'a> {
+    rasters: &'a [(PathBuf, Bbox)],
+    spans: &'a [Span],
+    /// Opened when first needed; `None` inside for one that cannot be read.
+    grids: Vec<Option<Option<DtmGrid>>>,
+    /// Which were used in this column of tiles.
+    used: Vec<bool>,
+}
+
+impl<'a> Painter<'a> {
+    fn new(rasters: &'a [(PathBuf, Bbox)], spans: &'a [Span]) -> Self {
+        Painter {
+            rasters,
+            spans,
+            grids: rasters.iter().map(|_| None).collect(),
+            used: vec![false; rasters.len()],
+        }
+    }
+
+    fn sample(&mut self, i: usize, e: f64, n: f64) -> Option<f64> {
+        self.used[i] = true;
+        let path = &self.rasters[i].0;
+        let grid = self.grids[i].get_or_insert_with(|| DtmGrid::open(path).ok());
+        grid.as_mut()?.sample_bng(e, n).ok()?
+    }
+
+    /// Each raster holds many megabytes: let go of those now behind us.
+    fn next_column(&mut self) {
+        for (grid, used) in self.grids.iter_mut().zip(&mut self.used) {
+            if !std::mem::take(used) {
+                *grid = None;
+            }
+        }
+    }
+
+    fn draw(&mut self, (zoom, x, y): (u8, u32, u32)) -> Result<Option<DemTile>, DataError> {
+        let (west, south, east, north) = tile_bounds(zoom, x, y);
+        // The tile box in BNG: corners transformed, then axis-aligned.
+        let box_pts = [
+            wgs84_to_bng(south, west),
+            wgs84_to_bng(north, west),
+            wgs84_to_bng(south, east),
+            wgs84_to_bng(north, east),
+        ]
+        .into_iter()
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| DataError::Dem {
+            message: e.to_string(),
+        })?;
+        let box_pts: Vec<(f64, f64)> = box_pts;
+        let (min_e, min_n) = box_pts.iter().fold((f64::INFINITY, f64::INFINITY), |a, p| {
+            (a.0.min(p.0), a.1.min(p.1))
+        });
+        let (max_e, max_n) = box_pts
+            .iter()
+            .fold((f64::NEG_INFINITY, f64::NEG_INFINITY), |a, p| {
+                (a.0.max(p.0), a.1.max(p.1))
+            });
+        let tile_box = Bbox::new(min_e, min_n, max_e, max_n);
+        let here: Vec<usize> = (0..self.rasters.len())
+            .filter(|&i| self.rasters[i].1.intersects(&tile_box))
+            .collect();
+        let mut grid = vec![f64::NAN; 256 * 256];
+        let mut places = vec![[f64::NAN; 2]; 256 * 256];
+        for (py, row) in grid.chunks_mut(256).enumerate() {
+            let lat = row_to_lat(f64::from(y) + (py as f64 + 0.5) / 256.0, zoom);
+            for (px, cell) in row.iter_mut().enumerate() {
+                // Each pixel by itself: tiles lie at an angle to the
+                // National Grid, so stepping along it misplaces them.
+                let lon = west + (px as f64 + 0.5) / 256.0 * (east - west);
+                let Ok((easting, northing)) = wgs84_to_bng(lat, lon) else {
+                    continue;
+                };
+                places[py * 256 + px] = [easting, northing];
+                for &i in &here {
+                    if !self.rasters[i].1.contains(easting, northing) {
+                        continue;
+                    }
+                    if let Some(elev) = self.sample(i, easting, northing) {
+                        *cell = elev;
+                        break;
+                    }
+                }
+                if cell.is_finite() {
+                    continue;
+                }
+                // Off the map: carry its edge outwards. Going by place,
+                // not by tile, makes neighbouring tiles agree.
+                let Some((i, [e, n])) = nearest_edge(self.rasters, easting, northing) else {
+                    continue;
+                };
+                if let Some(elev) = self.sample(i, e, n) {
+                    *cell = elev;
+                }
+            }
+        }
+        if grid.iter().all(|v| !v.is_finite()) {
+            return Ok(None); // No DTM here at all; MapLibre keeps it flat.
+        }
+        fill_gaps(&mut grid);
+        level_roads(&mut grid, &places, self.spans, (zoom, x, y));
+        let png = png_of(&grid);
+        Ok(Some(DemTile { zoom, x, y, png }))
+    }
+}
+
 /// Render `bbox` into a terrarium tile pyramid from the cached DTM blocks,
 /// with the ground levelled to the roads of `area`.
 pub fn render(
@@ -332,94 +443,52 @@ pub fn render(
         area_b.total_cmp(&area_a)
     });
 
-    // Opened when first needed; `None` inside for one that cannot be read.
-    let mut grids: Vec<Option<Option<DtmGrid>>> = rasters.iter().map(|_| None).collect();
     let spans = road_spans(area);
-    let mut tiles = Vec::new();
+    // Column by column, so that neighbours share their rasters.
+    let mut wanted = Vec::new();
     for zoom in min_zoom..=max_zoom {
         // Tile indices shrink by two per zoom level down from the top.
         let scale = 1u32 << (max_zoom - zoom);
         for x in (x0 / scale)..=(x1 / scale) {
-            for y in (y0 / scale)..=(y1 / scale) {
-                let (west, south, east, north) = tile_bounds(zoom, x, y);
-                // The tile box in BNG: corners transformed, then axis-aligned.
-                let box_pts = [
-                    wgs84_to_bng(south, west),
-                    wgs84_to_bng(north, west),
-                    wgs84_to_bng(south, east),
-                    wgs84_to_bng(north, east),
-                ]
-                .into_iter()
-                .collect::<Result<Vec<_>, _>>()
-                .map_err(|e| dem_err(e.to_string()))?;
-                let box_pts: Vec<(f64, f64)> = box_pts;
-                let (min_e, min_n) = box_pts.iter().fold((f64::INFINITY, f64::INFINITY), |a, p| {
-                    (a.0.min(p.0), a.1.min(p.1))
-                });
-                let (max_e, max_n) = box_pts
-                    .iter()
-                    .fold((f64::NEG_INFINITY, f64::NEG_INFINITY), |a, p| {
-                        (a.0.max(p.0), a.1.max(p.1))
-                    });
-                let tile_box = Bbox::new(min_e, min_n, max_e, max_n);
-                let here: Vec<usize> = (0..rasters.len())
-                    .filter(|&i| rasters[i].1.intersects(&tile_box))
-                    .collect();
-                let mut grid = vec![f64::NAN; 256 * 256];
-                let mut places = vec![[f64::NAN; 2]; 256 * 256];
-                for (py, row) in grid.chunks_mut(256).enumerate() {
-                    let lat = row_to_lat(f64::from(y) + (py as f64 + 0.5) / 256.0, zoom);
-                    for (px, cell) in row.iter_mut().enumerate() {
-                        // Each pixel by itself: tiles lie at an angle to the
-                        // National Grid, so stepping along it misplaces them.
-                        let lon = west + (px as f64 + 0.5) / 256.0 * (east - west);
-                        let Ok((easting, northing)) = wgs84_to_bng(lat, lon) else {
-                            continue;
-                        };
-                        places[py * 256 + px] = [easting, northing];
-                        for &i in &here {
-                            let (path, bbox) = &rasters[i];
-                            if !bbox.contains(easting, northing) {
-                                continue;
-                            }
-                            let grid = grids[i].get_or_insert_with(|| DtmGrid::open(path).ok());
-                            let Some(dtm) = grid else { continue };
-                            if let Ok(Some(elev)) = dtm.sample_bng(easting, northing) {
-                                *cell = elev;
-                                break;
-                            }
-                        }
-                        if cell.is_finite() {
-                            continue;
-                        }
-                        // Off the map: carry its edge outwards. Going by place,
-                        // not by tile, makes neighbouring tiles agree.
-                        let Some((i, [e, n])) = nearest_edge(&rasters, easting, northing) else {
-                            continue;
-                        };
-                        let grid =
-                            grids[i].get_or_insert_with(|| DtmGrid::open(&rasters[i].0).ok());
-                        if let Some(dtm) = grid
-                            && let Ok(Some(elev)) = dtm.sample_bng(e, n)
-                        {
-                            *cell = elev;
-                        }
-                    }
-                }
-                if grid.iter().all(|v| !v.is_finite()) {
-                    continue; // No DTM here at all; MapLibre keeps it flat.
-                }
-                fill_gaps(&mut grid);
-                level_roads(&mut grid, &places, &spans, (zoom, x, y));
-                let png = png_of(&grid);
-                tiles.push(DemTile { zoom, x, y, png });
-            }
+            wanted.extend(((y0 / scale)..=(y1 / scale)).map(|y| (zoom, x, y)));
         }
     }
+    // The rider is waiting, but the ride needs a core or two as well.
+    let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let share = wanted
+        .len()
+        .div_ceil((cores / 2).clamp(1, MAX_PAINTERS))
+        .max(1);
+    let parts = std::thread::scope(|scope| {
+        let painters: Vec<_> = wanted
+            .chunks(share)
+            .map(|part| {
+                let mut painter = Painter::new(&rasters, &spans);
+                scope.spawn(move || {
+                    let mut tiles = Vec::new();
+                    let mut column = None;
+                    for &(zoom, x, y) in part {
+                        if column.replace((zoom, x)).is_some_and(|c| c != (zoom, x)) {
+                            painter.next_column();
+                        }
+                        tiles.extend(painter.draw((zoom, x, y))?);
+                    }
+                    Ok(tiles)
+                })
+            })
+            .collect();
+        painters
+            .into_iter()
+            .map(|p| {
+                p.join()
+                    .unwrap_or_else(|_| Err(dem_err("drawing the ground failed".into())))
+            })
+            .collect::<Result<Vec<Vec<DemTile>>, DataError>>()
+    })?;
     Ok(DemTileset {
         min_zoom,
         max_zoom,
-        tiles,
+        tiles: parts.into_iter().flatten().collect(),
     })
 }
 
