@@ -12,10 +12,11 @@ import { createSky } from './sky'
 import { CELL, HEDGE, TREE, TUFT, type Built, type Cell } from './square'
 import { hash, SQUARE } from './util'
 
+/** `pixels`: the most drawn at once, however big the window. */
 export const LEVELS = {
-  low: { ratio: 0.8, shadow: 1024, radius: 30, tree: [28, 42], hedge: [22, 34], grass: [12, 22] },
-  medium: { ratio: 1, shadow: 2048, radius: 48, tree: [44, 64], hedge: [36, 54], grass: [24, 40] },
-  high: { ratio: 2, shadow: 4096, radius: 95, tree: [95, 125], hedge: [80, 110], grass: [38, 62] },
+  low: { ratio: 0.8, pixels: 1.1e6, shadow: 1024, radius: 30, tree: [28, 42], hedge: [22, 34], grass: [12, 22] },
+  medium: { ratio: 1, pixels: 2.2e6, shadow: 2048, radius: 48, tree: [44, 64], hedge: [36, 54], grass: [24, 40] },
+  high: { ratio: 2, pixels: Infinity, shadow: 4096, radius: 95, tree: [95, 125], hedge: [80, 110], grass: [38, 62] },
 }
 export type Level = keyof typeof LEVELS
 
@@ -139,10 +140,13 @@ export class World {
     this.plants.HEDGE.value.fromArray(q.hedge)
     this.plants.GRASS.value.fromArray(q.grass)
     this.sky.shadows(q.shadow, q.radius)
-    this.renderer.setPixelRatio(level === 'high' ? Math.min(2, devicePixelRatio) : q.ratio)
   }
 
   resize(width: number, height: number) {
+    const { ratio, pixels } = LEVELS[this.level]
+    const most = Math.sqrt(pixels / Math.max(1, width * height))
+    const wanted = this.level === 'high' ? Math.min(ratio, devicePixelRatio) : ratio
+    this.renderer.setPixelRatio(Math.min(wanted, most))
     this.renderer.setSize(width, height)
     this.camera.aspect = width / Math.max(1, height)
     this.camera.updateProjectionMatrix()

@@ -5,6 +5,7 @@
   import { sceneHills, sceneOpen, sceneSquare } from '../bridge'
   import { glide, SWING, type LonLat, type View } from '../camera'
   import MiniMap from '../MiniMap.svelte'
+  import { display } from '../display.svelte'
   import type { Frame } from '../types'
   import { eyeOf, fromView, nextLevel, toView } from './eye'
   import { LEVELS, World, type Level } from './world'
@@ -29,9 +30,25 @@
   let ready = $state(false)
   let speed = $state('')
 
-  onMount(() => {
+  function levelNow(): Level {
+    if (display.detail !== 'auto') return display.detail
     const saved = localStorage.getItem('sceneryLevel') ?? ''
-    let level: Level = saved in LEVELS ? (saved as Level) : 'medium'
+    return saved in LEVELS ? (saved as Level) : 'medium'
+  }
+  let level = levelNow()
+
+  function setLevel(to: Level) {
+    if (!world || to === level) return
+    level = to
+    world.setLevel(to)
+    world.resize(host.clientWidth, host.clientHeight)
+  }
+  $effect(() => {
+    // Changed during the ride.
+    setLevel(levelNow())
+  })
+
+  onMount(() => {
     let made: World
     try {
       const supply = { square: sceneSquare, hills: sceneHills }
@@ -68,12 +85,11 @@
       host.dataset.stats = JSON.stringify({ fps: Math.round(fps * 10) / 10, ...made.stats() })
       speed = `${Math.round(fps)} frames a second, ${level} detail`
       // Loading is slower than riding, and a hidden window hardly draws.
-      const lower = made.ready && !document.hidden ? nextLevel(level, fps) : level
+      const tuning = display.detail === 'auto' && made.ready && !document.hidden
+      const lower = tuning ? nextLevel(level, fps) : level
       if (lower !== level) {
-        level = lower
-        made.setLevel(level)
-        made.resize(host.clientWidth, host.clientHeight)
-        localStorage.setItem('sceneryLevel', level)
+        localStorage.setItem('sceneryLevel', lower)
+        setLevel(lower)
       }
       drawn = 0
       since = now

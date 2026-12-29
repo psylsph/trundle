@@ -31,7 +31,6 @@ const ride = () =>
     frame: null,
     info: { name: 'Sim', sim: true } as never,
     geojson: null,
-    powerWindow: 3,
     onFinish: () => {},
     onMapGrown: () => {},
   })

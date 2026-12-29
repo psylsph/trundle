@@ -27,8 +27,8 @@ gi.require_version('Gtk', '3.0')
 gi.require_version('WebKit2', '4.1')
 from gi.repository import GLib, Gtk, WebKit2  # noqa: E402
 
-# The window's default and smallest sizes (src-tauri/tauri.conf.json).
-SIZES = [(1180, 760), (800, 560)]
+# The window's default, a middling and its smallest size (src-tauri/tauri.conf.json).
+SIZES = [(1600, 900), (1180, 760), (800, 560)]
 
 MOCK = """
 localStorage.setItem('trainer', '%s');
@@ -171,7 +171,7 @@ class Layout(unittest.TestCase):
             made = ('terrain', 'shape')
             selects = [c for c in page.controls() if c['tag'] == 'select' and c['id'] not in made]
             route = page.js("!!document.querySelector('[data-testid=test-route]')")
-            self.assertEqual(len(selects), 6 if route else 5)
+            self.assertEqual(len(selects), 7 if route else 6)
             self.assertEqual(len({round(c['left']) for c in selects}), 1)
             self.assertEqual(len({round(c['width']) for c in selects}), 1)
 

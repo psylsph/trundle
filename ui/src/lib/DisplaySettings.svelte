@@ -1,0 +1,52 @@
+<script lang="ts">
+  // The display settings, one row each: on the start screen and during a ride.
+  import { DETAILS, display, fillScreen, keepDisplay } from './display.svelte'
+  import { POWER_WINDOWS } from './power'
+
+  let { disabled = false }: { disabled?: boolean } = $props()
+
+  function chooseDetail() {
+    // Automatic starts afresh, not from where slow frames once left it.
+    localStorage.removeItem('sceneryLevel')
+    keepDisplay()
+  }
+</script>
+
+<label class="row">
+  Window
+  <select
+    value={display.full ? 'full' : 'window'}
+    onchange={(e) => fillScreen(e.currentTarget.value === 'full')}
+    {disabled}
+    title="Full Screen (F11)"
+    data-testid="window"
+  >
+    <option value="window">Normal Size</option>
+    <option value="full">Full Screen (F11)</option>
+  </select>
+</label>
+<label class="row">
+  Power Shown
+  <select bind:value={display.powerWindow} onchange={keepDisplay} {disabled} data-testid="power-window">
+    {#each POWER_WINDOWS as s (s)}
+      <option value={s}>{s ? `${s} s Average` : 'Every Reading'}</option>
+    {/each}
+  </select>
+</label>
+<label class="row">
+  Rider’s View
+  <select bind:value={display.scenery} onchange={keepDisplay} {disabled} data-testid="scenery">
+    <option value="simple">Simple Scenery</option>
+    <option value="detailed">Detailed Scenery (Trial)</option>
+  </select>
+</label>
+{#if display.scenery === 'detailed'}
+  <label class="row">
+    Scenery Detail
+    <select bind:value={display.detail} onchange={chooseDetail} {disabled} data-testid="detail">
+      {#each DETAILS as [value, label] (value)}
+        <option {value}>{label}</option>
+      {/each}
+    </select>
+  </label>
+{/if}

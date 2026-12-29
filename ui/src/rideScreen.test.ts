@@ -23,6 +23,7 @@ vi.mock('./lib/bridge', () => ({
     seen.sent.push(to)
     return [4000, 3000]
   },
+  fullScreen: async (on: boolean | null) => on ?? true,
   rideCommand: async (cmd: RideCmd) => {
     seen.sent.push(cmd)
   },
@@ -75,7 +76,6 @@ function ride(home?: RouteStatus, along?: RouteStatus, cooldown?: number) {
     info: { name: 'Sim', simulated: true },
     geojson: null,
     route,
-    powerWindow: 0,
     onFinish,
     onMapGrown: () => {},
   })
@@ -95,6 +95,34 @@ describe('ride screen', () => {
       views.push(seen.map.mode)
     }
     expect(views).toEqual(['3d', 'fp', '2d', '3d'])
+    expect(seen.sent).toEqual([])
+  })
+
+  it('changes the display during the ride, and keeps it', async () => {
+    const { getByTestId, queryByTestId, getByText } = ride()
+    getByText('Watts, 3 s')
+    await fireEvent.keyDown(window, { code: 'KeyD' })
+    const power = getByTestId('power-window')
+    power.focus()
+    await fireEvent.change(power, { target: { value: '10' } })
+    getByText('Watts, 10 s')
+    expect(localStorage.getItem('powerWindow')).toBe('10')
+    // The ride keys work again at once.
+    expect(document.activeElement).not.toBe(power)
+
+    await fireEvent.change(getByTestId('window'), { target: { value: 'full' } })
+    await vi.waitFor(() => expect(localStorage.getItem('fullScreen')).toBe('true'))
+
+    expect(queryByTestId('detail')).toBeNull()
+    await fireEvent.change(getByTestId('scenery'), { target: { value: 'detailed' } })
+    await fireEvent.change(getByTestId('detail'), { target: { value: 'high' } })
+    expect(localStorage.getItem('sceneryDetail')).toBe('high')
+    await fireEvent.change(getByTestId('scenery'), { target: { value: 'simple' } })
+
+    await fireEvent.click(getByText('Show It'))
+    expect(seen.map.mode).toBe('fp')
+    await fireEvent.keyDown(window, { code: 'Escape' })
+    expect(queryByTestId('display-settings')).toBeNull()
     expect(seen.sent).toEqual([])
   })
 

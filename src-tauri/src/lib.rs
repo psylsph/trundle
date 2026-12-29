@@ -1073,6 +1073,17 @@ async fn search_place(query: String, state: State<'_, AppState>) -> Result<Vec<P
         .map_err(|e| e.to_string())
 }
 
+/// Fill the screen or not; `None` for the other of the two. Returns which.
+#[tauri::command]
+fn full_screen(on: Option<bool>, window: tauri::WebviewWindow) -> Result<bool, String> {
+    let on = match on {
+        Some(on) => on,
+        None => !window.is_fullscreen().map_err(|e| e.to_string())?,
+    };
+    window.set_fullscreen(on).map_err(|e| e.to_string())?;
+    Ok(on)
+}
+
 /// Elevation blocks for an area: all of them, and those not here yet.
 #[derive(Serialize)]
 struct AreaBlocks {
@@ -1912,6 +1923,7 @@ pub fn run() {
             app_info,
             search_place,
             area_blocks,
+            full_screen,
             prepare_area,
             snap_road,
             save_setup,

@@ -73,6 +73,7 @@ describe('key map', () => {
     expect(keyCmd(down('F1'), simCtx)).toBe('debug')
     expect(keyCmd(down('F1'), realCtx)).toBe('debug')
     expect(keyCmd(down('KeyN'), realCtx)).toBe('skip')
+    expect(keyCmd(down('KeyD'), realCtx)).toBe('display')
   })
 
   it('maps time scale and cadence and gear keys', () => {

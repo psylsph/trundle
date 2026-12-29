@@ -32,6 +32,11 @@ export async function searchPlace(query: string): Promise<Place[]> {
   return invoke('search_place', { query })
 }
 
+/** Fill the screen or not; with no choice, the other of the two. Says which it is now. */
+export async function fullScreen(on: boolean | null): Promise<boolean> {
+  return invoke('full_screen', { on })
+}
+
 /** Elevation blocks an area needs, and how many are not downloaded yet. */
 export async function areaBlocks(
   lat: number,

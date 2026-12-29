@@ -446,6 +446,9 @@ Visual stages:
   junction turns, friends and ghost, railway bridges; (3) settings, and a check
   on Windows. It is a choice, "Rider's View", and the simple view stays for
   slower graphics and whenever the detailed one cannot draw.
+  - Display settings (window, power shown, rider's view, scenery detail) can be
+    changed during a ride: Display button or D. F11 fills the screen. Automatic
+    detail steps down when slow; a chosen level stays.
   - `ride-data::scene` cuts the map into 240 m squares aligned to BNG metres
     (roads, shapes, heights on a 4 m grid); a web worker (`ui/src/lib/world/`)
     turns one into meshes and plant lists. Made-up detail is hashed from BNG

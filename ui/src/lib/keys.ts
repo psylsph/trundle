@@ -56,13 +56,13 @@ export function exitStep(junction: JunctionView | null, dir: 1 | -1): RideCmd | 
 }
 
 /**
- * Map one key event to a shell command, or `"debug"` for F1, `"skip"` for N, or
- * `null` for unmapped / gated keys.
+ * Map one key event to a shell command, `"debug"` for F1, `"skip"` for N,
+ * `"display"` for D, or `null` for unmapped / gated keys.
  */
 export function keyCmd(
   ev: KeyEventLike,
   ctx: KeyContext,
-): RideCmd | 'debug' | 'skip' | null {
+): RideCmd | 'debug' | 'skip' | 'display' | null {
   if (isTypingTarget(ev.target)) return null
 
   if (ev.type === 'keyup') {
@@ -128,6 +128,8 @@ export function keyCmd(
       return { kind: 'goHome' }
     case 'KeyN':
       return 'skip'
+    case 'KeyD':
+      return 'display'
     case 'KeyP':
       return { kind: 'pauseToggle' }
     case 'KeyC':

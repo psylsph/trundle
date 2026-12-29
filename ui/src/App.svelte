@@ -11,9 +11,10 @@
     saveUnfinished,
   } from './lib/bridge'
   import { FRIENDS, pacesOf } from './lib/company'
+  import { display, fillScreen } from './lib/display.svelte'
+  import DisplaySettings from './lib/DisplaySettings.svelte'
   import { describeRide, rideDate, readMaxHeart } from './lib/format'
   import Generate from './lib/Generate.svelte'
-  import { POWER_WINDOWS, savedPowerWindow } from './lib/power'
   import Ride from './lib/Ride.svelte'
   import RoutePreview from './lib/RoutePreview.svelte'
   import Rides from './lib/Rides.svelte'
@@ -61,9 +62,6 @@
   let maxHeart = $state<number | null>(readMaxHeart(localStorage.getItem('maxHeart')))
   let friends = $state(localStorage.getItem('friends') ?? 'none')
   let feel = $state(50)
-  /** What the first-person view is drawn with. */
-  let scenery = $state(localStorage.getItem('scenery') ?? 'simple')
-  let powerWindow = $state(savedPowerWindow(localStorage.getItem('powerWindow')))
   let err = $state<string | null>(null)
   let saved = $state<RideSummary | null>(null)
   /** Saved routes, newest first. */
@@ -89,6 +87,13 @@
     }
   }
   load()
+  if (display.full) fillScreen(true)
+
+  function onKey(ev: KeyboardEvent) {
+    if (ev.code !== 'F11' || ev.repeat) return
+    ev.preventDefault()
+    fillScreen(null)
+  }
 
   interface Ride {
     demo?: boolean
@@ -236,9 +241,11 @@
   }
 </script>
 
+<svelte:window onkeydown={onKey} />
+
 <main>
   {#if info}
-    <Ride {frame} {info} geojson={map?.roads ?? null} {powerWindow} route={map?.route} onFinish={finish} onMapGrown={redraw} />
+    <Ride {frame} {info} geojson={map?.roads ?? null} route={map?.route} onFinish={finish} onMapGrown={redraw} />
   {:else if settingUp}
     <Setup
       previous={app?.setup ?? null}
@@ -401,31 +408,7 @@
           {/each}
         </select>
       </label>
-      <label class="row">
-        Power Shown
-        <select
-          bind:value={powerWindow}
-          onchange={() => localStorage.setItem('powerWindow', String(powerWindow))}
-          disabled={busy}
-          data-testid="power-window"
-        >
-          {#each POWER_WINDOWS as s (s)}
-            <option value={s}>{s ? `${s} s Average` : 'Every Reading'}</option>
-          {/each}
-        </select>
-      </label>
-      <label class="row">
-        Rider’s View
-        <select
-          bind:value={scenery}
-          onchange={() => localStorage.setItem('scenery', scenery)}
-          disabled={busy}
-          data-testid="scenery"
-        >
-          <option value="simple">Simple Scenery</option>
-          <option value="detailed">Detailed Scenery (Trial)</option>
-        </select>
-      </label>
+      <DisplaySettings disabled={busy} />
       <label class="row">
         Gradient Feel
         <span class="slider">
@@ -497,14 +480,14 @@
     gap: 1rem;
   }
   /* One column of names and one of equal-width controls. */
-  .kit .row {
+  .kit :global(.row) {
     display: grid;
     grid-template-columns: 7rem minmax(0, 1fr);
     align-items: center;
     gap: 0.8rem;
   }
-  .kit .row select,
-  .kit .row input[type='number'] {
+  .kit :global(.row select),
+  .kit :global(.row input[type='number']) {
     box-sizing: border-box;
     width: 100%;
   }

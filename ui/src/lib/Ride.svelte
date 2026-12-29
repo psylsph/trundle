@@ -14,6 +14,8 @@
   } from './bridge'
   import Company from './Company.svelte'
   import DebugPanel from './DebugPanel.svelte'
+  import { display } from './display.svelte'
+  import DisplaySettings from './DisplaySettings.svelte'
   import { gradeColour, gradeInk } from './elevation'
   import ElevationStrip from './ElevationStrip.svelte'
   import { describeHeart, formatDistance, formatDuration, ZONE_COLOURS } from './format'
@@ -33,16 +35,14 @@
     onMapGrown: () => void
     /** The GPX route being followed. */
     route?: RoutePreview | null
-    /** Seconds of power to average on screen; 0 is off. */
-    powerWindow: number
   }
 
   const OVERLAY_RETRY_MS = 60_000
 
-  let { frame, info, geojson, onFinish, onMapGrown, route = null, powerWindow }: Props = $props()
+  let { frame, info, geojson, onFinish, onMapGrown, route = null }: Props = $props()
 
   let watts = $state(0)
-  let average = $derived(rollingAverage(powerWindow))
+  let average = $derived(rollingAverage(display.powerWindow))
   $effect(() => {
     if (frame) watts = average(performance.now() / 1000, frame.tel.power_w)
   })
@@ -50,6 +50,7 @@
   let msgs = $state<MsgLog[]>([])
   let strapEvents = $state<[number, string][]>([])
   let debugOpen = $state(false)
+  let displayOpen = $state(false)
   let err = $state<string | null>(null)
   let dem = $state<{ url: string; maxZoom: number } | null>(null)
   /** Drawn once for each map, which can take a while on the first ride. */
@@ -137,8 +138,12 @@
 
   // The detailed first-person view, on trial; the map's own is the fallback.
   let worldProblem = $state<string | null>(null)
-  const detailed = localStorage.getItem('scenery') === 'detailed'
-  let inWorld = $derived(detailed && view === 'fp' && !worldProblem)
+  $effect(() => {
+    // Chosen afresh: worth another try.
+    void [display.scenery, display.detail]
+    worldProblem = null
+  })
+  let inWorld = $derived(display.scenery === 'detailed' && view === 'fp' && !worldProblem)
   // Three.js is big: only for those who want it.
   let World = $state.raw<typeof import('./world/World.svelte').default | null>(null)
   $effect(() => {
@@ -187,6 +192,7 @@
   }
 
   function onKey(ev: KeyboardEvent) {
+    if (ev.code === 'Escape') displayOpen = false
     const cmd = keyCmd(
       {
         code: ev.code,
@@ -200,6 +206,8 @@
     if (cmd === 'debug') {
       debugOpen = !debugOpen
       ev.preventDefault()
+    } else if (cmd === 'display') {
+      displayOpen = !displayOpen
     } else if (cmd === 'skip') {
       if (canSkip) skip({ kind: 'junction' })
     } else if (cmd) {
@@ -238,7 +246,7 @@
 
 <header>
   <div class="big">
-    <b>{Math.round(watts)}</b><small>Watts{powerWindow ? `, ${powerWindow} s` : ''}</small>
+    <b>{Math.round(watts)}</b><small>Watts{display.powerWindow ? `, ${display.powerWindow} s` : ''}</small>
   </div>
   <div class="big">
     <b>{frame ? (frame.snap.speed * 3.6).toFixed(1) : '0.0'}</b><small>km/h</small>
@@ -314,6 +322,12 @@
     >
   </div>
   {#if !info.simulated}<span class="muted small trainer">{info.name}</span>{/if}
+  <button
+    class={displayOpen ? 'chosen' : 'ghost'}
+    onclick={() => (displayOpen = !displayOpen)}
+    data-testid="display"
+    title="Display Settings (D)">Display</button
+  >
   <button class="ghost" onclick={() => (debugOpen = !debugOpen)}>F1 Debug</button>
   <button class="ghost" onclick={onFinish} data-testid="disconnect">Finish</button>
 </header>
@@ -377,12 +391,15 @@
 <div class="ride">
   {#if inWorld}
     {#if World}
+      <!-- Smoothed edges can only be had from the start, so High starts again. -->
+      {#key display.detail === 'high'}
       <World
         {frame}
         {geojson}
         overlays={overlaysGeo}
         trail={trailLine}
         onProblem={(problem) => (worldProblem = problem)} debug={debugOpen} />
+      {/key}
     {/if}
   {:else}
     <MapView
@@ -405,6 +422,24 @@
     />
   {/if}
   {#if frame?.company.length}<Company company={frame.company} />{/if}
+  {#if displayOpen}
+    <!-- Focus left in a menu would swallow the ride keys. -->
+    <div
+      class="display"
+      role="group"
+      aria-label="Display Settings"
+      onchange={() => (document.activeElement as HTMLElement | null)?.blur()}
+      data-testid="display-settings"
+    >
+      <DisplaySettings />
+      {#if view !== 'fp'}
+        <p class="muted small">
+          Rider’s View is what 1st shows.
+          <button class="ghost" onclick={() => (view = 'fp')}>Show It</button>
+        </p>
+      {/if}
+    </div>
+  {/if}
   <div class="ways">
     {#if canSkip && skipping}
       <div class="skip" data-testid="skip-choices">
@@ -531,6 +566,34 @@
   }
   .banner.good button {
     border-color: #fff;
+  }
+  .display {
+    position: absolute;
+    z-index: 5;
+    top: 0.6rem;
+    right: 0.6rem;
+    width: 25rem;
+    max-width: calc(100% - 1.2rem);
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+    gap: 0.6rem;
+    padding: 0.9rem 1rem;
+    border-radius: 10px;
+    border: 1px solid var(--edge);
+    background: var(--panel);
+  }
+  .display :global(.row) {
+    display: grid;
+    grid-template-columns: 8rem minmax(0, 1fr);
+    align-items: center;
+    gap: 0.6rem;
+  }
+  .display p {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.6rem;
   }
   .ways {
     position: absolute;
