@@ -10,7 +10,8 @@
     "check": "svelte-check --tsconfig ./tsconfig.app.json && tsc -p tsconfig.node.json",
     "lint": "eslint .",
     "test": "vitest",
-    "test:run": "vitest run"
+    "test:run": "vitest run",
+    "test:layout": "/usr/bin/python3 layout/test_layout.py"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

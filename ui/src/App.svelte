@@ -117,10 +117,10 @@
             Your ride on {rideDate(unfinished.started_unix_ms)} was cut short: {describeRide(unfinished)}.
           </p>
           <button class="ghost" onclick={() => ride(false, unfinished.file)} disabled={busy}>
-            Carry on ({unfinished.simulated ? 'simulated bike' : 'KICKR'})
+            Carry On ({unfinished.simulated ? 'Simulated Bike' : 'KICKR'})
           </button>
           <button class="ghost" onclick={() => keep(unfinished.file)} disabled={busy}>
-            Save it as it is
+            Save It as It Is
           </button>
         </div>
       {/if}
@@ -130,20 +130,20 @@
         disabled={busy || !app?.setup || !app.has_area}
         data-testid="ride-home"
       >
-        {busy ? (real ? 'Finding trainer…' : 'Loading…') : 'Ride from home'}
+        {busy ? (real ? 'Finding Trainer…' : 'Loading…') : 'Ride from Home'}
       </button>
       <button class="ghost" onclick={() => (settingUp = true)} disabled={busy}>
-        {app?.setup ? 'Change home, weight or area' : 'Set up home'}
+        {app?.setup ? 'Change Home, Weight or Area' : 'Set Up Home'}
       </button>
       <button class="ghost" onclick={() => ride(true)} disabled={busy} data-testid="connect-sim">
-        Try the demo village
+        Try the Demo Village
       </button>
       <button class="ghost" onclick={() => (showRides = true)} disabled={busy}>
-        Past rides
+        Past Rides
       </button>
       </div>
       <div class="column kit">
-      <h2>Before you ride</h2>
+      <h2>Before You Ride</h2>
       <label class="row">
         Trainer
         <select
@@ -152,22 +152,22 @@
           disabled={busy}
           data-testid="trainer"
         >
-          <option value="sim">Simulated bike (test mode)</option>
+          <option value="sim">Simulated Bike (Test Mode)</option>
           <option value="kickr">KICKR CORE (Bluetooth)</option>
         </select>
       </label>
       <label class="row">
-        Heart rate
+        Heart Rate
         <select bind:value={heart} disabled={busy} data-testid="heart-choice">
           <option value="off">None</option>
-          <option value="strap">Bluetooth strap or watch</option>
+          <option value="strap">Bluetooth Strap or Watch</option>
           {#if !real || heart === 'sim'}
-            <option value="sim">Simulated (simulated bike only)</option>
+            <option value="sim">Simulated (Test Mode)</option>
           {/if}
         </select>
       </label>
       <label class="row">
-        Power shown
+        Power Shown
         <select
           bind:value={powerWindow}
           onchange={() => localStorage.setItem('powerWindow', String(powerWindow))}
@@ -175,18 +175,21 @@
           data-testid="power-window"
         >
           {#each POWER_WINDOWS as s (s)}
-            <option value={s}>{s ? `${s} s average` : 'Every reading'}</option>
+            <option value={s}>{s ? `${s} s Average` : 'Every Reading'}</option>
           {/each}
         </select>
       </label>
       <label class="row">
-        Gradient feel {feel}%
-        <input type="range" min="0" max="100" step="5" bind:value={feel} disabled={busy} />
+        Gradient Feel
+        <span class="slider">
+          <input type="range" min="0" max="100" step="5" bind:value={feel} disabled={busy} />
+          <span class="value">{feel}%</span>
+        </span>
       </label>
-      <p class="muted small">100% is the real hill. It changes only what the trainer pushes back.</p>
+      <p class="muted small hint">100% is the real hill. It changes only what the trainer pushes back.</p>
       {#if !real}
         <label class="row small muted">
-          Simulator seed
+          Simulator Seed
           <input type="number" bind:value={seed} data-testid="seed" />
         </label>
       {/if}
@@ -209,11 +212,11 @@
   }
   .start {
     margin: auto;
-    width: min(52rem, 100% - 3rem);
+    width: min(56rem, 100% - 3rem);
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(20rem, 1fr));
+    grid-template-columns: minmax(18rem, 5fr) minmax(24rem, 7fr);
     gap: 2.5rem;
-    align-items: start;
+    align-items: stretch;
     padding: 1.5rem 0;
   }
   .column {
@@ -224,15 +227,54 @@
   .kit {
     background: var(--panel);
     border-radius: 10px;
-    padding: 1.2rem 1.4rem;
+    padding: 1.4rem 1.5rem;
+    gap: 1rem;
+  }
+  /* One column of names and one of equal-width controls. */
+  .kit .row {
+    display: grid;
+    grid-template-columns: 7rem minmax(0, 1fr);
+    align-items: center;
+    gap: 0.8rem;
+  }
+  .kit .row select,
+  .kit .row input[type='number'] {
+    box-sizing: border-box;
+    width: 100%;
+  }
+  .slider {
+    display: flex;
+    align-items: center;
+    gap: 0.7rem;
+  }
+  .slider input {
+    flex: 1;
+    min-width: 0;
+    margin: 0;
+  }
+  .value {
+    min-width: 3rem;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+  }
+  .hint {
+    margin: -0.5rem 0 0 7.8rem;
+  }
+  /* Narrower than the app window allows, but not than a browser tab. */
+  @media (max-width: 760px) {
+    .start {
+      grid-template-columns: minmax(0, 1fr);
+    }
   }
   h1 {
     margin: 0;
     font: 700 4rem/1 var(--figures);
   }
   h2 {
-    margin: 0;
-    font-size: 1.25rem;
+    margin: 0 0 0.4rem;
+    padding-bottom: 0.7rem;
+    border-bottom: 1px solid var(--edge);
+    font-size: 1.35rem;
   }
   .lede {
     margin: 0 0 0.8rem;
@@ -259,6 +301,18 @@
     border-radius: 6px;
     padding: 0.45rem 0.6rem;
     accent-color: var(--sign-yellow);
+  }
+  /* Drawn here: WebKitGTK's own menu list pads the text until it is cut off. */
+  main :global(select) {
+    appearance: none;
+    font-size: 0.95rem;
+    line-height: 1.3;
+    text-overflow: ellipsis;
+    padding-right: 1.8rem;
+    background: var(--ink)
+      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8'%3E%3Cpath d='M1 1l5 5 5-5' fill='none' stroke='%23a9bcc5' stroke-width='2'/%3E%3C/svg%3E")
+      no-repeat right 0.6rem center;
+    cursor: pointer;
   }
   main :global(input[type='range']) {
     padding: 0;
@@ -326,12 +380,5 @@
   }
   main :global(.err) {
     color: #ff9d86;
-  }
-  .row {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    flex-wrap: wrap;
-    gap: 0.5rem;
   }
 </style>

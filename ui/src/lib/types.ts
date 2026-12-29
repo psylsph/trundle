@@ -132,12 +132,12 @@ export type RideCmd =
 
 /** The six fault buttons (§5), in display order. */
 export const FAULTS: { name: string; label: string; expected: string }[] = [
-  { name: 'drop_data', label: 'Drop data 3 s', expected: 'power fades and recovers' },
+  { name: 'drop_data', label: 'Drop Data 3 s', expected: 'power fades and recovers' },
   { name: 'disconnect', label: 'Disconnect', expected: 'banner, reconnect, gradient restored' },
-  { name: 'refuse_control', label: 'Refuse control', expected: 'message, no crash' },
-  { name: 'delay_replies', label: 'Delay replies 2 s', expected: 'old gradients dropped' },
-  { name: 'power_spike', label: '2,500 W spike', expected: 'rejected by sanity filter' },
-  { name: 'malformed', label: 'Malformed frame', expected: 'logged and ignored' },
+  { name: 'refuse_control', label: 'Refuse Control', expected: 'message, no crash' },
+  { name: 'delay_replies', label: 'Delay Replies 2 s', expected: 'old gradients dropped' },
+  { name: 'power_spike', label: '2,500 W Spike', expected: 'rejected by sanity filter' },
+  { name: 'malformed', label: 'Malformed Frame', expected: 'logged and ignored' },
 ]
 export interface HomeChoice {
   lat: number

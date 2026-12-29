@@ -24,7 +24,7 @@
   // The place to offer again: the one under way, else the saved home.
   // svelte-ignore state_referenced_locally
   let known = $state<Place | null>(
-    draft ?? (previous && { name: 'your saved home', lat: previous.home.lat, lon: previous.home.lon }),
+    draft ?? (previous && { name: 'Your Saved Home', lat: previous.home.lat, lon: previous.home.lon }),
   )
   let query = $state('')
   let places = $state<Place[]>([])
@@ -94,7 +94,7 @@
         await saveMass(mass)
       } else {
         const { lat, lon } = saved.home
-        await fetchArea({ name: 'your saved home', lat, lon })
+        await fetchArea({ name: 'Your Saved Home', lat, lon })
         await saveSetup({ mass_kg: mass, radius_km: radius, home: saved.home })
       }
       onDone()
@@ -124,66 +124,68 @@
 
 {#if !geojson}
   <section class="form">
-    <h1>Set up your rides</h1>
-    <label>
-      Rider plus bike, kg
-      <input type="number" min="30" max="250" bind:value={mass} disabled={busy} />
-    </label>
-    <label>
-      Area radius: {radius} km
-      <input type="range" min="5" max="25" bind:value={radius} disabled={busy} />
-    </label>
-    <p class="muted">
-      About {areaDownloadGb(radius).toFixed(1)} GB of 1 m elevation data, downloaded once. England
-      only.
-    </p>
-    {#if previous}
-      <button
-        disabled={busy || !mass}
-        onclick={() => previous && saveChanges(previous)}
-        data-testid="save-changes"
-      >
-        {radius === previous.radius_km && !refresh ? 'Save' : 'Save and download the map'}
-      </button>
-      <p class="muted small">Keeps your home where it is. To move it:</p>
-    {/if}
-    {#if known}
-      <button
-        class={{ ghost: previous !== null }}
-        disabled={busy}
-        onclick={() => known && download(known)}
-        data-testid="known-place"
-      >
-        {known.lat === previous?.home.lat && known.lon === previous.home.lon
-          ? 'Move home on the map'
-          : `Carry on with ${known.name}`}
-      </button>
-      <p class="muted small">Map data already downloaded is kept. Or search for somewhere else:</p>
-    {/if}
-    {#if !previous}
-      <p class="muted small">
-        Next you'll click the road outside your door on the map, then press Save home.
-      </p>
-    {/if}
-    <form onsubmit={search}>
+    <h1>Set Up Your Rides</h1>
+    <section class="card">
+      <h2>You and Your Area</h2>
       <label>
-        Home postcode, place, or "lat, lon"
-        <input type="text" bind:value={query} disabled={busy} data-testid="home-query" />
+        Rider Plus Bike, kg
+        <input type="number" min="30" max="250" bind:value={mass} disabled={busy} />
       </label>
-      <button disabled={busy || query.trim() === ''}>Search</button>
-    </form>
-    <p class="muted small">
-      A search goes to OpenStreetMap's Nominatim. Home itself is stored only on this computer.
-    </p>
-    {#each places as place (place.name + place.lat)}
-      <button class="ghost place" disabled={busy} onclick={() => download(place)}>
-        {place.name}
-      </button>
-    {/each}
-    <label class="check">
-      <input type="checkbox" bind:checked={refresh} disabled={busy} />
-      Download map data again, ignoring the saved copy
-    </label>
+      <label>
+        Area Radius: {radius} km
+        <input type="range" min="5" max="25" bind:value={radius} disabled={busy} />
+      </label>
+      <p class="muted small">
+        About {areaDownloadGb(radius).toFixed(1)} GB of 1 m elevation data, downloaded once.
+        England only.
+      </p>
+      <label class="check">
+        <input type="checkbox" bind:checked={refresh} disabled={busy} />
+        Download Map Data Again, Ignoring the Saved Copy
+      </label>
+    </section>
+    <section class="card">
+      <h2>Home</h2>
+      {#if known}
+        <button
+          class={{ ghost: previous !== null }}
+          disabled={busy}
+          onclick={() => known && download(known)}
+          data-testid="known-place"
+        >
+          {known.lat === previous?.home.lat && known.lon === previous.home.lon
+            ? 'Move Home on the Map'
+            : `Carry On with ${known.name}`}
+        </button>
+        <p class="muted small">Map data already downloaded is kept. Or search for somewhere else:</p>
+      {/if}
+      {#if !previous}
+        <p class="muted small">
+          Next you'll click the road outside your door on the map, then press Save Home.
+        </p>
+      {/if}
+      <form onsubmit={search}>
+        <label for="home-query">Home Postcode, Place, or "lat, lon"</label>
+        <div class="search">
+          <input
+            id="home-query"
+            type="text"
+            bind:value={query}
+            disabled={busy}
+            data-testid="home-query"
+          />
+          <button disabled={busy || query.trim() === ''}>Search</button>
+        </div>
+      </form>
+      {#each places as place (place.name + place.lat)}
+        <button class="ghost place" disabled={busy} onclick={() => download(place)}>
+          {place.name}
+        </button>
+      {/each}
+      <p class="muted small">
+        A search goes to OpenStreetMap's Nominatim. Home itself is stored only on this computer.
+      </p>
+    </section>
     {#if progress}
       <p data-testid="progress">
         Downloading {progress.stage}: {progress.done + 1} of {progress.total}
@@ -193,15 +195,26 @@
       <p>Working…</p>
     {/if}
     {#if err}<p class="err">{err}</p>{/if}
-    <button class="ghost" disabled={busy} onclick={onCancel}>Cancel</button>
+    <div class="actions">
+      <button class="ghost" disabled={busy} onclick={onCancel} data-testid="cancel">Cancel</button>
+      {#if previous}
+        <button
+          disabled={busy || !mass}
+          onclick={() => previous && saveChanges(previous)}
+          data-testid="save-changes"
+        >
+          {radius === previous.radius_km && !refresh ? 'Save' : 'Save and Download the Map'}
+        </button>
+      {/if}
+    </div>
   </section>
 {:else}
   <header>
     <span>
       {#if snap}
-        Start on <strong>{snap.name ?? 'unnamed road'}</strong>, heading
+        Start on <strong>{snap.name ?? 'Unnamed Road'}</strong>, heading
       {:else}
-        Click the road outside your door, then press Save home.
+        Click the road outside your door, then press Save Home.
       {/if}
     </span>
     {#if snap}
@@ -211,7 +224,7 @@
         </button>
       {/each}
     {/if}
-    <button disabled={busy || !snap} onclick={save} data-testid="save-home">Save home</button>
+    <button disabled={busy || !snap} onclick={save} data-testid="save-home">Save Home</button>
     {#if err}<span class="err">{err}</span>{/if}
     <span class="spacer"></span>
     <button class="ghost" onclick={() => (geojson = null)}>Back</button>
@@ -224,15 +237,26 @@
 <style>
   .form {
     margin: auto;
-    width: min(30rem, 92%);
+    width: min(34rem, 92%);
     display: flex;
     flex-direction: column;
-    gap: 0.7rem;
+    gap: 0.9rem;
     padding: 1rem 0;
-    overflow: auto;
   }
   h1 {
     margin: 0;
+  }
+  .card {
+    border-radius: 10px;
+    background: var(--panel);
+    padding: 0.9rem 1.2rem 1.1rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.7rem;
+  }
+  h2 {
+    margin: 0;
+    font-size: 1.2rem;
   }
   label,
   form {
@@ -243,6 +267,22 @@
   .check {
     flex-direction: row;
     align-items: center;
+  }
+  .search {
+    display: flex;
+    gap: 0.5rem;
+  }
+  .search input {
+    flex: 1;
+    min-width: 0;
+  }
+  .actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 0.6rem;
+  }
+  .actions button {
+    min-width: 8rem;
   }
   .place {
     text-align: left;

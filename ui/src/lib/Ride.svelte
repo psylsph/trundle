@@ -112,13 +112,13 @@
 
 <header>
   <div class="big">
-    <b>{Math.round(watts)}</b><small>watts{powerWindow ? `, ${powerWindow} s` : ''}</small>
+    <b>{Math.round(watts)}</b><small>Watts{powerWindow ? `, ${powerWindow} s` : ''}</small>
   </div>
   <div class="big">
     <b>{frame ? (frame.snap.speed * 3.6).toFixed(1) : '0.0'}</b><small>km/h</small>
   </div>
   <div class="big grade" style:background={gradeColour(grade)} style:color={gradeInk(grade)}>
-    <b>{grade.toFixed(1)}</b><small>% gradient</small>
+    <b>{grade.toFixed(1)}</b><small>% Gradient</small>
   </div>
   <dl class="stats">
     <div>
@@ -146,12 +146,12 @@
       </div>
     {/if}
   </dl>
-  {#if frame?.simulated}<span class="badge" data-testid="test-badge">TEST MODE</span>{/if}
+  {#if frame?.simulated}<span class="badge" data-testid="test-badge">Test Mode</span>{/if}
   {#if (frame?.time_scale ?? 1) !== 1}<span>×{frame?.time_scale}</span>{/if}
   {#if frame?.debug.paused}<span class="warn">Paused</span>{/if}
   {#if frame?.debug.braking}<span class="warn">Braking</span>{/if}
   <span class="spacer"></span>
-  <div class="seg" role="group" aria-label="Map view">
+  <div class="seg" role="group" aria-label="Map View">
     <button
       class={view === '2d' ? 'chosen' : 'ghost'}
       onclick={() => (view = '2d')}
@@ -168,12 +168,12 @@
       class={view === 'fp' ? 'chosen' : 'ghost'}
       onclick={() => (view = 'fp')}
       data-testid="view-fp"
-      title="First person"
+      title="First Person"
       >1st</button
     >
   </div>
   {#if !info.simulated}<span class="muted small trainer">{info.name}</span>{/if}
-  <button class="ghost" onclick={() => (debugOpen = !debugOpen)}>F1 debug</button>
+  <button class="ghost" onclick={() => (debugOpen = !debugOpen)}>F1 Debug</button>
   <button class="ghost" onclick={onFinish} data-testid="disconnect">Finish</button>
 </header>
 
@@ -185,7 +185,7 @@
 {#if frame?.end_of_map}
   <div class="banner" data-testid="end-of-map">
     The road ahead leaves the downloaded map.
-    <button onclick={() => send({ kind: 'uturn' })}>U-turn (U)</button>
+    <button onclick={() => send({ kind: 'uturn' })}>U-Turn (U)</button>
   </div>
 {/if}
 {#if frame?.record_problem}
@@ -213,8 +213,8 @@
     class="uturn"
     onclick={() => send({ kind: 'uturn' })}
     data-testid="uturn"
-    title="Turn round (U)"
-    >⟲ U-turn</button
+    title="Turn Round (U)"
+    >⟲ U-Turn</button
   >
   {#if frame?.snap.junction}
     <JunctionPanel

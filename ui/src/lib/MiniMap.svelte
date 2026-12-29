@@ -41,7 +41,7 @@
   })
 </script>
 
-<button type="button" class="mini" onclick={widen} title="Change the minimap's range">
+<button type="button" class="mini" onclick={widen} title="Change the Minimap's Range">
   <svg viewBox="{-reach} {-reach} {reach * 2} {reach * 2}" aria-label="Minimap">
     <circle r={reach} fill="#cfe0a6" />
     <g transform="rotate({-bearing}) translate({-at[0]} {-at[1]})" fill="none">

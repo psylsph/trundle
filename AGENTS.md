@@ -14,8 +14,9 @@ product shape, physics spec (§6), graph rules (§7), riding rules (§8),
 engineering conventions (§3), spike findings and live status (§11).
 
 The app is **Trundle** (formerly local-ride). Its identifier is
-`dev.psylsph.trundle`; `src-tauri/src/migrate.rs` moves a data dir left under
-the old `dev.psylsph.local-ride` on first start. Crates are `ride-*`.
+`local.trundle`; `src-tauri/src/migrate.rs` moves a data dir left under an
+earlier identifier on first start. Never put the owner's account handle in
+identifiers, paths or anything else the app writes. Crates are `ride-*`.
 
 ## Layout
 
@@ -43,6 +44,7 @@ cargo run -p ride-cli -- run fixtures/village/hill-loop.toml
 cargo run -p ride-cli -- build-area "lat,lon" --radius-km 10   # live services, into cache/
 cargo run -p ride-data --example tilebox -- --margin-m 300 <lat,lon ...>
 cd ui && npm run lint && npm run test:run && npm run build
+cd ui && npm run test:layout   # measures the screens in WebKitGTK (python3-gi, xvfb)
 ./scripts/install-desktop.sh   # Linux: build + desktop icon / menu entry
 ```
 
@@ -52,6 +54,12 @@ only.
 
 ## Conventions
 
+- UI labels, buttons, headings, menu choices and tooltips use Title Case (small
+  words like "a", "the", "of", "to" stay lower case). Full sentences and units
+  stay as normal.
+- Check layout in WebKitGTK (`test:layout`), not Chrome: it draws form controls
+  differently. `select` is styled in `App.svelte` because its own menu list
+  clips the text.
 - `ride-core` is sync and deterministic: `f64` floats, metres / m·s⁻¹ / watts
   internally, WGS84 only at edges, `thiserror` typed errors, seeded for golden
   tests. Same inputs + same seed ⇒ byte-identical outputs.

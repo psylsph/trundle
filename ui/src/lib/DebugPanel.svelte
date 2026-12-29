@@ -31,50 +31,50 @@
   <div class="grid">
     <div>
       <h3>Elevation</h3>
-      <p>raw {frame?.debug.elev_m.toFixed(1) ?? '—'} m</p>
-      <p>smoothed {frame?.debug.elev_smooth_m.toFixed(1) ?? '—'} m</p>
+      <p>Raw {frame?.debug.elev_m.toFixed(1) ?? '—'} m</p>
+      <p>Smoothed {frame?.debug.elev_smooth_m.toFixed(1) ?? '—'} m</p>
     </div>
     <div>
       <h3>Gradient</h3>
-      <p>true {frame?.debug.true_grade_pct.toFixed(2) ?? '—'} %</p>
-      <p>scaled {frame?.debug.scaled_grade_pct.toFixed(2) ?? '—'} %</p>
-      <p>sent {frame?.debug.sent_grade_pct.toFixed(2) ?? '—'} %</p>
+      <p>True {frame?.debug.true_grade_pct.toFixed(2) ?? '—'} %</p>
+      <p>Scaled {frame?.debug.scaled_grade_pct.toFixed(2) ?? '—'} %</p>
+      <p>Sent {frame?.debug.sent_grade_pct.toFixed(2) ?? '—'} %</p>
       {#if frame?.debug.override_grade_pct !== null && frame?.debug.override_grade_pct !== undefined}
-        <p class="warn">override {frame.debug.override_grade_pct.toFixed(1)} %</p>
+        <p class="warn">Override {frame.debug.override_grade_pct.toFixed(1)} %</p>
       {/if}
     </div>
     <div>
       <h3>Forces (N)</h3>
-      <p>gravity {frame?.debug.forces.gravity.toFixed(0)}</p>
-      <p>rolling {frame?.debug.forces.rolling.toFixed(0)}</p>
-      <p>air {frame?.debug.forces.air.toFixed(0)}</p>
-      <p>brake {frame?.debug.forces.brake.toFixed(0)}</p>
+      <p>Gravity {frame?.debug.forces.gravity.toFixed(0)}</p>
+      <p>Rolling {frame?.debug.forces.rolling.toFixed(0)}</p>
+      <p>Air {frame?.debug.forces.air.toFixed(0)}</p>
+      <p>Brake {frame?.debug.forces.brake.toFixed(0)}</p>
     </div>
     <div>
       <h3>Position</h3>
-      <p>segment {frame?.debug.segment ?? '—'}</p>
-      <p>at {frame?.debug.at_m.toFixed(0) ?? '—'} m</p>
+      <p>Segment {frame?.debug.segment ?? '—'}</p>
+      <p>At {frame?.debug.at_m.toFixed(0) ?? '—'} m</p>
       <p>
-        next junction
-        {frame?.snap.junction ? `node ${frame.snap.junction.node}` : 'none'}
+        Next Junction
+        {frame?.snap.junction ? `Node ${frame.snap.junction.node}` : 'None'}
       </p>
       <p>
-        chosen exit
+        Chosen Exit
         {frame?.snap.junction?.chosen !== null && frame?.snap.junction?.chosen !== undefined
           ? frame.snap.junction.exits[frame.snap.junction.chosen]?.name ?? '—'
-          : 'default'}
+          : 'Default'}
       </p>
     </div>
   </div>
   <div class="row">
     <label>
-      Gradient override %
+      Gradient Override %
       <input type="number" step="0.5" bind:value={overrideInput} data-testid="override-input" />
     </label>
     <button onclick={applyOverride}>Apply</button>
     <button onclick={() => send({ kind: 'override', pct: null })}>Clear</button>
   </div>
-  <h3>Faults (test mode)</h3>
+  <h3>Faults (Test Mode)</h3>
   <div class="faults">
     {#each FAULTS as fault (fault.name)}
       <button onclick={() => send({ kind: 'fault', name: fault.name })} title={fault.expected}>
@@ -83,12 +83,12 @@
     {/each}
   </div>
   {#if frame?.heart}
-    <h3>Heart rate strap</h3>
+    <h3>Heart Rate Strap</h3>
     <ul class="msgs" data-testid="strap-events">
       {#each [...strapEvents].reverse() as [at, text], i (strapEvents.length - i)}
         <li><span class="t">{formatDuration(at)}</span><span>{text}</span></li>
       {:else}
-        <li>nothing yet</li>
+        <li>Nothing Yet</li>
       {/each}
     </ul>
   {/if}
@@ -121,8 +121,6 @@
     margin: 0.6rem 0 0.2rem;
     font-size: 0.8rem;
     color: #9aa4ad;
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
   }
   .grid {
     display: grid;

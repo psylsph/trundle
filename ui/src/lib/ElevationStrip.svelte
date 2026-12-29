@@ -45,7 +45,7 @@
       />
     {/each}
   </svg>
-  <span class="label">next 1 km</span>
+  <span class="label">Next 1 km</span>
 </div>
 
 <style>

@@ -64,8 +64,8 @@ describe('ride helpers', () => {
   it('formats time, bearings and typed coordinates', () => {
     expect(formatDuration(3725)).toBe('1:02:05')
     expect(formatDuration(65)).toBe('1:05')
-    expect(compassName(350)).toBe('north')
-    expect(compassName(225)).toBe('south-west')
+    expect(compassName(350)).toBe('North')
+    expect(compassName(225)).toBe('South-West')
     expect(parseLatLon(' 54.394, -3.258 ')).toEqual({ lat: 54.394, lon: -3.258 })
     expect(parseLatLon('CA20 1EX')).toBeNull()
     expect(areaDownloadGb(10)).toBeGreaterThan(1.5)

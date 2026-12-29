@@ -67,3 +67,11 @@ jobs:
       - name: Build
         run: npm run build
         working-directory: ui
+      # Layout is measured in WebKitGTK, which draws the app on Linux.
+      - name: Install WebKitGTK
+        run: >-
+          sudo apt-get update && sudo apt-get install -y
+          python3-gi gir1.2-webkit2-4.1 xvfb
+      - name: Layout tests
+        run: npm run test:layout
+        working-directory: ui

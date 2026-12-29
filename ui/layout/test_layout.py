@@ -1,0 +1,201 @@
+#!/usr/bin/env python3
+"""Layout tests in WebKitGTK, the engine the app draws with on Linux.
+
+jsdom has no layout, and Chrome does not draw form controls the way WebKit
+does, so these build the UI, open it in WebKitGTK and measure it. The Tauri
+side is faked. Needs python3-gi, gir1.2-webkit2-4.1 and (with no display)
+xvfb. Run with `npm run test:layout`.
+"""
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+UI = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+if not os.environ.get('LAYOUT_IN_XVFB') and shutil.which('xvfb-run'):
+    os.environ['LAYOUT_IN_XVFB'] = '1'
+    os.execvp('xvfb-run', ['xvfb-run', '-a', sys.executable, *sys.argv])
+
+import gi
+
+gi.require_version('Gtk', '3.0')
+gi.require_version('WebKit2', '4.1')
+from gi.repository import GLib, Gtk, WebKit2  # noqa: E402
+
+# The window's default and smallest sizes (src-tauri/tauri.conf.json).
+SIZES = [(1180, 760), (800, 560)]
+
+MOCK = """
+localStorage.setItem('trainer', '%s');
+window.__TAURI_INTERNALS__ = {
+  transformCallback: () => 1,
+  invoke: async (cmd) => cmd === 'app_info'
+    ? { setup: { mass_kg: 95, radius_km: 10, home: { lat: 51, lon: -1, bearing_deg: 0 } },
+        draft: null, has_area: true, feel_pct: 50, unfinished: [] }
+    : null,
+};
+"""
+
+# Every visible control, with the room it has and the room its longest text needs.
+CONTROLS = """
+(() => {
+  const pen = document.createElement('canvas').getContext('2d')
+  return [...document.querySelectorAll('select, input, button')].map((e) => {
+    const r = e.getBoundingClientRect()
+    const s = getComputedStyle(e)
+    const px = (v) => parseFloat(v) || 0
+    pen.font = `${s.fontWeight} ${s.fontSize} ${s.fontFamily}`
+    const texts = e.tagName === 'SELECT' ? [...e.options].map((o) => o.text) : []
+    return {
+      tag: e.tagName.toLowerCase(), type: e.type, id: e.dataset.testid ?? null,
+      text: e.textContent.trim(), appearance: s.appearance, font: px(s.fontSize),
+      left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width,
+      room: e.clientWidth - px(s.paddingLeft) - px(s.paddingRight),
+      need: Math.max(0, ...texts.map((t) => pen.measureText(t).width)),
+      tall: e.clientHeight - px(s.paddingTop) - px(s.paddingBottom),
+      overflows: e.tagName === 'BUTTON' && e.scrollWidth > e.clientWidth + 1,
+    }
+  })
+})()
+"""
+
+
+class Page:
+    def __init__(self, url, size, trainer):
+        scripts = WebKit2.UserContentManager()
+        scripts.add_script(WebKit2.UserScript(
+            MOCK % trainer, WebKit2.UserContentInjectedFrames.ALL_FRAMES,
+            WebKit2.UserScriptInjectionTime.START, None, None))
+        self.view = WebKit2.WebView.new_with_user_content_manager(scripts)
+        self.window = Gtk.OffscreenWindow()
+        self.window.set_default_size(*size)
+        self.window.add(self.view)
+        self.window.show_all()
+        self.view.load_uri(url)
+        self.wait_for("document.querySelector('.start') && document.fonts.status === 'loaded'")
+
+    def js(self, code):
+        loop, out = GLib.MainLoop(), []
+
+        def done(view, result):
+            out.append(view.evaluate_javascript_finish(result).to_string())
+            loop.quit()
+
+        self.view.evaluate_javascript(f'JSON.stringify({code})', -1, None, None, None, done)
+        loop.run()
+        return None if out[0] == 'undefined' else json.loads(out[0])
+
+    def pause(self, ms):
+        loop = GLib.MainLoop()
+        GLib.timeout_add(ms, loop.quit)
+        loop.run()
+
+    def wait_for(self, condition):
+        for _ in range(100):
+            self.pause(100)
+            if self.js(f'!!({condition})'):
+                self.pause(200)
+                return
+        raise AssertionError(f'timed out waiting for {condition}')
+
+    def open_setup(self):
+        self.js("[...document.querySelectorAll('button')]"
+                ".find((b) => b.textContent.includes('Change Home')).click()")
+        self.wait_for("document.querySelector('.form')")
+
+    def controls(self):
+        return self.js(CONTROLS)
+
+    def sideways_scroll(self):
+        return self.js("(() => { const m = document.querySelector('main');"
+                       " return m.scrollWidth - m.clientWidth })()")
+
+    def close(self):
+        self.window.destroy()
+
+
+class Layout(unittest.TestCase):
+    url = ''
+
+    def every_page(self, check):
+        for size in SIZES:
+            for trainer in ('kickr', 'sim'):
+                with self.subTest(size=size, trainer=trainer):
+                    page = Page(self.url, size, trainer)
+                    try:
+                        check(page)
+                    finally:
+                        page.close()
+
+    def check_controls(self, page):
+        for c in page.controls():
+            name = f"{c['tag']} {c['id'] or c['text'][:30]}"
+            if c['tag'] == 'select':
+                # WebKitGTK's own menu list adds padding and clips the text.
+                self.assertEqual(c['appearance'], 'none', name)
+                self.assertGreaterEqual(c['room'], c['need'], f'{name}: text cut off sideways')
+                self.assertGreaterEqual(c['tall'], c['font'] * 1.15, f'{name}: text cut off')
+                self.assertLessEqual(c['font'], 16, f'{name}: text too large')
+            self.assertFalse(c['overflows'], f'{name}: label does not fit')
+        self.assertLessEqual(page.sideways_scroll(), 0, 'page scrolls sideways')
+
+    def test_start_screen(self):
+        def check(page):
+            self.check_controls(page)
+            # The settings share one column: same left edge, same width.
+            selects = [c for c in page.controls() if c['tag'] == 'select']
+            self.assertEqual(len(selects), 3)
+            self.assertEqual(len({round(c['left']) for c in selects}), 1)
+            self.assertEqual(len({round(c['width']) for c in selects}), 1)
+
+        self.every_page(check)
+
+    def test_setup_screen(self):
+        def check(page):
+            page.open_setup()
+            self.check_controls(page)
+            # Each panel's title is inside it, not across its top edge.
+            self.assertEqual(page.js(
+                "[...document.querySelectorAll('.card')].map((c) =>"
+                " c.querySelector('h2').getBoundingClientRect().top"
+                " > c.getBoundingClientRect().top)"), [True, True])
+            controls = page.controls()
+            by_id = {c['id']: c for c in controls if c['id']}
+            save, cancel = by_id['save-changes'], by_id['cancel']
+            # Save and Cancel are one row of actions under everything else.
+            self.assertAlmostEqual(save['top'], cancel['top'], delta=1)
+            self.assertGreater(save['left'], cancel['right'])
+            for c in controls:
+                if c['id'] not in ('save-changes', 'cancel'):
+                    self.assertLessEqual(c['bottom'], save['top'], c['id'] or c['text'])
+
+        self.every_page(check)
+
+
+def main():
+    # A fresh build in its own folder, so a running `tauri dev` is not touched.
+    with tempfile.TemporaryDirectory() as out:
+        subprocess.run(['npx', 'vite', 'build', '--outDir', out, '--logLevel', 'error'],
+                       cwd=UI, check=True)
+        # A separate process: a server thread here could free GTK objects.
+        server = subprocess.Popen(
+            [sys.executable, '-u', '-m', 'http.server', '0',
+             '--bind', '127.0.0.1', '--directory', out],
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+        try:
+            port = server.stdout.readline().split(' port ')[1].split()[0]
+            Layout.url = f'http://127.0.0.1:{port}/'
+            result = unittest.main(exit=False).result
+        finally:
+            server.terminate()
+            server.wait()
+    sys.exit(0 if result.wasSuccessful() else 1)
+
+
+if __name__ == '__main__':
+    main()

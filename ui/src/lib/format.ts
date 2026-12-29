@@ -47,8 +47,8 @@ export function describeRide(r: RideSummary): string {
 /** Heart rate for the ride screen, or why there is none. */
 export function describeHeart(h: HeartStatus): string {
   if (h.bpm !== null) return `${h.bpm} bpm`
-  if (h.connected) return 'no pulse yet'
-  return h.name ? 'heart rate lost, reconnecting' : 'looking for heart rate'
+  if (h.connected) return 'No Pulse Yet'
+  return h.name ? 'Heart Rate Lost, Reconnecting' : 'Looking for Heart Rate'
 }
 
 /** When a ride started, e.g. "29 Dec 2026, 10:48". */
@@ -74,7 +74,7 @@ export function closestBearing(bearings: number[], wanted: number): number {
 
 /** A compass bearing in words. */
 export function compassName(deg: number): string {
-  const names = ['north', 'north-east', 'east', 'south-east', 'south', 'south-west', 'west', 'north-west']
+  const names = ['North', 'North-East', 'East', 'South-East', 'South', 'South-West', 'West', 'North-West']
   return names[((Math.round(deg / 45) % 8) + 8) % 8]
 }
 

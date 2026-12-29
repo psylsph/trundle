@@ -34,11 +34,11 @@ describe('closestBearing', () => {
 describe('describeHeart', () => {
   it('shows the reading, or why there is none', () => {
     expect(describeHeart({ bpm: 142, connected: true, name: 'strap' })).toBe('142 bpm')
-    expect(describeHeart({ bpm: null, connected: true, name: 'strap' })).toBe('no pulse yet')
+    expect(describeHeart({ bpm: null, connected: true, name: 'strap' })).toBe('No Pulse Yet')
     expect(describeHeart({ bpm: null, connected: false, name: null })).toBe(
-      'looking for heart rate',
+      'Looking for Heart Rate',
     )
-    expect(describeHeart({ bpm: null, connected: false, name: 'strap' })).toContain('reconnecting')
+    expect(describeHeart({ bpm: null, connected: false, name: 'strap' })).toContain('Reconnecting')
   })
 })
 

@@ -17,10 +17,10 @@
 <div class="junction" data-testid="junction-banner">
   <p>
     {#if junction.dead_end}
-      Dead end in {Math.round(junction.distance_m)} m. You will turn round.
+      Dead End in {Math.round(junction.distance_m)} m. You will turn round.
     {:else}
       {junction.roundabout ? 'Roundabout' : 'Junction'} in {Math.round(junction.distance_m)} m
-      {#if junction.locked}<strong>locked</strong>{/if}
+      {#if junction.locked}<strong>Locked</strong>{/if}
     {/if}
   </p>
   {#if !junction.dead_end}
@@ -40,7 +40,7 @@
           </svg>
           <span>
             {#if junction.roundabout}{i + 1}.{/if}
-            {junction.exits[i].name ?? 'unnamed road'}
+            {junction.exits[i].name ?? 'Unnamed Road'}
           </span>
         </button>
       {/each}

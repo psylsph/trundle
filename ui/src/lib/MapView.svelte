@@ -408,7 +408,7 @@
       endMarker?.remove()
       return
     }
-    endMarker ??= new Marker({ element: element('map-end', 'End of map') })
+    endMarker ??= new Marker({ element: element('map-end', 'End of Map') })
     endMarker.setLngLat(end).addTo(map)
   })
 
@@ -433,29 +433,29 @@
 </script>
 
 <div class="wrap" onwheel={onWheel}>
-  <div bind:this={node} class="map" role="img" aria-label="Road map"></div>
+  <div bind:this={node} class="map" role="img" aria-label="Road Map"></div>
   {#if follow && mode === 'fp' && eye && geojson}
     <MiniMap {geojson} position={eye.position} bearing={eye.bearing} />
   {/if}
   {#if follow && mode !== 'fp'}
     <div class="zoom">
-      <button type="button" aria-label="Zoom in" onclick={() => zoomBy(1)}>+</button>
-      <button type="button" aria-label="Zoom out" onclick={() => zoomBy(-1)}>−</button>
+      <button type="button" aria-label="Zoom In" onclick={() => zoomBy(1)}>+</button>
+      <button type="button" aria-label="Zoom Out" onclick={() => zoomBy(-1)}>−</button>
     </div>
   {/if}
   {#if follow && mode === '3d'}
     <div class="zoom tilt">
       <button
         type="button"
-        aria-label="Tilt to see further ahead"
-        title="See further ahead"
+        aria-label="Tilt to See Further Ahead"
+        title="See Further Ahead"
         disabled={tilt >= TILT.max}
         onclick={() => tiltBy(TILT.step)}>▲</button
       >
       <button
         type="button"
-        aria-label="Tilt to look down more"
-        title="Look down more"
+        aria-label="Tilt to Look Down More"
+        title="Look Down More"
         disabled={tilt <= TILT.min}
         onclick={() => tiltBy(-TILT.step)}>▼</button
       >

@@ -38,19 +38,19 @@
 </script>
 
 <section class="rides">
-  <h1>Past rides</h1>
+  <h1>Past Rides</h1>
   <label>
     <input type="checkbox" bind:checked={trim} />
-    Leave out the first and last 200 m, to keep your front door private
+    Leave Out the First and Last 200 m, to Keep Your Front Door Private
   </label>
   {#if err}<p class="err" data-testid="rides-error">{err}</p>{/if}
   {#if exported}
     <div class="done" data-testid="exported">
       <p>Saved to {exported.path}</p>
-      <button class="ghost" onclick={() => showExport().catch(report)}>Show the file</button>
+      <button class="ghost" onclick={() => showExport().catch(report)}>Show the File</button>
       {#if !exported.ride.simulated && !exported.ride.demo}
         <button class="ghost" onclick={() => openStrava().catch(report)}>
-          Open Strava's upload page
+          Open Strava's Upload Page
         </button>
       {/if}
     </div>
@@ -61,7 +61,7 @@
       <li>
         <span>
           <b>{rideDate(ride.started_unix_ms)}</b>
-          {#if ride.simulated}<small>simulated</small>{:else if ride.demo}<small>demo village</small
+          {#if ride.simulated}<small>Simulated</small>{:else if ride.demo}<small>Demo Village</small
             >{/if}
           <br />{describeRide(ride)}
         </span>
