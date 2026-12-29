@@ -1,0 +1,385 @@
+# Release pipeline, modelled on home-energy-manager's Build & Release:
+# every platform builds to a *draft* release, and the release only goes
+# public once every expected installer is attached. GitHub flips a tag to
+# "latest" the moment a draft becomes public, so per-job publishing would
+# let releases/latest point at a release with half its installers missing.
+#
+# Cut a release with:  git tag v0.1.0 && git push origin v0.1.0
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_NET_RETRY: "10"
+  RUSTUP_MAX_RETRIES: "10"
+
+jobs:
+  # Gate every release: if tauri.conf.json and the workspace Cargo.toml
+  # disagree, or the tag does not match either, abort before any platform
+  # build spins up (catches the "bumped one, forgot the other" mistake).
+  verify-version:
+    name: Verify version sync
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check tauri.conf.json matches the workspace version
+        run: |
+          set -euo pipefail
+          conf="$(jq -r .version src-tauri/tauri.conf.json)"
+          cargo_ver="$(cargo metadata --no-deps --format-version 1 \
+            | jq -r '.packages[] | select(.name == "ride-desktop") | .version')"
+          if [ "$conf" != "$cargo_ver" ]; then
+            echo "::error::tauri.conf.json version ($conf) != workspace version ($cargo_ver)"
+            exit 1
+          fi
+      - name: Verify release tag matches the application version
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          set -euo pipefail
+          declared="$(jq -r .version src-tauri/tauri.conf.json)"
+          if [ "${GITHUB_REF_NAME#v}" != "$declared" ]; then
+            echo "::error::Tag ${GITHUB_REF_NAME} does not match application version ${declared}"
+            exit 1
+          fi
+
+  build:
+    name: ${{ matrix.runner }}
+    needs: verify-version
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-latest
+            target: x86_64-pc-windows-msvc
+            bundles: msi
+          - runner: macos-latest
+            target: aarch64-apple-darwin
+            bundles: dmg
+          - runner: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+            bundles: deb,rpm
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Cache Rust dependencies and build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: ${{ matrix.runner }}
+          cache-on-failure: true
+
+      - name: Install frontend dependencies
+        uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - name: npm ci (ui)
+        run: npm ci --no-audit --no-fund
+        working-directory: ui
+
+      - name: Install Linux dependencies
+        if: startsWith(matrix.runner, 'ubuntu')
+        # btleplug talks to BlueZ over D-Bus (libdbus-1-dev); the
+        # webkit/gtk/soup stack is the Tauri 2 window; rpm for the RPM
+        # bundle. Same set as the CI job.
+        run: >-
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends
+          libdbus-1-dev
+          libwebkit2gtk-4.1-dev
+          libgtk-3-dev
+          libsoup-3.0-dev
+          libayatana-appindicator3-dev
+          librsvg2-dev
+          rpm
+
+      - name: Install Tauri CLI
+        shell: bash
+        env:
+          # Authenticates binstall's GitHub API lookups. Unauthenticated, a
+          # shared runner gets 403 rate-limited, binstall gives up on the
+          # prebuilt binary and compiles from source instead.
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          # The cargo-binstall bootstrap unpacks its own zip with `unzip`,
+          # which the windows-latest image dropped from Git Bash. Windows'
+          # bsdtar reads zips, so stand it in when unzip is missing.
+          if ! command -v unzip >/dev/null 2>&1; then
+            shim_dir="$(cygpath -u "$RUNNER_TEMP")/unzip-shim"
+            mkdir -p "$shim_dir"
+            printf '#!/usr/bin/env bash\nexec "%s/System32/tar.exe" -xf "$@"\n' "$(cygpath -u "$SYSTEMROOT")" > "$shim_dir/unzip"
+            chmod +x "$shim_dir/unzip"
+            export PATH="$shim_dir:$PATH"
+          fi
+          # --force bypasses binstall's "already installed" tracking, which
+          # can go stale after a partial ~/.cargo cache restore and leave
+          # `cargo tauri` unfindable. Retry to absorb transient download blips.
+          for attempt in 1 2 3; do
+            if curl -L --proto '=https' --tlsv1.2 -sSf https://raw.githubusercontent.com/cargo-bins/cargo-binstall/94dc7fe43d6ed7bfa6a6ea24f60f85e3f41dd104/install-from-binstall-release.sh | bash \
+              && cargo binstall --force --locked --no-confirm tauri-cli@2.11.2; then exit 0; fi
+            echo "tauri-cli install failed on attempt $attempt; retrying in 15s..."
+            sleep 15
+          done
+          echo "::error::Failed to install tauri-cli after 3 attempts"
+          exit 1
+
+      - name: Build Tauri app
+        # Retry the whole build: CARGO_NET_RETRY covers within-attempt
+        # download retries, but a sustained crates.io blip can still sink a
+        # single attempt; re-running resumes from the warm registry cache.
+        shell: bash
+        run: |
+          for attempt in 1 2 3; do
+            if cargo tauri build --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}; then exit 0; fi
+            echo "build failed on attempt $attempt; retrying in 20s..."
+            sleep 20
+          done
+          echo "::error::build failed after 3 attempts"
+          exit 1
+
+      - name: Install WinApp CLI
+        if: matrix.runner == 'windows-latest'
+        continue-on-error: true
+        uses: microsoft/setup-WinAppCli@v0.1
+        with:
+          version: v0.4.0
+
+      - name: Build unsigned Microsoft Store MSIX
+        if: matrix.runner == 'windows-latest'
+        continue-on-error: true
+        shell: pwsh
+        env:
+          MSIX_IDENTITY_NAME: dev.psylsph.trundle
+          MSIX_PUBLISHER: CN=Trundle
+          MSIX_PUBLISHER_DISPLAY_NAME: Stuart Harding
+        run: |
+          $version = (Get-Content "src-tauri\tauri.conf.json" | ConvertFrom-Json).version
+          $msixOutputLines = python scripts\prepare-msix.py `
+            --target "${{ matrix.target }}" `
+            --version $version `
+            --repo-root "${{ github.workspace }}"
+          $msixOutputLine = $msixOutputLines |
+            Where-Object { $_ -like "MSIX_OUTPUT=*" } |
+            Select-Object -First 1
+          if (-not $msixOutputLine) {
+            throw "prepare-msix.py did not report an output path"
+          }
+
+          $bundleDir = "${{ github.workspace }}\src-tauri\target\${{ matrix.target }}\release\bundle\msix"
+          $stageDir = Join-Path $bundleDir "stage"
+          $output = $msixOutputLine.Substring("MSIX_OUTPUT=".Length)
+          winapp pack $stageDir `
+            --manifest (Join-Path $stageDir "Package.appxmanifest") `
+            --executable "trundle.exe" `
+            --output $output
+          if ($LASTEXITCODE -ne 0) {
+            throw "winapp pack failed with exit code $LASTEXITCODE"
+          }
+
+      - name: Prepare release assets
+        env:
+          TARGET: ${{ matrix.target }}
+          VERSION: ${{ github.ref_name }}
+        shell: bash
+        run: |
+          if command -v python3 >/dev/null 2>&1; then
+            PYTHON_BIN=python3
+          else
+            PYTHON_BIN=python
+          fi
+
+          "$PYTHON_BIN" << 'PY'
+          import os
+          import shutil
+          from pathlib import Path
+
+          target = os.environ["TARGET"]
+          version = os.environ["VERSION"]
+          product = "Trundle"
+
+          bundle_dir = Path("src-tauri") / "target" / target / "release" / "bundle"
+          out_dir = Path("release-assets")
+          out_dir.mkdir(exist_ok=True)
+
+          def arch_label() -> str:
+              if "aarch64" in target:
+                  return "ARM64"
+              if "x86_64" in target:
+                  return "x86_64"
+              return target
+
+          def friendly_name(path: Path) -> str:
+              ext = path.suffix.lower()
+              if ext == ".dmg":
+                  return f"macOS-Apple-Silicon-{product}-{version}.dmg"
+              if ext == ".msi":
+                  return f"Windows-MSI-{product}-{version}.msi"
+              if ext == ".msix":
+                  return f"Windows-Store-MSIX-{product}-{version}.msix"
+              if ext == ".deb":
+                  return f"Linux-Debian-{arch_label()}-{product}-{version}.deb"
+              if ext == ".rpm":
+                  return f"Linux-RPM-{arch_label()}-{product}-{version}.rpm"
+              return f"{path.stem}{ext}"
+
+          copied = []
+          for path in bundle_dir.rglob("*"):
+              if not path.is_file():
+                  continue
+              if path.suffix.lower() not in {".dmg", ".deb", ".rpm", ".msi", ".msix"}:
+                  continue
+              dest = out_dir / friendly_name(path)
+              if " " in dest.name:
+                  raise SystemExit(f"Release asset filename must not contain spaces: {dest.name}")
+              shutil.copy2(path, dest)
+              copied.append(dest)
+              print(f"Prepared release asset: {dest}")
+
+          if not copied:
+              raise SystemExit(f"No release assets found under {bundle_dir}")
+          PY
+
+      - name: Upload release assets (draft)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: "Trundle ${{ github.ref_name }}"
+          body: |
+            ## Which file should I download?
+
+            | File prefix | Platform |
+            |---|---|
+            | `Windows-MSI-...msi` | **Windows** 10/11, x86_64 — the main build |
+            | `Windows-Store-MSIX-...msix` | **Microsoft Store submission** — unsigned package, not for direct installation |
+            | `Linux-Debian-x86_64-...deb` | **Linux** — Debian/Ubuntu (x86_64) |
+            | `Linux-RPM-x86_64-...rpm` | **Linux** — Fedora/RHEL/openSUSE (x86_64) |
+            | `macOS-Apple-Silicon-...dmg` | **macOS** — Apple Silicon (M1–M4) |
+
+            > **Windows security notice**: the installer is not code-signed, so Windows SmartScreen may warn that it is from an unknown publisher — *More info → Run anyway*.
+
+            > **macOS users**: the app is ad-hoc signed; on first launch Gatekeeper may block it — right-click the app → **Open**, or System Settings → Privacy & Security → *Open Anyway*.
+
+            You need Bluetooth LE and a KICKR CORE (or another FTMS trainer) to ride for real; **test mode** works with nothing but a keyboard.
+
+            ---
+
+            See [README.md](https://github.com/psylsph/trundle/blob/main/README.md) and [PLAN.md](https://github.com/psylsph/trundle/blob/main/PLAN.md) for details.
+          draft: true
+          prerelease: false
+          files: release-assets/*
+
+  # Runs only after every build has uploaded, verifies every expected
+  # installer is on the draft, and only then makes the release public.
+  publish-release:
+    name: Publish release once every asset is uploaded
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - name: Verify every platform installer is on the release
+        run: |
+          set -euo pipefail
+
+          for attempt in 1 2 3 4 5 6; do
+            release_json="$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}" 2>/dev/null || true)"
+            if [ -z "$release_json" ]; then
+              if [ "$attempt" -eq 6 ]; then
+                echo "::error::No release found for ${TAG}; nothing to publish."
+                exit 1
+              fi
+              echo "Release ${TAG} is not visible yet (attempt ${attempt}); retrying in 10s..."
+              sleep 10
+              continue
+            fi
+
+            id="$(jq -r '.id' <<< "$release_json")"
+            gh api "repos/${GITHUB_REPOSITORY}/releases/${id}/assets" --paginate \
+              --jq '.[].name' > assets.txt
+            echo "Release assets (attempt ${attempt}):"
+            cat assets.txt
+
+            missing=""
+            for pattern in \
+              "Windows-MSI-Trundle-${TAG}.msi" \
+              "Linux-Debian-x86_64-Trundle-${TAG}.deb" \
+              "Linux-RPM-x86_64-Trundle-${TAG}.rpm" \
+              "macOS-Apple-Silicon-Trundle-${TAG}.dmg"; do
+              matched=no
+              while IFS= read -r asset; do
+                # The unquoted expansion is deliberate: pattern contains a glob.
+                # shellcheck disable=SC2254
+                case "$asset" in
+                  $pattern) matched=yes; break ;;
+                esac
+              done < assets.txt
+              if [ "$matched" = no ]; then
+                missing="${missing} ${pattern}"
+              fi
+            done
+
+            if [ -z "$missing" ]; then
+              break
+            fi
+            if [ "$attempt" -eq 6 ]; then
+              echo "::error::Release ${TAG} is missing assets after ${attempt} attempts:${missing}"
+              echo "The release stays a draft; nothing partial goes public."
+              exit 1
+            fi
+            echo "Release ${TAG} is temporarily missing assets:${missing}; retrying in 10s..."
+            sleep 10
+          done
+
+          echo "RELEASE_ID=${id}" >> "$GITHUB_ENV"
+
+      - name: Publish the release
+        run: |
+          set -euo pipefail
+          # GitHub silently drops make_latest when it rides along in the same
+          # request that flips draft=false; the marker only lands on a
+          # standalone PATCH against the public release.
+          gh api -X PATCH "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}" \
+            -f draft=false \
+            --jq '.html_url'
+          gh api -X PATCH "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}" \
+            -F make_latest=true > /dev/null
+
+      - name: Verify releases/latest points at this tag
+        run: |
+          set -euo pipefail
+          for attempt in 1 2 3 4 5 6; do
+            latest="$(gh api "repos/${GITHUB_REPOSITORY}/releases/latest" --jq .tag_name 2>/dev/null || true)"
+            if [ "$latest" = "$TAG" ]; then
+              echo "releases/latest is ${latest}."
+              exit 0
+            fi
+            echo "releases/latest is ${latest}, expected ${TAG} (attempt ${attempt}); re-asserting make_latest and retrying in 10s..."
+            gh api -X PATCH "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}" \
+              -F make_latest=true > /dev/null
+            sleep 10
+          done
+          echo "::error::releases/latest never pointed at ${TAG} after publishing."
+          exit 1

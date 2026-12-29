@@ -1,0 +1,76 @@
+# Trundle
+
+![CI](https://github.com/psylsph/trundle/actions/workflows/ci.yml/badge.svg)
+[![Release](https://img.shields.io/github/v/release/psylsph/trundle?sort=semver)](https://github.com/psylsph/trundle/releases/latest)
+
+**Ride the roads round home on your turbo trainer.**
+
+Trundle is a desktop app that connects to a **Wahoo KICKR CORE** over Bluetooth
+and makes the trainer's resistance follow the real gradient of the road in
+front of you. Set home once, then pedal out and roam the real streets around
+you — your known hills arrive at the right moment, at the right effort.
+
+Built with Tauri 2 (Rust + Svelte 5), MapLibre and OpenStreetMap. Runs on
+Windows, macOS and Linux. No accounts, no servers, no multiplayer — your
+rides and map data stay on your machine.
+
+## What it does
+
+- **Real roads, real gradients** — an OpenStreetMap road graph with elevation
+  from 1 m LIDAR (Environment Agency data in England), cleaned and graded.
+- **Gradient feel** — a slider decides how much of the true hill the trainer
+  gives you: 100 % is the real gradient, the default is a gentler 50 %.
+- **Free rides** — choose a direction at every junction, U-turn at the edge of
+  the map, and *take me home* routes you back.
+- **GPX** — load a route and follow it, or leave it at any time.
+- **Ride recording** — every ride is logged at 1 Hz, survives a crash, and
+  exports as FIT (Strava accepts it).
+- **Test mode** — no trainer? The app simulates one and you ride with the
+  keyboard.
+- **Offline areas** — download a place once (roads + elevation), then ride it
+  with no network at all.
+
+## Download
+
+Grab the installer for your platform from the
+[releases page](https://github.com/psylsph/trundle/releases/latest):
+
+| File | Platform |
+| --- | --- |
+| `Windows-MSI-...msi` | **Windows** 10/11, x86_64 — the main build |
+| `Windows-Store-MSIX-...msix` | Microsoft Store submission — unsigned, not for direct installation |
+| `Linux-Debian-x86_64-...deb` | **Linux** — Debian/Ubuntu (x86_64) |
+| `Linux-RPM-x86_64-...rpm` | **Linux** — Fedora/RHEL/openSUSE (x86_64) |
+| `macOS-Apple-Silicon-...dmg` | **macOS** — Apple Silicon (M1–M4) |
+
+> **Windows:** the installers are not code-signed, so SmartScreen may warn
+> about an unknown publisher — *More info → Run anyway*.
+
+> **macOS:** the app is ad-hoc signed; on first launch Gatekeeper may block
+> it — right-click the app → **Open**, or System Settings → Privacy &
+> Security → *Open Anyway*.
+
+You need Bluetooth LE and a KICKR CORE (or another FTMS trainer) to ride for
+real; **test mode** works with nothing but a keyboard.
+
+## Building from source
+
+Requires Rust stable (2024 edition) and Node LTS.
+
+```sh
+cargo test --workspace        # the ride logic, no trainer or network needed
+cd ui && npm ci && npm run build
+cargo tauri build             # or: ./scripts/install-desktop.sh on Linux
+```
+
+## Data and privacy
+
+- App data (saved areas, DTM tiles, ride logs) lives in the per-user data dir
+  under `dev.psylsph.trundle`; the `TRUNDLE_DATA` env var overrides it.
+- Map data comes from OpenStreetMap (via Overpass) and Environment Agency
+  LIDAR, cached locally; rides then work fully offline.
+
+## More
+
+- [PLAN.md](PLAN.md) — product shape, physics spec, road-graph rules, live status.
+- [AGENTS.md](AGENTS.md) — contributor orientation.
