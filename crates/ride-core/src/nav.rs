@@ -30,6 +30,9 @@ pub struct Exit {
     pub uturn: bool,
 }
 
+/// Two junctions this close along a road ride as one: a staggered crossroads.
+pub const OFFSET_M: f64 = 40.0;
+
 /// Ranked exits at the node reached by `(segment, dir)` from `at_m` along the
 /// segment's point order.
 ///
@@ -85,6 +88,83 @@ pub fn exits(graph: &Graph, segment: SegmentId, dir: Dir, _at_m: f64) -> Vec<Exi
         ua.cmp(&ub).then(na.cmp(&nb)).then(da.total_cmp(&db))
     });
     out
+}
+
+/// One thing the rider can pick at a junction: the turn to take there, and,
+/// across a staggered crossroads, the turn to take at the second junction.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Choice {
+    pub hop: Exit,
+    pub then: Option<Exit>,
+}
+
+impl Choice {
+    /// Where the choice ends up, as the rider is offered it.
+    pub fn exit(&self) -> Exit {
+        self.then.clone().unwrap_or_else(|| self.hop.clone())
+    }
+}
+
+/// The choices on arriving by `(segment, dir)`, in the order of [`exits`].
+/// A way out that reaches another junction within [`OFFSET_M`] is replaced by
+/// that junction's ways out, so every direction of an offset crossroads is
+/// offered before the first turn. The default stays what it was.
+pub fn choices(graph: &Graph, segment: SegmentId, dir: Dir) -> Vec<Choice> {
+    let mut out = Vec::new();
+    for hop in exits(graph, segment, dir, 0.0) {
+        let beyond = beyond(graph, segment, dir, &hop);
+        if beyond.is_empty() {
+            out.push(Choice { hop, then: None });
+        } else {
+            out.extend(beyond.into_iter().map(|then| Choice {
+                hop: hop.clone(),
+                then: Some(then),
+            }));
+        }
+    }
+    out
+}
+
+/// The ways out of a junction just past `hop`, with `dev_deg` measured from
+/// the approach. Empty when there is none to fold in.
+fn beyond(graph: &Graph, segment: SegmentId, dir: Dir, hop: &Exit) -> Vec<Exit> {
+    let roundabout = |id| graph.segment(id).is_some_and(|s| s.tags.roundabout);
+    if hop.uturn || roundabout(hop.segment) {
+        return Vec::new();
+    }
+    let (Some(approach), Some(link)) = (graph.segment(segment), graph.segment(hop.segment)) else {
+        return Vec::new();
+    };
+    let start = match hop.dir {
+        Dir::Forward => 0.0,
+        Dir::Reverse => link.length_m(),
+    };
+    let Some(next) = next_decision(graph, hop.segment, hop.dir, start, OFFSET_M) else {
+        return Vec::new();
+    };
+    // A short loop back to here, or a roundabout, stays its own decision.
+    if next.segment == segment || roundabout_exits(graph, next.segment, next.dir).is_some() {
+        return Vec::new();
+    }
+    let heading_in = match dir {
+        Dir::Forward => approach.heading_at(approach.length_m()),
+        Dir::Reverse => approach.heading_at(0.0) + std::f64::consts::PI,
+    };
+    exits(graph, next.segment, next.dir, 0.0)
+        .into_iter()
+        .filter(|e| !e.uturn)
+        .filter_map(|e| {
+            let s = graph.segment(e.segment)?;
+            let out_h = match e.dir {
+                Dir::Forward => s.heading_at(0.0),
+                Dir::Reverse => s.heading_at(s.length_m()) + std::f64::consts::PI,
+            };
+            Some(Exit {
+                dev_deg: wrap_deg((out_h - heading_in).to_degrees()),
+                ..e
+            })
+        })
+        .collect()
 }
 
 /// The next place the rider has a choice to make (or must turn round).

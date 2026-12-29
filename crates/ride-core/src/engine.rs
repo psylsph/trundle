@@ -187,6 +187,8 @@ pub struct Engine {
     chosen: Option<usize>,
     /// Road to leave the current roundabout by, fixed on entry.
     ring_exit: Option<(SegmentId, Dir)>,
+    /// The second turn of a staggered crossroads, taken at the next junction.
+    then: Option<(SegmentId, Dir)>,
     route: Option<Route>,
     #[allow(dead_code)] // "take me home" routing lands with Stage 4 (§7.4)
     want_home: bool,
@@ -245,6 +247,7 @@ impl Engine {
             braking: false,
             chosen: None,
             ring_exit: None,
+            then: None,
             route: None,
             want_home: false,
             feel: FeelPipeline::new(),
@@ -351,6 +354,7 @@ impl Engine {
                     && (i as usize) < view.exits.len()
                 {
                     self.chosen = Some(i as usize);
+                    self.then = None;
                 }
             }
             RideAction::UTurn => {
@@ -359,6 +363,7 @@ impl Engine {
                     self.dir = self.dir.flipped();
                     self.chosen = None;
                     self.ring_exit = None;
+                    self.then = None;
                 } else if let Some(view) = self.junction_view()
                     && let Some(idx) = view.exits.iter().position(|e| e.uturn)
                 {
@@ -371,6 +376,7 @@ impl Engine {
                     self.at_m = at_m.clamp(0.0, seg.length_m());
                     self.chosen = None;
                     self.ring_exit = None;
+                    self.then = None;
                 }
             }
         }
@@ -459,8 +465,7 @@ impl Engine {
             } else if let Some(ring) = nav::roundabout_exits(&self.area.graph, self.seg, self.dir) {
                 self.ring_enter(&ranked, &ring)
             } else if nav::is_decision(&ranked) {
-                let idx = self.chosen.take().unwrap_or(0).min(ranked.len() - 1);
-                (ranked[idx].segment, ranked[idx].dir)
+                self.turn()
             } else {
                 // Pass-through: any pending choice is for a node further on.
                 (ranked[0].segment, ranked[0].dir)
@@ -485,6 +490,26 @@ impl Engine {
             .map(|s| s.length_m())
             .unwrap_or(0.0);
         self.at_m = self.at_m.clamp(0.0, len);
+    }
+
+    /// Leave a junction: by the rider's choice, else the second turn of a
+    /// staggered crossroads, else the default.
+    fn turn(&mut self) -> (SegmentId, Dir) {
+        let choices = nav::choices(&self.area.graph, self.seg, self.dir);
+        let then = self.then.take();
+        let idx = self
+            .chosen
+            .take()
+            .or_else(|| {
+                choices
+                    .iter()
+                    .position(|c| then == Some((c.hop.segment, c.hop.dir)))
+            })
+            .unwrap_or(0)
+            .min(choices.len() - 1);
+        let choice = &choices[idx];
+        self.then = choice.then.as_ref().map(|e| (e.segment, e.dir));
+        (choice.hop.segment, choice.hop.dir)
     }
 
     /// Fix the roundabout exit on entry and return the first ring segment.
@@ -542,6 +567,7 @@ impl Engine {
         let mut out = Vec::new();
         let (mut seg, mut dir, mut at) = (self.seg, self.dir, self.at_m);
         let mut chosen = self.chosen;
+        let mut then = self.then;
         let mut d = 0.0;
         let step_m = step_m.max(1.0);
         while d <= horizon_m {
@@ -561,13 +587,25 @@ impl Engine {
                 if ranked.is_empty() {
                     return out;
                 }
-                let idx = if nav::is_decision(&ranked) {
-                    chosen.take().unwrap_or(0).min(ranked.len() - 1)
+                let next = if nav::is_decision(&ranked) {
+                    let choices = nav::choices(&self.area.graph, seg, dir);
+                    let pending = then.take();
+                    let idx = chosen
+                        .take()
+                        .or_else(|| {
+                            choices
+                                .iter()
+                                .position(|c| pending == Some((c.hop.segment, c.hop.dir)))
+                        })
+                        .unwrap_or(0)
+                        .min(choices.len() - 1);
+                    then = choices[idx].then.as_ref().map(|e| (e.segment, e.dir));
+                    choices[idx].hop.clone()
                 } else {
-                    0
+                    ranked[0].clone()
                 };
-                seg = ranked[idx].segment;
-                dir = ranked[idx].dir;
+                seg = next.segment;
+                dir = next.dir;
                 at = match dir {
                     Dir::Forward => 0.0,
                     Dir::Reverse => self
@@ -640,12 +678,19 @@ impl Engine {
                     let def = nav::roundabout_default(&self.area.graph, next.segment, &ring);
                     (ring, true, def)
                 }
-                None => (ranked, false, 0),
+                None => {
+                    let choices = nav::choices(&self.area.graph, next.segment, next.dir);
+                    (choices.iter().map(nav::Choice::exit).collect(), false, 0)
+                }
             };
+        // Part-way over a staggered crossroads, show the turn already picked.
+        let pending = exits
+            .iter()
+            .position(|e: &Exit| self.then == Some((e.segment, e.dir)));
         Some(JunctionView {
             node,
             exits,
-            chosen: self.chosen,
+            chosen: self.chosen.or(pending),
             locked: nav::is_locked(next.distance_m),
             distance_m: next.distance_m,
             roundabout,
@@ -1115,5 +1160,78 @@ mod tests {
         let mut e = engine(ring(), 0, 100.0);
         ride_until(&mut e, |_, e| e.debug().segment >= 5);
         assert_eq!(e.debug().segment, 6);
+    }
+    /// A staggered crossroads: a side road joins from the left, and 20 m on
+    /// another leaves to the right.
+    fn staggered() -> AreaPack {
+        area(
+            vec![
+                [0.0, 0.0],
+                [200.0, 0.0],
+                [220.0, 0.0],
+                [400.0, 0.0],
+                [200.0, 150.0],
+                [220.0, -150.0],
+            ],
+            vec![
+                (0, 1, vec![[0.0, 0.0], [200.0, 0.0]], named("Main")),
+                (1, 2, vec![[200.0, 0.0], [220.0, 0.0]], named("Main")),
+                (2, 3, vec![[220.0, 0.0], [400.0, 0.0]], named("Main")),
+                (
+                    1,
+                    4,
+                    vec![[200.0, 0.0], [200.0, 150.0]],
+                    named("North Lane"),
+                ),
+                (
+                    2,
+                    5,
+                    vec![[220.0, 0.0], [220.0, -150.0]],
+                    named("South Lane"),
+                ),
+            ],
+            |_| 0.0,
+        )
+    }
+
+    fn names(view: &JunctionView) -> Vec<&str> {
+        view.exits
+            .iter()
+            .map(|e| e.name.as_deref().unwrap_or(""))
+            .collect()
+    }
+
+    #[test]
+    fn offset_crossroads_offers_every_way_from_the_first_junction() {
+        let area = staggered();
+        let ch = nav::choices(&area.graph, 0, Dir::Forward);
+        let shown: Vec<_> = ch.iter().map(|c| c.exit()).collect();
+        let segs: Vec<_> = shown
+            .iter()
+            .filter(|e| !e.uturn)
+            .map(|e| e.segment)
+            .collect();
+        assert_eq!(segs, vec![2, 4, 3], "straight, then right, then left");
+        assert!(
+            (shown[1].dev_deg + 90.0).abs() < 1.0,
+            "right of the approach"
+        );
+    }
+
+    #[test]
+    fn picking_the_far_turn_takes_it() {
+        for (want, seg) in [("South Lane", 4), ("North Lane", 3), ("Main", 2)] {
+            let mut e = engine(staggered(), 0, 120.0);
+            let view = e.step(0.05, 200.0, RideAction::Camera).junction.unwrap();
+            let i = names(&view).iter().position(|&n| n == want).unwrap();
+            e.press(RideAction::SelectExit(i as i32));
+            for _ in 0..600 {
+                e.step(0.05, 200.0, RideAction::Camera);
+                if e.seg == seg {
+                    break;
+                }
+            }
+            assert_eq!(e.seg, seg, "{want}");
+        }
     }
 }
