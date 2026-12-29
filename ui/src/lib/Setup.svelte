@@ -138,27 +138,25 @@
       only.
     </p>
     {#if previous}
-      {@const saved = previous}
       <button
         disabled={busy || !mass}
-        onclick={() => saveChanges(saved)}
+        onclick={() => previous && saveChanges(previous)}
         data-testid="save-changes"
       >
-        {radius === saved.radius_km && !refresh ? 'Save' : 'Save and download the map'}
+        {radius === previous.radius_km && !refresh ? 'Save' : 'Save and download the map'}
       </button>
       <p class="muted small">Keeps your home where it is. To move it:</p>
     {/if}
     {#if known}
-      {@const place = known}
       <button
         class={{ ghost: previous !== null }}
         disabled={busy}
-        onclick={() => download(place)}
+        onclick={() => known && download(known)}
         data-testid="known-place"
       >
-        {place.lat === previous?.home.lat && place.lon === previous.home.lon
+        {known.lat === previous?.home.lat && known.lon === previous.home.lon
           ? 'Move home on the map'
-          : `Carry on with ${place.name}`}
+          : `Carry on with ${known.name}`}
       </button>
       <p class="muted small">Map data already downloaded is kept. Or search for somewhere else:</p>
     {/if}

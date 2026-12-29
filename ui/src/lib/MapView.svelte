@@ -2,7 +2,10 @@
   // Offline MapLibre view: the graph as GeoJSON lines, no basemap tiles and no
   // glyphs (build plan §4.4: no live map service, ever).
   import { onDestroy, onMount } from 'svelte'
+  import { clampTilt, firstPersonCamera, followCentre, glide, TILT, type View } from './camera'
+  import { createScenery, type SourceFeature } from './scenery'
   import { roadLayers } from './mapLayers'
+  import MiniMap from './MiniMap.svelte'
   import { Map as MLMap, Marker, setWorkerUrl, type GeoJSONSource } from 'maplibre-gl'
   import 'maplibre-gl/dist/maplibre-gl.css'
   // MapLibre 6 parses GeoJSON in a worker it cannot locate once bundled;
@@ -10,6 +13,8 @@
   import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url'
 
   setWorkerUrl(workerUrl)
+
+  const UPRIGHT = ['hedge', 'tree']
 
   type Roads = Parameters<GeoJSONSource['setData']>[0]
 
@@ -53,13 +58,27 @@
   let ready = $state(false)
   let rider: Marker | null = null
   let endMarker: Marker | null = null
-  let following = false
-  let prevMode = ''
-  // Mirrors for the map event handlers, which cannot read props.
-  let followMir = false
-  let posMir: [number, number] | null = null
-  let bearingMir = 0
-  let modeMir: '2d' | '3d' | 'fp' = '2d'
+  // The camera as drawn; `eye` mirrors its place for the minimap.
+  let shown: View | null = null
+  let shownMode = ''
+  let zoomWanted = 16
+  let eye = $state.raw<{ position: [number, number]; bearing: number } | null>(null)
+  let tilt = $state(clampTilt(Number(localStorage.getItem('tilt') ?? TILT.initial)))
+  // Where the trees and hedges were last built round.
+  let planted: [number, number] | null = null
+  let filteredFor: boolean | null = null
+  // Indexing a whole area takes a moment, so only when the data changes.
+  let scenery = $derived.by(() => {
+    planted = null
+    if (!geojson || !overlays) return null
+    const features = (g: unknown) => (g as { features: SourceFeature[] }).features
+    return createScenery(features(geojson), features(overlays))
+  })
+
+  function tiltBy(delta: number) {
+    tilt = clampTilt(tilt + delta)
+    localStorage.setItem('tilt', String(tilt))
+  }
 
   function element(className: string, html: string): HTMLDivElement {
     const el = document.createElement('div')
@@ -68,47 +87,101 @@
     return el
   }
 
+  function riderMarker(): Marker {
+    const arrow =
+      '<svg viewBox="-20 -20 40 40" width="44" height="44"><circle r="17" fill="#c4127e" fill-opacity="0.22"/><path d="M0 -15 L11 12 L0 6 L-11 12 Z" fill="#c4127e" stroke="#fff" stroke-width="2.5" stroke-linejoin="round"/></svg>'
+    return new Marker({ element: element('rider', arrow), rotationAlignment: 'map' })
+  }
+
   onMount(() => {
     if (!node) return
     const m = new MLMap({
       container: node,
       style: {
         version: 8,
+        // A warm afternoon sun from the south-west, fixed to the map so the
+        // shading turns with the road.
+        light: { anchor: 'map', position: [1.3, 225, 40], color: '#fff0d0', intensity: 0.45 },
         sources: {},
-        layers: [{ id: 'bg', type: 'background', paint: { 'background-color': '#14181d' } }],
+        layers: [{ id: 'bg', type: 'background', paint: { 'background-color': '#e6ebd2' } }],
         sky: {
-          'sky-color': '#6fa8dc',
-          'horizon-color': '#d7e3ee',
-          'fog-color': '#d7e3ee',
-          'sky-horizon-blend': 0.6,
-          'horizon-fog-blend': 0.4,
+          'sky-color': '#1f6fd0',
+          'horizon-color': '#a9d8fb',
+          'fog-color': '#b9d3e6',
+          'sky-horizon-blend': 0.85,
+          // Haze only in the far distance, or the whole view turns milky.
+          'horizon-fog-blend': 0.2,
+          'fog-ground-blend': 0.85,
         },
       },
       center: [-2.6, 52.4],
       zoom: 9,
       maxPitch: 85,
+      // Off by default; without it thin edges crawl as the camera moves.
+      canvasContextAttributes: { antialias: true },
       attributionControl: false,
     })
     m.on('load', () => {
       ready = true
     })
     m.on('click', (e) => onPick?.(e.lngLat.lng, e.lngLat.lat))
-    // Wheel zoom aims at the cursor, so the centre drifts off the bike;
-    // once the gesture ends, put the camera back on the rider.
-    // MapLibre 6 fires moveend synchronously when one move interrupts
-    // another: easing again while still moving recurses forever and locks
-    // the app (seen when switching to 2D).
-    m.on('moveend', () => {
-      if (!followMir || !posMir || m.isMoving()) return
-      const pitch = modeMir === 'fp' ? 85 : modeMir === '3d' ? 55 : 0
-      m.easeTo({ center: posMir, pitch, bearing: bearingMir, duration: 150 })
-    })
     map = m
+
+    // One camera owner while following: every frame eases toward the ride.
+    let last = performance.now()
+    let frame = requestAnimationFrame(function tick(now: number) {
+      frame = requestAnimationFrame(tick)
+      const dt = Math.min(0.1, (now - last) / 1000)
+      last = now
+      if (ready) drive(m, dt)
+    })
+    return () => cancelAnimationFrame(frame)
   })
 
   onDestroy(() => {
     map?.remove()
   })
+
+  function drive(m: MLMap, dt: number) {
+    if (!follow || !position) return
+    if (mode !== shownMode) {
+      shownMode = mode
+      shown = null
+      zoomWanted = 16
+    }
+    const next = glide(
+      shown,
+      {
+        lon: position[0],
+        lat: position[1],
+        bearing,
+        pitch: mode === '3d' ? tilt : 0,
+        zoom: zoomWanted,
+        ground: m.queryTerrainElevation(position) ?? 0,
+      },
+      dt,
+    )
+    if (next === shown) return
+    shown = next
+    const at: [number, number] = [next.lon, next.lat]
+    const height = m.getContainer().clientHeight
+    if (mode === 'fp') {
+      // The camera is the rider: no marker in your own face.
+      rider?.remove()
+      m.jumpTo(firstPersonCamera(at, next.bearing, height, next.ground))
+      eye = { position: at, bearing: next.bearing }
+      return
+    }
+    rider ??= riderMarker()
+    rider.setLngLat(at).setRotation(next.bearing).addTo(m)
+    m.jumpTo({
+      center: followCentre(at, next.bearing, height, next.pitch, next.zoom),
+      zoom: next.zoom,
+      pitch: next.pitch,
+      bearing: next.bearing,
+      elevation: next.ground,
+    })
+  }
 
   $effect(() => {
     if (!ready || !map || !geojson) return
@@ -154,12 +227,13 @@
     if (existing) existing.setData(overlays as Roads)
     else map.addSource('overlays', { type: 'geojson', data: overlays as Roads })
     const below = map.getLayer('roads-paths') ? 'roads-paths' : undefined
+    // In drawing order: landuse first, so parks and water show over towns.
     const fills: [string, string][] = [
-      ['wood', '#22392c'],
-      ['water', '#2a4d71'],
-      ['green', '#2c4a34'],
-      ['farm', '#4d4a30'],
-      ['urban', '#242c35'],
+      ['urban', '#dcd5c8'],
+      ['farm', '#ebdf9e'],
+      ['green', '#b5da7e'],
+      ['wood', '#80b862'],
+      ['water', '#62aee6'],
     ]
     for (const [kind, color] of fills) {
       if (map.getLayer(kind)) continue
@@ -183,7 +257,7 @@
         paint: {
           'fill-extrusion-base': 0,
           'fill-extrusion-height': ['get', 'height_m'],
-          'fill-extrusion-color': '#3a434c',
+          'fill-extrusion-color': '#c99b78',
         },
       })
     }
@@ -191,8 +265,11 @@
 
   $effect(() => {
     if (!ready || !map || !dem) return
-    if (!map.getSource('dem')) {
-      map.addSource('dem', {
+    // Two sources over the same tiles: sharing one between terrain and hill
+    // shading degrades both.
+    for (const id of ['dem', 'shade']) {
+      if (map.getSource(id)) continue
+      map.addSource(id, {
         type: 'raster-dem',
         tiles: [`${dem.url}/{z}/{x}/{y}.png`],
         encoding: 'terrarium',
@@ -202,20 +279,37 @@
     }
   })
 
+  // At street level bare paper reads as snow, so the ground turns to grass.
+  $effect(() => {
+    if (!ready || !map) return
+    map.setPaintProperty('bg', 'background-color', mode === 'fp' ? '#abca77' : '#e6ebd2')
+  })
+
   // 3D gets the terrain plus hillshade so the relief reads; 2D stays flat.
   $effect(() => {
     if (!ready || !map) return
-    const on = mode !== '2d' && !!map.getSource('dem')
-    if (on) map.setTerrain({ source: 'dem' })
+    // `dem` is read so that terrain arriving after the map loads still shows:
+    // the source alone is not reactive.
+    const on = mode !== '2d' && !!dem && !!map.getSource('dem')
+    // At true scale even a steep hill looks mild from the saddle, so the
+    // picture stretches heights there by half. Gradients and resistance stay real.
+    if (on) map.setTerrain({ source: 'dem', exaggeration: mode === 'fp' ? 1.5 : 1 })
     else map.setTerrain(null)
     if (on && !map.getLayer('hill')) {
-      const before = ['roads-paths', 'wood', 'buildings'].find((id) => map.getLayer(id))
+      // Above the roads, so a slope shades the tarmac as well as the fields.
+      const before = map.getLayer('buildings') ? 'buildings' : undefined
       map.addLayer(
         {
           id: 'hill',
           type: 'hillshade',
-          source: 'dem',
-          paint: { 'hillshade-exaggeration': 0.25, 'hillshade-illumination-direction': 315 },
+          source: 'shade',
+          paint: {
+            'hillshade-exaggeration': 0.8,
+            'hillshade-illumination-direction': 225,
+            'hillshade-illumination-anchor': 'map',
+            'hillshade-shadow-color': '#1f2a1c',
+            'hillshade-highlight-color': '#fff3cf',
+          },
         },
         before,
       )
@@ -224,43 +318,88 @@
     }
   })
 
+  // Not following: a marker where the rider is choosing to start.
   $effect(() => {
-    if (!map || !position) return
-    if (mode === 'fp') {
-      // The camera is the rider: no marker in your own face.
-      rider?.remove()
-    } else {
-      rider ??= new Marker({
-        element: element(
-          'rider',
-          '<svg viewBox="-12 -12 24 24" width="26" height="26"><path d="M0 -11 L8 9 L0 4 L-8 9 Z" fill="#e85d24" stroke="#fff" stroke-width="1.5"/></svg>',
-        ),
-        rotationAlignment: 'map',
-      })
-      rider.setLngLat(position).setRotation(bearing).addTo(map)
+    if (!map || !position || follow) return
+    rider ??= riderMarker()
+    rider.setLngLat(position).setRotation(bearing).addTo(map)
+  })
+
+  // Trees and hedges (tilted and first-person views), rebuilt round the
+  // rider every 80 m.
+  $effect(() => {
+    if (!ready || !map || !scenery || !position) return
+    const show = mode !== '2d'
+    const street = mode === 'fp'
+    // At street level the road is drawn as a surface; map lines smear there.
+    const visible: [string, boolean][] = [
+      ['scenery', show],
+      ['road-surface', street],
+      ['shadows', show],
+      // Road edges break into crawling dots in the tilted distance.
+      ['roads-casing', mode === '2d'],
+      ['roads', !street],
+      // Hair-thin paths crawl when tilted; they stay on the flat map.
+      ['roads-paths', mode === '2d'],
+    ]
+    const apply = () => {
+      for (const [id, on] of visible)
+        if (map?.getLayer(id)) map.setLayoutProperty(id, 'visibility', on ? 'visible' : 'none')
     }
-    followMir = follow
-    posMir = position
-    bearingMir = bearing
-    modeMir = mode
-    if (follow) {
-      // Direction of travel up the screen in every view.
-      const pitch = mode === 'fp' ? 85 : mode === '3d' ? 55 : 0
-      const zoom = mode === 'fp' ? 20 : 16
-      if (!following || prevMode !== mode) {
-        map.jumpTo({ center: position, zoom, pitch, bearing })
-        prevMode = mode
-      } else
-        // No zoom here: the 20 Hz follow ease must not undo wheel/button zoom.
-        map.easeTo({
-          center: position,
-          pitch,
-          bearing,
-          duration: 60,
-          easing: (t) => t,
-        })
-      following = true
+    apply()
+    // From above, hedges are thinner than a pixel and flicker: street only.
+    if (map.getLayer('scenery') && filteredFor !== street) {
+      filteredFor = street
+      map.setFilter('scenery', ['in', ['get', 'kind'], ['literal', street ? UPRIGHT : ['tree']]])
     }
+    if (!show) return
+    const [lon, lat] = position
+    const moved =
+      !planted ||
+      Math.hypot((lon - planted[0]) * 70_000, (lat - planted[1]) * 111_000) > 80
+    if (!moved) return
+    planted = position
+    const data = { type: 'FeatureCollection', features: scenery(position) } as Roads
+    const source = map.getSource('scenery') as GeoJSONSource | undefined
+    if (source) {
+      source.setData(data)
+      return
+    }
+    map.addSource('scenery', { type: 'geojson', data })
+    map.addLayer(
+      {
+        id: 'road-surface',
+        type: 'fill',
+        source: 'scenery',
+        filter: ['==', ['get', 'kind'], 'road'],
+        layout: { 'fill-sort-key': ['get', 'height'] },
+        // No antialiasing: it outlines every piece and seams the tarmac.
+        paint: { 'fill-color': ['get', 'color'], 'fill-antialias': false },
+      },
+      ['hill', 'buildings'].find((id) => map?.getLayer(id)),
+    )
+    map.addLayer(
+      {
+        id: 'shadows',
+        type: 'fill',
+        source: 'scenery',
+        filter: ['==', ['get', 'kind'], 'shadow'],
+        paint: { 'fill-color': ['get', 'color'], 'fill-antialias': false },
+      },
+      map.getLayer('buildings') ? 'buildings' : undefined,
+    )
+    map.addLayer({
+      id: 'scenery',
+      type: 'fill-extrusion',
+      source: 'scenery',
+      filter: ['in', ['get', 'kind'], ['literal', street ? UPRIGHT : ['tree']]],
+      paint: {
+        'fill-extrusion-base': ['get', 'base'],
+        'fill-extrusion-height': ['get', 'height'],
+        'fill-extrusion-color': ['get', 'color'],
+      },
+    })
+    apply()
   })
 
   $effect(() => {
@@ -273,32 +412,59 @@
     endMarker.setLngLat(end).addTo(map)
   })
 
-  // While following, the camera is the rider: no dragging the map around.
+  // While following, the camera is the rider: no dragging the map around,
+  // the wheel only changes the zoom, and the height is ours to set.
   $effect(() => {
     if (!map) return
-    if (follow) map.dragPan.disable()
-    else map.dragPan.enable()
+    map.setCenterClampedToGround(!follow)
+    for (const gesture of [map.dragPan, map.scrollZoom]) {
+      if (follow) gesture.disable()
+      else gesture.enable()
+    }
   })
 
   function zoomBy(delta: number) {
-    if (!map) return
-    const z = Math.min(22, Math.max(12, map.getZoom() + delta))
-    map.easeTo({ zoom: z, duration: 200 })
+    zoomWanted = Math.min(19, Math.max(12, zoomWanted + delta))
+  }
+
+  function onWheel(ev: WheelEvent) {
+    if (follow && mode !== 'fp') zoomBy(-ev.deltaY / 300)
   }
 </script>
 
-<div class="wrap">
+<div class="wrap" onwheel={onWheel}>
   <div bind:this={node} class="map" role="img" aria-label="Road map"></div>
+  {#if follow && mode === 'fp' && eye && geojson}
+    <MiniMap {geojson} position={eye.position} bearing={eye.bearing} />
+  {/if}
   {#if follow && mode !== 'fp'}
     <div class="zoom">
       <button type="button" aria-label="Zoom in" onclick={() => zoomBy(1)}>+</button>
       <button type="button" aria-label="Zoom out" onclick={() => zoomBy(-1)}>−</button>
     </div>
   {/if}
+  {#if follow && mode === '3d'}
+    <div class="zoom tilt">
+      <button
+        type="button"
+        aria-label="Tilt to see further ahead"
+        title="See further ahead"
+        disabled={tilt >= TILT.max}
+        onclick={() => tiltBy(TILT.step)}>▲</button
+      >
+      <button
+        type="button"
+        aria-label="Tilt to look down more"
+        title="Look down more"
+        disabled={tilt <= TILT.min}
+        onclick={() => tiltBy(-TILT.step)}>▼</button
+      >
+    </div>
+  {/if}
   {#if follow}
     <div class="compass" title="North" aria-hidden="true">
       <svg viewBox="0 0 40 40" width="42" height="42">
-        <circle cx="20" cy="20" r="18" fill="#1b2128" fill-opacity="0.8" stroke="#333c45" />
+        <circle cx="20" cy="20" r="18" fill="#14232b" fill-opacity="0.92" stroke="#fff" />
         <!-- Rotate inside the SVG: CSS-rotated text rasterises soft. -->
         <g transform={`rotate(${-bearing} 20 20)`}>
           <text
@@ -308,12 +474,12 @@
             font-size="8"
             font-weight="700"
             text-anchor="middle"
-            font-family="system-ui"
+            font-family="Barlow, sans-serif"
           >
             N
           </text>
-          <path d="M20 13 L23.5 26 L20 23 L16.5 26 Z" fill="#e85d24" />
-          <path d="M20 27 L23.5 26 L20 23 L16.5 26 Z" fill="#55606b" />
+          <path d="M20 13 L23.5 26 L20 23 L16.5 26 Z" fill="#ff5a4d" />
+          <path d="M20 27 L23.5 26 L20 23 L16.5 26 Z" fill="#c9d1d6" />
         </g>
       </svg>
     </div>
@@ -339,15 +505,20 @@
     gap: 0.25rem;
   }
   .zoom button {
-    width: 2.1rem;
-    height: 2.1rem;
-    font-size: 1.2rem;
-    line-height: 1;
-    color: #e6e9ec;
-    background: #2a323b;
-    border: 1px solid #3a444f;
-    border-radius: 0.4rem;
+    width: 2.6rem;
+    height: 2.6rem;
+    font: 600 1.5rem/1 var(--font);
+    color: var(--ink);
+    background: #fff;
+    border: 2px solid var(--ink);
+    border-radius: 6px;
     cursor: pointer;
+  }
+  .tilt {
+    left: 3.6rem;
+  }
+  .tilt button:disabled {
+    opacity: 0.5;
   }
   .compass {
     position: absolute;
@@ -356,7 +527,7 @@
     pointer-events: none;
   }
   :global(.map-end) {
-    background: #7a2b1d;
+    background: #b3261e;
     color: #fff;
     border: 2px solid #fff;
     border-radius: 4px;

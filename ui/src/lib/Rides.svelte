@@ -93,13 +93,13 @@
     align-items: center;
     gap: 1rem;
     padding: 0.6rem 0;
-    border-bottom: 1px solid #2a323b;
+    border-bottom: 1px solid var(--edge);
   }
   small {
-    color: #9aa4ad;
+    color: var(--muted);
   }
   .done {
-    background: #1d2630;
+    background: var(--panel);
     border-radius: 4px;
     padding: 0.6rem 0.8rem;
   }

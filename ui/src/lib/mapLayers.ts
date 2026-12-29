@@ -15,46 +15,97 @@ export interface RoadLayerSpec {
   paint: Record<string, unknown>
 }
 
+/** A value per road class; the last argument covers every other class. */
+function byClass<T>(
+  motorway: T,
+  trunk: T,
+  primary: T,
+  secondary: T,
+  tertiary: T,
+  track: T,
+  service: T,
+  other: T,
+): unknown[] {
+  return [
+    'match',
+    ['get', 'class'],
+    ['motorway', 'motorway_link'],
+    motorway,
+    ['trunk', 'trunk_link'],
+    trunk,
+    ['primary', 'primary_link'],
+    primary,
+    ['secondary', 'secondary_link'],
+    secondary,
+    ['tertiary', 'tertiary_link'],
+    tertiary,
+    ['track', 'bridleway'],
+    track,
+    'service',
+    service,
+    other,
+  ]
+}
+
+// Ordnance Survey road colours: blue motorway, green trunk, red A, orange B,
+// yellow lesser roads, white lanes.
+const FILL = byClass(
+  '#4a86d8',
+  '#2f9e66',
+  '#e4546b',
+  '#f59a36',
+  '#fbd23c',
+  '#c9a46c',
+  '#ffffff',
+  '#ffffff',
+)
+
+// Bigger roads draw over smaller ones where they meet.
+const RANK = byClass(7, 6, 5, 4, 3, 0, 1, 2)
+
+/** Line width growing with zoom, `extra` pixels wider for the casing. */
+function width(extra: number): unknown[] {
+  const at = (scale: number) =>
+    byClass(9, 9, 8.5, 8, 7, 2.5, 3.5, 5.5).map((v) =>
+      typeof v === 'number' ? v * scale + extra * Math.min(1, scale) : v,
+    )
+  return ['interpolate', ['linear'], ['zoom'], 11, at(0.2), 14, at(0.6), 17, at(1.6), 20, at(4)]
+}
+
+// Legacy form: `!in` takes a string property name, not an expression.
+const NOT_PATHS = ['!in', 'class', ...PATHS]
+
 export function roadLayers(): RoadLayerSpec[] {
+  const layout = { 'line-cap': 'round', 'line-join': 'round', 'line-sort-key': RANK }
   return [
     {
       id: 'roads-paths',
       type: 'line',
       source: 'graph',
-      // Footways and cycles read as thin dashed tracks.
+      // Footways and cycles read as thin green tracks. No dashes: a pattern
+      // appears to crawl as the map moves and turns.
       filter: ['in', ['get', 'class'], ['literal', PATHS]],
       layout: { 'line-cap': 'round', 'line-join': 'round' },
       paint: {
-        'line-color': '#46543f',
-        'line-width': ['interpolate', ['linear'], ['zoom'], 11, 0.8, 17, 3.5],
-        'line-dasharray': [2, 1.5],
+        'line-color': '#4f8a55',
+        'line-width': ['interpolate', ['linear'], ['zoom'], 11, 0.5, 17, 2],
       },
+    },
+    {
+      id: 'roads-casing',
+      type: 'line',
+      source: 'graph',
+      filter: NOT_PATHS,
+      layout,
+      paint: { 'line-color': '#55574f', 'line-width': width(2.4) },
     },
     {
       id: 'roads',
       type: 'line',
       source: 'graph',
-      // Legacy form: `!in` takes a string property name, not an expression.
-      filter: ['!in', 'class', ...PATHS],
-      layout: { 'line-cap': 'round', 'line-join': 'round' },
-      paint: {
-        'line-color': [
-          'match',
-          ['get', 'class'],
-          'motorway',
-          '#8f5f52',
-          'trunk',
-          '#8a6a4e',
-          'primary',
-          '#8a7452',
-          'secondary',
-          '#7d6f52',
-          'tertiary',
-          '#5a636b',
-          '#4c555d',
-        ],
-        'line-width': ['interpolate', ['linear'], ['zoom'], 11, 0.8, 17, 7],
-      },
+      filter: NOT_PATHS,
+      layout,
+      paint: { 'line-color': FILL, 'line-width': width(0) },
     },
   ]
 }

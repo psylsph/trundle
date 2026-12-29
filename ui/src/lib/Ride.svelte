@@ -5,11 +5,13 @@
   import { convertFileSrc } from '@tauri-apps/api/core'
   import { demTiles, fetchMessages, fetchStrapEvents, overlays, rideCommand, teleportAt } from './bridge'
   import DebugPanel from './DebugPanel.svelte'
+  import { gradeColour, gradeInk } from './elevation'
   import ElevationStrip from './ElevationStrip.svelte'
   import { describeHeart, formatDistance, formatDuration } from './format'
   import JunctionPanel from './JunctionPanel.svelte'
   import { keyCmd } from './keys'
   import MapView from './MapView.svelte'
+  import { rollingAverage } from './power'
   import type { Frame, MsgLog, RideCmd, TrainerInfo } from './types'
 
   interface Props {
@@ -17,9 +19,17 @@
     info: TrainerInfo
     geojson: unknown
     onFinish: () => void
+    /** Seconds of power to average on screen; 0 is off. */
+    powerWindow: number
   }
 
-  let { frame, info, geojson, onFinish }: Props = $props()
+  let { frame, info, geojson, onFinish, powerWindow }: Props = $props()
+
+  let watts = $state(0)
+  let average = $derived(rollingAverage(powerWindow))
+  $effect(() => {
+    if (frame) watts = average(performance.now() / 1000, frame.tel.power_w)
+  })
 
   let msgs = $state<MsgLog[]>([])
   let strapEvents = $state<[number, string][]>([])
@@ -28,6 +38,7 @@
   let dem = $state<{ url: string; maxZoom: number } | null>(null)
   let view = $state<'2d' | '3d' | 'fp'>('3d')
   let overlaysGeo = $state<unknown>(null)
+  let grade = $derived(frame?.snap.gradient_ahead ?? 0)
 
   // Terrain and 3D overlays (§8 Stage B), fetched once; without them the
   // map simply stays flat.
@@ -100,57 +111,68 @@
 <svelte:window onkeydown={onKey} onkeyup={onKey} onblur={onBlur} />
 
 <header>
-  {#if frame?.simulated}<span class="badge" data-testid="test-badge">TEST MODE</span>{/if}
   <div class="big">
-    <b>{frame ? Math.round(frame.tel.power_w) : 0}</b><small>W</small>
+    <b>{Math.round(watts)}</b><small>watts{powerWindow ? `, ${powerWindow} s` : ''}</small>
   </div>
   <div class="big">
     <b>{frame ? (frame.snap.speed * 3.6).toFixed(1) : '0.0'}</b><small>km/h</small>
   </div>
-  <div class="big">
-    <b>{frame ? frame.snap.gradient_ahead.toFixed(1) : '0.0'}</b><small>% gradient</small>
+  <div class="big grade" style:background={gradeColour(grade)} style:color={gradeInk(grade)}>
+    <b>{grade.toFixed(1)}</b><small>% gradient</small>
   </div>
-  <div class="small-stats">
-    <span>{frame ? formatDistance(frame.snap.distance) : '—'}</span>
-    <span>{formatDuration(frame?.elapsed_s ?? 0)}</span>
-    <span>{frame ? Math.round(frame.tel.cadence_rpm) : 0} rpm</span>
+  <dl class="stats">
+    <div>
+      <dt>Distance</dt>
+      <dd>{frame ? formatDistance(frame.snap.distance) : '—'}</dd>
+    </div>
+    <div>
+      <dt>Time</dt>
+      <dd>{formatDuration(frame?.elapsed_s ?? 0)}</dd>
+    </div>
+    <div>
+      <dt>Cadence</dt>
+      <dd>{frame ? Math.round(frame.tel.cadence_rpm) : 0} rpm</dd>
+    </div>
     {#if frame?.heart}
-      <span
-        class:muted={frame.heart.bpm === null}
-        title={frame.heart.name ?? ''}
-        data-testid="heart">♥ {describeHeart(frame.heart)}</span
-      >
+      <div>
+        <dt>Heart</dt>
+        <dd
+          class={{ muted: frame.heart.bpm === null }}
+          title={frame.heart.name ?? ''}
+          data-testid="heart"
+        >
+          {describeHeart(frame.heart)}
+        </dd>
+      </div>
     {/if}
-  </div>
+  </dl>
+  {#if frame?.simulated}<span class="badge" data-testid="test-badge">TEST MODE</span>{/if}
   {#if (frame?.time_scale ?? 1) !== 1}<span>×{frame?.time_scale}</span>{/if}
-  {#if frame?.debug.paused}<span class="warn">PAUSED</span>{/if}
-  {#if frame?.debug.braking}<span class="warn">BRAKE</span>{/if}
-  {#if !info.simulated}<span class="muted">{info.name}</span>{/if}
+  {#if frame?.debug.paused}<span class="warn">Paused</span>{/if}
+  {#if frame?.debug.braking}<span class="warn">Braking</span>{/if}
   <span class="spacer"></span>
   <div class="seg" role="group" aria-label="Map view">
     <button
-      class:ghost={view !== '2d'}
-      class:chosen={view === '2d'}
+      class={view === '2d' ? 'chosen' : 'ghost'}
       onclick={() => (view = '2d')}
       data-testid="view-2d"
       >2D</button
     >
     <button
-      class:ghost={view !== '3d'}
-      class:chosen={view === '3d'}
+      class={view === '3d' ? 'chosen' : 'ghost'}
       onclick={() => (view = '3d')}
       data-testid="view-3d"
       >3D</button
     >
     <button
-      class:ghost={view !== 'fp'}
-      class:chosen={view === 'fp'}
+      class={view === 'fp' ? 'chosen' : 'ghost'}
       onclick={() => (view = 'fp')}
       data-testid="view-fp"
       title="First person"
       >1st</button
     >
   </div>
+  {#if !info.simulated}<span class="muted small trainer">{info.name}</span>{/if}
   <button class="ghost" onclick={() => (debugOpen = !debugOpen)}>F1 debug</button>
   <button class="ghost" onclick={onFinish} data-testid="disconnect">Finish</button>
 </header>
@@ -211,70 +233,107 @@
 <style>
   .big {
     display: flex;
-    align-items: baseline;
-    gap: 0.3rem;
+    flex-direction: column;
+    align-items: center;
+    min-width: 8.5rem;
+    padding: 0.2rem 0.6rem 0.35rem;
+    border-radius: 8px;
+    background: var(--panel);
+    font-family: var(--figures);
     font-variant-numeric: tabular-nums;
   }
   .big b {
-    font-size: clamp(2.8rem, 6vw, 5.5rem);
+    font-size: clamp(3rem, 6.5vw, 5.5rem);
+    font-weight: 700;
     line-height: 1;
-    min-width: 2.2em;
-    text-align: right;
   }
   .big small {
-    color: #9aa4ad;
-    font-size: 1rem;
+    font: 600 1rem/1 var(--font);
+    color: var(--muted);
   }
-  .small-stats {
-    display: flex;
-    flex-direction: column;
-    font-size: 1.3rem;
+  /* The climb colour fills the cell, so a hill shows without reading. */
+  .grade small {
+    color: inherit;
+  }
+  .stats {
+    display: grid;
+    grid-template-columns: auto auto;
+    gap: 0.2rem 1.4rem;
+    margin: 0 0 0 0.4rem;
     font-variant-numeric: tabular-nums;
   }
+  dt {
+    color: var(--muted);
+    font-size: 0.85rem;
+    line-height: 1.1;
+  }
+  dd {
+    margin: 0;
+    font: 600 1.7rem/1.1 var(--figures);
+    white-space: nowrap;
+  }
   .badge {
-    background: #e85d24;
-    color: #fff;
-    font-weight: 700;
-    font-size: 0.75rem;
+    background: var(--sign-yellow);
+    color: var(--ink);
+    font-weight: 600;
+    font-size: 0.8rem;
     padding: 0.15rem 0.5rem;
-    border-radius: 3px;
-    letter-spacing: 0.06em;
+    border-radius: 4px;
   }
   .warn {
-    color: #f2b134;
-    font-weight: 700;
-    font-size: 1.3rem;
+    color: var(--sign-yellow);
+    font-weight: 600;
+    font-size: 1.5rem;
   }
   .banner {
-    background: #7a2b1d;
-    padding: 0.4rem 0.8rem;
+    background: #b3261e;
+    padding: 0.5rem 0.9rem;
     display: flex;
     gap: 0.8rem;
     align-items: center;
-    font-size: 1.1rem;
+    font-size: 1.2rem;
   }
   .ride {
     position: relative;
     flex: 1;
-    min-height: 0;
+    min-height: 12rem;
   }
-  .uturn {
+  .ride :global(button.uturn) {
     position: absolute;
     right: 0.6rem;
     bottom: 0.6rem;
-    padding: 0.5rem 0.8rem;
-    font-size: 0.95rem;
-    color: #e6e9ec;
-    background: #2a323b;
-    border: 1px solid #3a444f;
-    border-radius: 0.5rem;
-    cursor: pointer;
-  }
-  .uturn:hover {
-    background: #343e49;
+    padding: 0.6rem 1rem;
+    font-size: 1.1rem;
+    color: var(--ink);
+    background: #fff;
+    border-color: var(--ink);
   }
   .seg {
     display: flex;
     gap: 0.25rem;
+  }
+  @media (max-width: 1400px) {
+    .big {
+      min-width: 0;
+      width: 8rem;
+    }
+    .big b {
+      font-size: clamp(2.6rem, 5.4vw, 4.6rem);
+    }
+    .stats {
+      margin: 0;
+      column-gap: 0.9rem;
+    }
+    dd {
+      font-size: 1.45rem;
+    }
+    .trainer {
+      display: none;
+    }
+  }
+  @media (max-width: 950px) {
+    .big {
+      width: 6.2rem;
+    }
   }
 </style>

@@ -1,9 +1,20 @@
-/* Minimal base styles; the ride UI brings its own (implementation-plan §11). */
+/* Shared look: a dark instrument bar over a daylight Ordnance Survey map,
+   lettered like British road signs. Fonts are bundled: no network needed. */
 :root {
-  color-scheme: light dark;
+  color-scheme: dark;
+  --ink: #14232b;
+  --panel: #1d313b;
+  --edge: #3a525f;
+  --text: #f4f7f8;
+  --muted: #a9bcc5;
+  --sign-green: #00703c;
+  --sign-yellow: #ffd200;
+  --font: 'Barlow', system-ui, sans-serif;
+  --figures: 'Barlow Semi Condensed', 'Barlow', system-ui, sans-serif;
 }
 
 body {
   margin: 0;
   min-height: 100vh;
+  background: var(--ink);
 }

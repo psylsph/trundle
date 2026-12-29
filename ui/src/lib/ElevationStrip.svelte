@@ -36,7 +36,13 @@
 <div class="strip" data-testid="elevation-strip">
   <svg viewBox="0 0 {W} {H}" preserveAspectRatio="none" role="img" aria-label="Elevation ahead">
     {#each pieces as piece, i (i)}
-      <polygon points={piece.points} fill={gradeColour(piece.grade_pct)} />
+      <!-- Stroked in its own colour to close the hairline between pieces. -->
+      <polygon
+        points={piece.points}
+        fill={gradeColour(piece.grade_pct)}
+        stroke={gradeColour(piece.grade_pct)}
+        vector-effect="non-scaling-stroke"
+      />
     {/each}
   </svg>
   <span class="label">next 1 km</span>
@@ -46,8 +52,8 @@
   .strip {
     position: relative;
     height: 5.5rem;
-    background: #101418;
-    border-top: 1px solid #2a323b;
+    background: var(--ink);
+    border-top: 3px solid var(--ink);
     flex: none;
   }
   svg {
@@ -59,7 +65,7 @@
     position: absolute;
     top: 0.25rem;
     right: 0.5rem;
-    font-size: 0.75rem;
-    color: #9aa4ad;
+    font-size: 0.9rem;
+    color: var(--muted);
   }
 </style>

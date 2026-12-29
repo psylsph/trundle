@@ -40,11 +40,16 @@ export function stripPieces(
   })
 }
 
+/** Text colour that reads on `gradeColour(pct)`. */
+export function gradeInk(pct: number): string {
+  return pct < 10 ? '#14232b' : '#ffffff'
+}
+
 /** Green downhill and flat, then warmer as it steepens. */
 export function gradeColour(pct: number): string {
-  if (pct < 1) return '#3d7a5a'
-  if (pct < 4) return '#8a9a3c'
-  if (pct < 7) return '#c99a2e'
-  if (pct < 10) return '#d9662b'
-  return '#c0362c'
+  if (pct < 1) return '#4fa36a'
+  if (pct < 4) return '#b5c23c'
+  if (pct < 7) return '#f6b828'
+  if (pct < 10) return '#ee7428'
+  return '#cf2f2a'
 }

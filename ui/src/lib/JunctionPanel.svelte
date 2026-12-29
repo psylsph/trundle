@@ -49,53 +49,76 @@
 </div>
 
 <style>
+  /* A British local direction sign: white, black lettering and border; the
+     way you will take is a green primary-route panel. */
   .junction {
     position: absolute;
     bottom: 0.8rem;
     left: 50%;
     transform: translateX(-50%);
-    background: #1b2128f2;
-    padding: 0.5rem 0.8rem;
-    border-radius: 8px;
+    background: #fff;
+    color: #101010;
+    border: 4px solid #101010;
+    box-shadow: 0 0 0 3px #fff;
+    padding: 0.4rem 0.6rem 0.6rem;
+    border-radius: 14px;
     width: max-content;
-    max-width: 94%;
+    max-width: calc(100% - 17rem);
     text-align: center;
   }
   p {
     margin: 0 0 0.4rem;
-    font-size: 1.2rem;
+    font: 700 1.5rem/1.2 var(--figures);
   }
   .exits {
     display: flex;
-    gap: 0.5rem;
+    gap: 0.4rem;
     justify-content: center;
     flex-wrap: wrap;
   }
-  .exits button {
+  .junction .exits button {
     display: flex;
     flex-direction: column;
     align-items: center;
     gap: 0.2rem;
-    background: #2a323b !important;
-    color: #e6e9ec;
+    background: transparent;
+    color: #101010;
     border: 3px solid transparent;
-    border-radius: 6px;
-    padding: 0.4rem 0.7rem;
-    font-size: 1.1rem;
+    border-radius: 8px;
+    padding: 0.4rem 0.8rem;
+    font: 600 1.25rem/1.15 var(--figures);
     cursor: pointer;
   }
-  .exits button.chosen {
-    border-color: #e85d24;
+  .junction .exits button.chosen {
+    background: var(--sign-green);
+    border-color: var(--sign-green);
+    color: #fff;
   }
-  .exits button:disabled {
+  .junction .exits button:disabled {
     opacity: 1;
   }
-  .exits button:disabled:not(.chosen) {
-    opacity: 0.45;
+  .junction .exits button:disabled:not(.chosen) {
+    opacity: 0.4;
   }
   svg {
-    width: 2.6rem;
-    height: 2.6rem;
+    width: 3rem;
+    height: 3rem;
     fill: currentColor;
+  }
+  /* In a small window the sign must not hide the road ahead. */
+  @media (max-height: 820px) {
+    p {
+      font-size: 1.2rem;
+      margin-bottom: 0.2rem;
+    }
+    .junction .exits button {
+      font-size: 1.05rem;
+      padding: 0.2rem 0.6rem;
+      gap: 0;
+    }
+    svg {
+      width: 2rem;
+      height: 2rem;
+    }
   }
 </style>

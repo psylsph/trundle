@@ -13,7 +13,9 @@ describe('road layer specs', () => {
   })
 
   it('roads layer: legacy `!in` with a string property name', () => {
-    const [, roads] = roadLayers()
+    const [, casing, roads] = roadLayers()
+    expect(casing.id).toBe('roads-casing')
+    expect(casing.filter).toEqual(roads.filter)
     expect(roads.id).toBe('roads')
     expect(roads.filter[0]).toBe('!in')
     expect(roads.filter[1]).toBe('class')
