@@ -5,7 +5,7 @@
   import Ride from './lib/Ride.svelte'
   import Rides from './lib/Rides.svelte'
   import Setup from './lib/Setup.svelte'
-  import type { AppInfo, Frame, RideSummary, TrainerInfo } from './lib/types'
+  import type { AppInfo, Frame, HeartChoice, RideSummary, TrainerInfo } from './lib/types'
 
   let app = $state<AppInfo | null>(null)
   let settingUp = $state(false)
@@ -16,6 +16,7 @@
   let seed = $state(7)
   let busy = $state(false)
   let real = $state(localStorage.getItem('trainer') === 'kickr')
+  let heart = $state<HeartChoice>((localStorage.getItem('heart') as HeartChoice | null) ?? 'off')
   let feel = $state(50)
   let err = $state<string | null>(null)
   let saved = $state<RideSummary | null>(null)
@@ -39,7 +40,8 @@
     saved = null
     try {
       if (!resume) localStorage.setItem('trainer', real ? 'kickr' : 'sim')
-      const trainer = await connect(Number(seed) || 7, demo, real, feel, resume, (f) => {
+      localStorage.setItem('heart', heart)
+      const trainer = await connect({ seed: Number(seed) || 7, demo, real, feelPct: feel, heart, resume }, (f) => {
         frame = f
       })
       geojson = await graphGeojson()
@@ -134,6 +136,16 @@
         >
           <option value="sim">Simulated bike (test mode)</option>
           <option value="kickr">KICKR CORE (Bluetooth)</option>
+        </select>
+      </label>
+      <label class="row">
+        Heart rate
+        <select bind:value={heart} disabled={busy} data-testid="heart-choice">
+          <option value="off">None</option>
+          <option value="strap">Bluetooth strap or watch</option>
+          {#if !real || heart === 'sim'}
+            <option value="sim">Simulated (simulated bike only)</option>
+          {/if}
         </select>
       </label>
       <label class="row">

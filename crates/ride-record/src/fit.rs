@@ -4,7 +4,7 @@
 //! an independent decoder.
 
 use crate::log::{Header, Sample};
-use crate::rides::climbing_m;
+use crate::rides::{climbing_m, heart_rate};
 
 /// Seconds from the Unix epoch to the FIT epoch, 1989-12-31 00:00 UTC.
 const FIT_EPOCH: i64 = 631_065_600;
@@ -12,6 +12,8 @@ const FIT_EPOCH: i64 = 631_065_600;
 const MAKER: u16 = 255;
 const CYCLING: u8 = 2;
 const VIRTUAL_ACTIVITY: u8 = 58;
+/// "No value" for a byte.
+const NONE_U8: u8 = 255;
 
 /// One field value, with its FIT base type.
 enum V {
@@ -180,6 +182,8 @@ pub fn activity<E>(
     };
     timer(&mut w, start, 0); // start
 
+    // Left out altogether on a ride without a monitor.
+    let heart = heart_rate(samples);
     let mut before = None;
     for s in samples {
         let at = stamp(s);
@@ -188,19 +192,20 @@ pub fn activity<E>(
         }
         before = Some(at);
         let (lat, lon) = lat_lon(s.position)?;
-        w.message(
-            20, // record
-            &[
-                (253, V::U32(at)),
-                (0, V::S32(semicircles(lat))),
-                (1, V::S32(semicircles(lon))),
-                (2, V::U16(u16_of((s.elevation_m + 500.0) * 5.0))),
-                (5, V::U32(u32_of((s.distance_m - first.distance_m) * 100.0))),
-                (6, V::U16(u16_of(s.speed_mps * 1000.0))),
-                (7, V::U16(u16_of(s.power_w))),
-                (4, V::U8(u8_of(s.cadence_rpm))),
-            ],
-        );
+        let mut fields = vec![
+            (253, V::U32(at)),
+            (0, V::S32(semicircles(lat))),
+            (1, V::S32(semicircles(lon))),
+            (2, V::U16(u16_of((s.elevation_m + 500.0) * 5.0))),
+            (5, V::U32(u32_of((s.distance_m - first.distance_m) * 100.0))),
+            (6, V::U16(u16_of(s.speed_mps * 1000.0))),
+            (7, V::U16(u16_of(s.power_w))),
+            (4, V::U8(u8_of(s.cadence_rpm))),
+        ];
+        if heart.is_some() {
+            fields.push((3, V::U8(s.heart_rate_bpm.unwrap_or(NONE_U8))));
+        }
+        w.message(20, &fields); // record
     }
     timer(&mut w, end, 4); // stop all
 
@@ -215,6 +220,9 @@ pub fn activity<E>(
     let cadence = u8_of(mean(|s| s.cadence_rpm));
     let ascent = u16_of(climbing_m(samples));
 
+    let (mean_heart, top_heart) =
+        heart.map_or((NONE_U8, NONE_U8), |(mean, max)| (u8_of(mean), max));
+
     w.message(
         19, // lap
         &[
@@ -228,6 +236,8 @@ pub fn activity<E>(
             (9, V::U32(u32_of(metres * 100.0))),
             (13, V::U16(speed)),
             (14, V::U16(top_speed)),
+            (15, V::U8(mean_heart)),
+            (16, V::U8(top_heart)),
             (17, V::U8(cadence)),
             (19, V::U16(power)),
             (20, V::U16(top_power)),
@@ -251,6 +261,8 @@ pub fn activity<E>(
             (9, V::U32(u32_of(metres * 100.0))),
             (14, V::U16(speed)),
             (15, V::U16(top_speed)),
+            (16, V::U8(mean_heart)),
+            (17, V::U8(top_heart)),
             (18, V::U8(cadence)),
             (20, V::U16(power)),
             (21, V::U16(top_power)),
@@ -323,6 +335,9 @@ mod tests {
         let r = records[10];
         assert_eq!(number(r, "power"), 200.0);
         assert_eq!(number(r, "cadence"), 85.0);
+        assert_eq!(number(r, "heart_rate"), 140.0);
+        // Second 5 had no reading: a gap, not a zero.
+        assert!(records[4].fields().iter().all(|f| f.name() != "heart_rate"));
         let names: Vec<_> = r.fields().iter().map(|f| f.name()).collect();
         let named = |a: &str, b: &str| {
             let n = if names.contains(&a) { a } else { b };
@@ -342,6 +357,8 @@ mod tests {
             assert_eq!(number(s, "total_timer_time"), 100.0);
             assert_eq!(number(s, "total_distance"), 500.0);
             assert_eq!(number(s, "avg_power"), 200.0);
+            assert_eq!(number(s, "avg_heart_rate"), 140.0);
+            assert_eq!(number(s, "max_heart_rate"), 140.0);
             assert_eq!(number(s, "total_ascent"), 10.0);
         }
         assert_eq!(of(&all, MesgNum::Activity).len(), 1);
@@ -374,6 +391,17 @@ mod tests {
         let all = write(&real, &[sample(1), sample(2)]);
         let id = of(&all, MesgNum::FileId)[0];
         assert_eq!(text(id, "product_name"), "local-ride");
+    }
+
+    #[test]
+    fn a_ride_without_a_monitor_has_no_heart_rate() {
+        let plain = |i| Sample {
+            heart_rate_bpm: None,
+            ..sample(i)
+        };
+        let all = write(&header(), &[plain(1), plain(2)]);
+        let names = all.iter().flat_map(|r| r.fields()).map(|f| f.name());
+        assert!(!names.into_iter().any(|n| n.contains("heart_rate")));
     }
 
     #[test]

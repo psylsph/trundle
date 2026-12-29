@@ -15,6 +15,16 @@ pub(crate) fn climbing_m(samples: &[Sample]) -> f64 {
         .sum()
 }
 
+/// Average and highest heart rate, if there was any.
+pub(crate) fn heart_rate(samples: &[Sample]) -> Option<(f64, u8)> {
+    let bpm = || samples.iter().filter_map(|s| s.heart_rate_bpm);
+    let max = bpm().max()?;
+    Some((
+        bpm().map(f64::from).sum::<f64>() / bpm().count() as f64,
+        max,
+    ))
+}
+
 /// The figures for one ride.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Summary {
@@ -28,6 +38,8 @@ pub struct Summary {
     pub distance_m: f64,
     pub climbing_m: f64,
     pub average_power_w: f64,
+    /// Over the time a heart rate monitor was giving readings.
+    pub average_heart_rate_bpm: Option<f64>,
 }
 
 impl Summary {
@@ -44,6 +56,7 @@ impl Summary {
             distance_m: last.map_or(0.0, |s| s.distance_m),
             climbing_m: climbing_m(&ride.samples),
             average_power_w: ride.samples.iter().map(|s| s.power_w).sum::<f64>() / n,
+            average_heart_rate_bpm: heart_rate(&ride.samples).map(|(mean, _)| mean),
         }
     }
 
@@ -128,6 +141,7 @@ mod tests {
         assert_eq!(s.distance_m, 505.0);
         assert!((s.climbing_m - 10.0).abs() < 1e-6);
         assert!((s.average_power_w - 200.0).abs() < 1e-9);
+        assert_eq!(s.average_heart_rate_bpm, Some(140.0));
     }
 
     #[test]

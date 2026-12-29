@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { describeRide, fileLabel, formatDistance, formatSpeed, mToKm, mpsToKmh } from './format'
+import { describeHeart, describeRide, fileLabel, formatDistance, formatSpeed, mToKm, mpsToKmh } from './format'
 
 describe('describeRide', () => {
   it('sums a ride up in one line', () => {
@@ -14,8 +14,23 @@ describe('describeRide', () => {
       distance_m: 12340,
       climbing_m: 119.6,
       average_power_w: 181.7,
+      average_heart_rate_bpm: null,
     }
     expect(describeRide(ride)).toBe('12.34 km in 41:05, 120 m climbed, 182 W average')
+    expect(describeRide({ ...ride, average_heart_rate_bpm: 141.6 })).toBe(
+      '12.34 km in 41:05, 120 m climbed, 182 W average, 142 bpm average',
+    )
+  })
+})
+
+describe('describeHeart', () => {
+  it('shows the reading, or why there is none', () => {
+    expect(describeHeart({ bpm: 142, connected: true, name: 'strap' })).toBe('142 bpm')
+    expect(describeHeart({ bpm: null, connected: true, name: 'strap' })).toBe('no pulse yet')
+    expect(describeHeart({ bpm: null, connected: false, name: null })).toBe(
+      'looking for heart rate',
+    )
+    expect(describeHeart({ bpm: null, connected: false, name: 'strap' })).toContain('reconnecting')
   })
 })
 

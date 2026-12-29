@@ -8,6 +8,7 @@ import type {
   MsgLog,
   Place,
   Progress,
+  HeartChoice,
   RideCmd,
   RideSummary,
   Setup,
@@ -43,18 +44,23 @@ export async function saveSetup(setup: Setup): Promise<void> {
   await invoke('save_setup', { setup })
 }
 
-export async function connect(
-  seed: number,
-  demo: boolean,
-  real: boolean,
-  feelPct: number,
+export interface RideOptions {
+  seed: number
+  demo: boolean
+  real: boolean
+  feelPct: number
+  heart: HeartChoice
   /** An unfinished ride to carry on with; it decides `demo` and `real`. */
-  resume: string | null,
+  resume: string | null
+}
+
+export async function connect(
+  options: RideOptions,
   onFrame: (frame: Frame) => void,
 ): Promise<TrainerInfo> {
   const channel = new Channel<Frame>()
   channel.onmessage = onFrame
-  return invoke('connect', { seed, demo, real, feelPct, resume, channel })
+  return invoke('connect', { options, channel })
 }
 
 /** Finish the ride. Null if it never got going. */

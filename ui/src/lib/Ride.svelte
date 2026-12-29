@@ -4,7 +4,7 @@
   import { fetchMessages, rideCommand, teleportAt } from './bridge'
   import DebugPanel from './DebugPanel.svelte'
   import ElevationStrip from './ElevationStrip.svelte'
-  import { formatDistance, formatDuration } from './format'
+  import { describeHeart, formatDistance, formatDuration } from './format'
   import JunctionPanel from './JunctionPanel.svelte'
   import { keyCmd } from './keys'
   import MapView from './MapView.svelte'
@@ -88,6 +88,13 @@
     <span>{frame ? formatDistance(frame.snap.distance) : '—'}</span>
     <span>{formatDuration(frame?.elapsed_s ?? 0)}</span>
     <span>{frame ? Math.round(frame.tel.cadence_rpm) : 0} rpm</span>
+    {#if frame?.heart}
+      <span
+        class:muted={frame.heart.bpm === null}
+        title={frame.heart.name ?? ''}
+        data-testid="heart">♥ {describeHeart(frame.heart)}</span
+      >
+    {/if}
   </div>
   {#if (frame?.time_scale ?? 1) !== 1}<span>×{frame?.time_scale}</span>{/if}
   {#if frame?.debug.paused}<span class="warn">PAUSED</span>{/if}

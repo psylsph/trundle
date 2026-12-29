@@ -340,7 +340,9 @@ async fn send_command(
 
 use crate::TrainerError;
 use crate::driver::{Link, LinkEvent, LinkInfo};
+use crate::heart::HeartLink;
 use btleplug::api::CentralState;
+use btleplug::platform::Adapter;
 use tokio::sync::mpsc;
 
 /// Supported Inclination Range characteristic.
@@ -348,6 +350,21 @@ const INCLINE_RANGE: u16 = 0x2AD5;
 
 fn radio(e: btleplug::Error) -> TrainerError {
     TrainerError::Ble(e.to_string())
+}
+
+async fn adapter() -> Result<Adapter, TrainerError> {
+    let manager = Manager::new().await.map_err(radio)?;
+    let adapter = manager
+        .adapters()
+        .await
+        .map_err(radio)?
+        .into_iter()
+        .next()
+        .ok_or(TrainerError::NoAdapter)?;
+    if matches!(adapter.adapter_state().await, Ok(CentralState::PoweredOff)) {
+        return Err(TrainerError::BluetoothOff);
+    }
+    Ok(adapter)
 }
 
 /// A KICKR CORE (or any FTMS bike) over Bluetooth.
@@ -360,17 +377,7 @@ pub struct BtleLink {
 
 impl BtleLink {
     async fn find() -> Result<Peripheral, TrainerError> {
-        let manager = Manager::new().await.map_err(radio)?;
-        let adapter = manager
-            .adapters()
-            .await
-            .map_err(radio)?
-            .into_iter()
-            .next()
-            .ok_or(TrainerError::NoAdapter)?;
-        if matches!(adapter.adapter_state().await, Ok(CentralState::PoweredOff)) {
-            return Err(TrainerError::BluetoothOff);
-        }
+        let adapter = adapter().await?;
         let service = uuid_from_u16(uuid16::FITNESS_MACHINE_SERVICE);
         adapter
             .start_scan(ScanFilter {
@@ -487,6 +494,119 @@ impl Link for BtleLink {
             pump.abort();
         }
         self.control = None;
+        if let Some(device) = self.device.take() {
+            let _ = device.disconnect().await;
+        }
+    }
+}
+
+const HEART_RATE_SERVICE: u16 = 0x180D;
+const HEART_RATE_MEASUREMENT: u16 = 0x2A37;
+
+/// A heart rate strap or watch over Bluetooth.
+#[derive(Default)]
+pub struct BtleHeart {
+    /// Set while scanning, so `close` can stop an abandoned scan.
+    scanning: Option<Adapter>,
+    device: Option<Peripheral>,
+    /// The strap this ride started with; reconnecting never picks another.
+    name: Option<String>,
+    pump: Option<tokio::task::JoinHandle<()>>,
+}
+
+impl BtleHeart {
+    /// The nearest strap, by signal strength.
+    async fn find(&mut self) -> Result<(Peripheral, String), TrainerError> {
+        let adapter = adapter().await?;
+        let service = uuid_from_u16(HEART_RATE_SERVICE);
+        let filter = ScanFilter {
+            services: vec![service],
+        };
+        self.scanning = Some(adapter.clone());
+        adapter.start_scan(filter).await.map_err(radio)?;
+        for _ in 0..20 {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            let mut best: Option<(i16, Peripheral, String)> = None;
+            for p in adapter.peripherals().await.map_err(radio)? {
+                let Ok(Some(props)) = p.properties().await else {
+                    continue;
+                };
+                let name = props.local_name.unwrap_or_else(|| "heart rate".into());
+                // Some trainers pass a strap on; the trainer's link is not ours.
+                let trainer = name.contains("KICKR")
+                    || props
+                        .services
+                        .contains(&uuid_from_u16(uuid16::FITNESS_MACHINE_SERVICE));
+                let other = self.name.as_ref().is_some_and(|n| *n != name);
+                if !props.services.contains(&service) || trainer || other {
+                    continue;
+                }
+                let rssi = props.rssi.unwrap_or(i16::MIN);
+                if best.as_ref().is_none_or(|(r, ..)| rssi > *r) {
+                    best = Some((rssi, p, name));
+                }
+            }
+            if let Some((_, p, name)) = best {
+                self.stop_scan().await;
+                return Ok((p, name));
+            }
+        }
+        self.stop_scan().await;
+        Err(TrainerError::NoDevice)
+    }
+
+    async fn stop_scan(&mut self) {
+        if let Some(adapter) = self.scanning.take() {
+            let _ = adapter.stop_scan().await;
+        }
+    }
+}
+
+impl HeartLink for BtleHeart {
+    async fn open(&mut self) -> Result<(String, mpsc::Receiver<Vec<u8>>), TrainerError> {
+        let (device, name) = self.find().await?;
+        self.device = Some(device.clone());
+        device.connect().await.map_err(radio)?;
+        device.discover_services().await.map_err(radio)?;
+        let measurement = uuid_from_u16(HEART_RATE_MEASUREMENT);
+        let characteristic = device
+            .characteristics()
+            .into_iter()
+            .find(|c| c.uuid == measurement)
+            .ok_or_else(|| TrainerError::Ble("no heart rate measurement".into()))?;
+        let mut notifications = device.notifications().await.map_err(radio)?;
+        device.subscribe(&characteristic).await.map_err(radio)?;
+        self.name = Some(name.clone());
+        let (tx, rx) = mpsc::channel(16);
+        self.pump = Some(tokio::spawn(async move {
+            let mut alive = tokio::time::interval(Duration::from_millis(500));
+            loop {
+                tokio::select! {
+                    n = notifications.next() => match n {
+                        Some(n) if n.uuid == measurement => {
+                            if tx.send(n.value).await.is_err() {
+                                break;
+                            }
+                        }
+                        Some(_) => {}
+                        None => break,
+                    },
+                    _ = alive.tick() => {
+                        if !matches!(device.is_connected().await, Ok(true)) {
+                            break;
+                        }
+                    }
+                }
+            }
+        }));
+        Ok((name, rx))
+    }
+
+    async fn close(&mut self) {
+        self.stop_scan().await;
+        if let Some(pump) = self.pump.take() {
+            pump.abort();
+        }
         if let Some(device) = self.device.take() {
             let _ = device.disconnect().await;
         }

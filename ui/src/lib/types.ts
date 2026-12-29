@@ -66,6 +66,16 @@ export interface Telemetry {
   connected: boolean
 }
 
+/** Start screen choice; `sim` only goes with the simulated bike. */
+export type HeartChoice = 'off' | 'strap' | 'sim'
+
+export interface HeartStatus {
+  /** Null while there is no fresh reading. */
+  bpm: number | null
+  connected: boolean
+  name: string | null
+}
+
 export interface Frame {
   snap: Snapshot
   /** [lon, lat] */
@@ -82,6 +92,8 @@ export interface Frame {
   trainer_problem: string | null
   /** Why the ride is not being saved, if it is not. */
   record_problem: string | null
+  /** Null when riding without a heart rate monitor. */
+  heart: HeartStatus | null
   simulated: boolean
   time_scale: number
 }
@@ -159,6 +171,7 @@ export interface RideSummary {
   distance_m: number
   climbing_m: number
   average_power_w: number
+  average_heart_rate_bpm: number | null
 }
 
 export interface Place {

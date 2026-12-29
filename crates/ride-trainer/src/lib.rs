@@ -7,11 +7,13 @@
 //!   responses and Machine Status (Stage 0 prep, Stage 1)
 //! - `ble` — Spike A control program and the radio [`driver::Link`]
 //! - `driver` — the Stage 3 trainer: state machine over a `Link`, no radio
+//! - `heart` — heart rate decoding and the strap's reconnect loop, no radio
 //! - `sim` — the simulated bike: DirectPower + RiderModel, faults (Stage 1)
 
 pub mod ble;
 pub mod driver;
 pub mod ftms;
+pub mod heart;
 pub mod sim;
 
 use thiserror::Error;

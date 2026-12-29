@@ -4,7 +4,7 @@
 // metres/second internally; the UI converts to km/h and km at the edges.
 // These helpers are the single place those conversions happen.
 
-import type { RideSummary } from './types'
+import type { HeartStatus, RideSummary } from './types'
 
 /** Metres per second to km/h, rounded to one decimal place. */
 export function mpsToKmh(mps: number): number {
@@ -36,10 +36,19 @@ export function formatDuration(seconds: number): string {
 
 /** One line about a ride, e.g. `"12.34 km in 41:05, 120 m climbed, 182 W average"`. */
 export function describeRide(r: RideSummary): string {
+  const heart =
+    r.average_heart_rate_bpm === null ? '' : `, ${Math.round(r.average_heart_rate_bpm)} bpm average`
   return (
     `${formatDistance(r.distance_m)} in ${formatDuration(r.duration_s)}, ` +
-    `${Math.round(r.climbing_m)} m climbed, ${Math.round(r.average_power_w)} W average`
+    `${Math.round(r.climbing_m)} m climbed, ${Math.round(r.average_power_w)} W average${heart}`
   )
+}
+
+/** Heart rate for the ride screen, or why there is none. */
+export function describeHeart(h: HeartStatus): string {
+  if (h.bpm !== null) return `${h.bpm} bpm`
+  if (h.connected) return 'no pulse yet'
+  return h.name ? 'heart rate lost, reconnecting' : 'looking for heart rate'
 }
 
 /** When a ride started, e.g. "29 Dec 2026, 10:48". */

@@ -24,7 +24,7 @@ EA LIDAR / Overpass data routes — read it before touching map data.
 | Path | What it is |
 | --- | --- |
 | `crates/ride-core/` | Physics, road graph, nav, engine, GPX, area types. Pure: no IO/async/clock/networking/Tauri. |
-| `crates/ride-trainer/` | FTMS codec (`ftms`, pure/sync), simulator (`sim`), trainer state machine over a `Link` (`driver`, no radio), Spike A program + `BtleLink` (`ble`; the only module that touches the radio). |
+| `crates/ride-trainer/` | FTMS codec (`ftms`, pure/sync), simulator (`sim`), trainer state machine over a `Link` (`driver`, no radio), heart rate strap (`heart`, no radio), Spike A program + `BtleLink`/`BtleHeart` (`ble`; the only module that touches the radio). |
 | `crates/ride-data/` | Coordinate transforms, DTM sampling, 5 km tile grid, `Source` trait + Overpass/EA LIDAR sources, persistent cache + SQLite DTM catalogue, edge prefetch, and the graph build (`graphbuild`: OSM→`Graph` topology + §5.4 elevation/gradient + `build_area` → `AreaPack`). |
 | `crates/ride-record/` | Ride log (`log`: one checksummed file per ride), writer thread (`recorder`), past and unfinished rides and summaries (`rides`), FIT export (`fit`). |
 | `crates/ride-cli/` | `ride-cli spike ble` / `spike hill`; `run <script.toml>` scripted rides; `build-village` writes the fixture area pack. |
@@ -150,6 +150,11 @@ only.
    under `LOCAL_RIDE_DATA`), by default without the first and last 200 m; tests read
    it back with `fitparser`. **Not yet uploaded to Strava.** Not built: SQLite
    summaries (figures are worked out from the log), summary screen, GPX, take me home.
+
+Heart rate (backlog item, brought forward): ⏳ code done, **not yet tried with a
+real strap**. Optional on the start screen; `HeartMonitor` finds and reconnects the
+strap in its own task, so it never holds up a ride. Saved in the ride log (older
+logs without it still read) and FIT; the simulated bike can have a made-up heart.
 
 Never commit the rider's home location: it lives in the app data dir
 (`LOCAL_RIDE_DATA` overrides) or gitignored `cache/`.

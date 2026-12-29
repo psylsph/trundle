@@ -28,13 +28,14 @@ use ride_record::fit;
 use ride_record::log::{Header, Ride, RideLog, Sample};
 use ride_record::recorder::Recorder;
 use ride_record::rides::{self, Summary};
-use ride_trainer::ble::BtleLink;
+use ride_trainer::ble::{BtleHeart, BtleLink};
 use ride_trainer::driver::Wire;
 use ride_trainer::driver::{FtmsTrainer, faded_power, plausible_power};
 use ride_trainer::ftms::{
     BikeData, ControlCommand, ResultCode, SimParams, decode_bike_data, decode_control_response,
     decode_machine_status,
 };
+use ride_trainer::heart::{HeartMonitor, HeartStatus, SimHeart};
 use ride_trainer::sim::{Fault, SimBike, SimulationMode, Telemetry};
 use ride_trainer::{Trainer, TrainerInfo};
 
@@ -86,6 +87,8 @@ pub struct Frame {
     pub trainer_problem: Option<String>,
     /// Why the ride is not being saved, if it is not.
     pub record_problem: Option<String>,
+    /// `None` when riding without a heart rate monitor.
+    pub heart: Option<HeartStatus>,
     pub simulated: bool,
     pub time_scale: f64,
 }
@@ -146,9 +149,56 @@ enum Bike {
     Real(Box<FtmsTrainer<BtleLink>>),
 }
 
+/// The rider's choice on the start screen.
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum HeartChoice {
+    Off,
+    Strap,
+    /// Made up; only ever with the simulated bike.
+    Sim,
+}
+
+/// What the start screen asks for.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RideOptions {
+    seed: u64,
+    demo: bool,
+    real: bool,
+    feel_pct: f64,
+    heart: HeartChoice,
+    resume: Option<String>,
+}
+
+enum Heart {
+    Off,
+    Strap(HeartMonitor),
+    Sim(SimHeart),
+}
+
+impl Heart {
+    fn start(choice: HeartChoice, simulated_bike: bool) -> Self {
+        match choice {
+            HeartChoice::Strap => Heart::Strap(HeartMonitor::start(BtleHeart::default())),
+            HeartChoice::Sim if simulated_bike => Heart::Sim(SimHeart::default()),
+            HeartChoice::Sim | HeartChoice::Off => Heart::Off,
+        }
+    }
+
+    fn latest(&mut self, dt: f64, power_w: f64) -> Option<HeartStatus> {
+        match self {
+            Heart::Off => None,
+            Heart::Strap(monitor) => Some(monitor.latest()),
+            Heart::Sim(heart) => Some(heart.step(dt, power_w)),
+        }
+    }
+}
+
 struct Session {
     engine: Engine,
     bike: Bike,
+    heart: Heart,
     recorder: Recorder,
     /// Ride time of the next sample, once a second.
     next_record_s: f64,
@@ -348,6 +398,7 @@ async fn run_loop(state: AppState) {
             if !debug.paused {
                 s.elapsed_s += dt;
             }
+            let heart = s.heart.latest(dt, tel.power_w);
             if s.elapsed_s >= s.next_record_s {
                 s.next_record_s = s.elapsed_s.floor() + 1.0;
                 let place = s.engine.place();
@@ -364,6 +415,7 @@ async fn run_loop(state: AppState) {
                     segment: place.segment,
                     forward: place.dir == Dir::Forward,
                     connected: tel.connected,
+                    heart_rate_bpm: heart.as_ref().and_then(|h| h.bpm),
                 });
             }
             let frame = Frame {
@@ -378,6 +430,7 @@ async fn run_loop(state: AppState) {
                 simulated: matches!(s.bike, Bike::Sim(_)),
                 trainer_problem,
                 record_problem: s.recorder.problem(),
+                heart,
                 time_scale: TIME_SCALES[s.time_scale_idx],
             };
             // `Channel::send` only queues onto the webview bridge.
@@ -699,14 +752,18 @@ async fn save_setup(setup: Setup, state: State<'_, AppState>) -> Result<(), Stri
 /// the place and the kind of trainer.
 #[tauri::command]
 async fn connect(
-    seed: u64,
-    demo: bool,
-    real: bool,
-    feel_pct: f64,
-    resume: Option<String>,
+    options: RideOptions,
     channel: Channel<Frame>,
     state: State<'_, AppState>,
 ) -> Result<TrainerInfo, String> {
+    let RideOptions {
+        seed,
+        demo,
+        real,
+        feel_pct,
+        heart,
+        resume,
+    } = options;
     let mut config = RideConfig::default();
     config.feel.slider_pct = feel_pct.clamp(0.0, 100.0);
     state
@@ -800,6 +857,7 @@ async fn connect(
     });
     let session = Session {
         engine,
+        heart: Heart::start(heart, info.simulated),
         bike,
         recorder: Recorder::start(log),
         next_record_s: elapsed_s.floor() + 1.0,
@@ -946,6 +1004,9 @@ async fn end_session(state: &AppState) -> Result<Option<Summary>, String> {
         return Ok(None);
     };
     let released = let_go(session.bike).await;
+    if let Heart::Strap(monitor) = session.heart {
+        monitor.stop().await;
+    }
     let saved = save_ride(session.recorder).map_err(|e| format!("the ride was not saved: {e}"))?;
     released.map(|()| saved)
 }
@@ -1066,7 +1127,18 @@ mod tests {
             segment,
             forward: false,
             connected: true,
+            heart_rate_bpm: None,
         }
+    }
+
+    #[tokio::test]
+    async fn a_made_up_heart_never_goes_with_a_real_trainer() {
+        assert!(matches!(Heart::start(HeartChoice::Sim, false), Heart::Off));
+        assert!(matches!(
+            Heart::start(HeartChoice::Sim, true),
+            Heart::Sim(_)
+        ));
+        assert!(matches!(Heart::start(HeartChoice::Off, true), Heart::Off));
     }
 
     #[test]

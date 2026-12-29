@@ -19,7 +19,9 @@ const MAGIC: &[u8; 8] = b"LRIDE001";
 const HEADER: u8 = 1;
 const SAMPLE: u8 = 2;
 const FINISH: u8 = 3;
-const SAMPLE_LEN: usize = 10 * 8 + 4 + 1;
+/// Samples written before heart rate was recorded are one byte shorter.
+const SAMPLE_LEN_NO_HEART: usize = 10 * 8 + 4 + 1;
+const SAMPLE_LEN: usize = SAMPLE_LEN_NO_HEART + 1;
 
 /// What is known when the ride starts.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -53,6 +55,8 @@ pub struct Sample {
     pub forward: bool,
     /// The trainer was talking to us.
     pub connected: bool,
+    /// Beats per minute, when a monitor was giving a reading.
+    pub heart_rate_bpm: Option<u8>,
 }
 
 impl Sample {
@@ -74,11 +78,12 @@ impl Sample {
         }
         out.extend(self.segment.to_le_bytes());
         out.push(u8::from(self.forward) | u8::from(self.connected) << 1);
+        out.push(self.heart_rate_bpm.unwrap_or(0));
         out
     }
 
     fn decode(b: &[u8]) -> Option<Self> {
-        if b.len() != SAMPLE_LEN {
+        if b.len() != SAMPLE_LEN && b.len() != SAMPLE_LEN_NO_HEART {
             return None;
         }
         let f = |i: usize| f64::from_le_bytes(b[i * 8..i * 8 + 8].try_into().unwrap());
@@ -95,6 +100,7 @@ impl Sample {
             segment: u32::from_le_bytes(b[80..84].try_into().unwrap()),
             forward: b[84] & 1 != 0,
             connected: b[84] & 2 != 0,
+            heart_rate_bpm: b.get(85).copied().filter(|&bpm| bpm != 0),
         })
     }
 }
@@ -285,6 +291,7 @@ pub(crate) mod tests {
             segment: 3,
             forward: true,
             connected: !i.is_multiple_of(7),
+            heart_rate_bpm: (!i.is_multiple_of(5)).then_some(140),
         }
     }
 
@@ -325,6 +332,19 @@ pub(crate) mod tests {
         for cut in 0..samples_start {
             assert!(Ride::parse(&bytes[..cut]).is_err());
         }
+    }
+
+    #[test]
+    fn rides_from_before_heart_rate_still_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut bytes = std::fs::read(unfinished(dir.path(), 0)).unwrap();
+        bytes.extend(frame(SAMPLE, &sample(1).encode()[..SAMPLE_LEN_NO_HEART]));
+        bytes.extend(frame(SAMPLE, &sample(2).encode()));
+        let old = Sample {
+            heart_rate_bpm: None,
+            ..sample(1)
+        };
+        assert_eq!(Ride::parse(&bytes).unwrap().samples, [old, sample(2)]);
     }
 
     #[test]
