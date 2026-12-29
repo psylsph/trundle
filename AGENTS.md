@@ -45,6 +45,7 @@ cargo run -p ride-cli -- run fixtures/village/hill-loop.toml
 cargo run -p ride-cli -- build-area "lat,lon" --radius-km 10   # live services, into cache/
 cargo run -p ride-data --example tilebox -- --margin-m 300 <lat,lon ...>
 cd ui && npm run lint && npm run test:run && npm run build
+./scripts/install-desktop.sh   # Linux: build + desktop icon / menu entry
 ```
 
 CI (`.github/workflows/ci.yml`) runs exactly those plus the UI scripts on
