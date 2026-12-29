@@ -8,13 +8,13 @@
 mod migrate;
 mod routes;
 
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
-use tauri::ipc::Channel;
+use tauri::ipc::{Channel, Response};
 use tauri::{Manager, State};
 use tokio::sync::Mutex as AsyncMutex;
 
@@ -32,9 +32,11 @@ use ride_data::live::LiveSource;
 use ride_data::loader::{self, Coverage, Progress, Snap, compass};
 use ride_data::overlays;
 use ride_data::overpass::OverpassSource;
+use ride_data::scene::{Hills, Scene};
 use ride_data::source::DataError;
 use ride_data::store::{HomeChoice, Setup, SetupDraft, Store};
 use ride_data::tiles::Bbox;
+use ride_data::tiles::TileId;
 use ride_record::fit;
 use ride_record::log::{Header, Note, Ride, RideLog, Sample};
 use ride_record::recorder::Recorder;
@@ -481,6 +483,9 @@ pub struct AppState {
     /// Held for the length of a download, so two cannot run at once.
     preparing: Arc<AsyncMutex<()>>,
     fetching_overlays: Arc<AsyncMutex<()>>,
+    /// What the first-person scenery is cut from, for the ride in progress.
+    scene: Arc<Mutex<Option<Scene>>>,
+    hills: Arc<Mutex<Option<Hills>>>,
     store: Arc<Store>,
     geocoder: Arc<Geocoder>,
     data_dir: PathBuf,
@@ -498,6 +503,8 @@ impl AppState {
             pending: Arc::default(),
             preparing: Arc::default(),
             fetching_overlays: Arc::default(),
+            scene: Arc::default(),
+            hills: Arc::default(),
             store: Arc::new(store),
             geocoder: Arc::default(),
             data_dir,
@@ -1156,10 +1163,7 @@ async fn map_overlays(download: bool, state: State<'_, AppState>) -> Result<Over
     let dir = state.area_dir();
     tauri::async_runtime::spawn_blocking(move || {
         let tiles = coverage.road_tiles();
-        let (mut geojson, missing) = match one_file_overlays(&dir) {
-            Some(geojson) => (geojson, 0),
-            None => overlays::saved(&cache, &tiles)?,
-        };
+        let (mut geojson, missing) = saved_overlays(&dir, &cache, &tiles)?;
         let (lines, unasked) = overlays::saved_rail_bridges(&cache, &tiles)?;
         let bridges = ride_data::bridges::features(&cache, &lines, &pack)?;
         if let Some(all) = geojson["features"].as_array_mut() {
@@ -1183,6 +1187,82 @@ fn one_file_overlays(dir: &Path) -> Option<serde_json::Value> {
     }
     let text = std::fs::read_to_string(dir.join("buildings.geojson")).ok()?;
     serde_json::from_str(&text).ok()
+}
+
+/// The buildings, woods and fields kept for these tiles, and how many tiles
+/// have none yet.
+fn saved_overlays(
+    dir: &Path,
+    cache: &AreaCache,
+    tiles: &BTreeSet<TileId>,
+) -> Result<(serde_json::Value, usize), DataError> {
+    match one_file_overlays(dir) {
+        Some(geojson) => Ok((geojson, 0)),
+        None => overlays::saved(cache, tiles),
+    }
+}
+
+/// Get the ride's map ready to be cut into scenery, with whatever buildings
+/// and woods are saved by now. Call again when there are more, or more map.
+#[tauri::command]
+async fn scene_open(state: State<'_, AppState>) -> Result<(), String> {
+    let (area, coverage) = {
+        let guard = state.session.lock().await;
+        let s = guard.as_ref().ok_or("not connected")?;
+        (s.area.clone(), s.coverage.clone())
+    };
+    let state = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let cache = AreaCache::open(state.data_dir.join("areas"))?;
+        let tiles = coverage.map(|c| c.road_tiles()).unwrap_or_default();
+        let (geojson, _) = saved_overlays(&state.area_dir(), &cache, &tiles)?;
+        *state.scene.lock().unwrap() = Some(Scene::new(&cache, area, &geojson)?);
+        Ok(())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e: DataError| e.to_string())
+}
+
+/// One square of the scenery; see [`Scene::square`].
+#[tauri::command]
+async fn scene_square(x: i32, y: i32, state: State<'_, AppState>) -> Result<Response, String> {
+    let scene = state.scene.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut scene = scene.lock().unwrap();
+        let square = scene.as_mut().ok_or("no scenery open")?.square(x, y);
+        square.map(Response::new).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// The hills round a place; see [`Hills::around`]. The first call for a map
+/// takes seconds.
+#[tauri::command]
+async fn scene_hills(
+    e: f64,
+    n: f64,
+    again: bool,
+    state: State<'_, AppState>,
+) -> Result<Response, String> {
+    let area = {
+        let guard = state.session.lock().await;
+        guard.as_ref().ok_or("not connected")?.area.clone()
+    };
+    let (hills, dir) = (state.hills.clone(), state.data_dir.join("areas"));
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut hills = hills.lock().unwrap();
+        if again || hills.is_none() {
+            let cache = AreaCache::open(dir)?;
+            *hills = Some(Hills::survey(&cache, &area)?);
+        }
+        Ok(hills.as_ref().map_or(Vec::new(), |h| h.around(e, n)))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map(Response::new)
+    .map_err(|e: DataError| e.to_string())
 }
 
 /// Forget the one-file overlays of earlier versions if the area is changing.
@@ -1839,6 +1919,9 @@ pub fn run() {
             home_line,
             dem_tiles,
             map_overlays,
+            scene_open,
+            scene_square,
+            scene_hills,
             teleport_at,
             skip_ahead,
             messages,

@@ -21,6 +21,7 @@
   import { keyCmd } from './keys'
   import MapView from './MapView.svelte'
   import { rollingAverage } from './power'
+  import { createTrail } from './trail'
   import type { Frame, MsgLog, RideCmd, RoutePreview, SkipTo, TrainerInfo } from './types'
 
   interface Props {
@@ -133,6 +134,28 @@
       window.clearTimeout(timer)
     }
   })
+
+  // The detailed first-person view, on trial; the map's own is the fallback.
+  let worldProblem = $state<string | null>(null)
+  const detailed = localStorage.getItem('scenery') === 'detailed'
+  let inWorld = $derived(detailed && view === 'fp' && !worldProblem)
+  // Three.js is big: only for those who want it.
+  let World = $state.raw<typeof import('./world/World.svelte').default | null>(null)
+  $effect(() => {
+    if (!inWorld || World) return
+    import('./world/World.svelte')
+      .then((m) => {
+        World = m.default
+      })
+      .catch((e: unknown) => {
+        worldProblem = String(e)
+      })
+  })
+  let line = $derived(home ? wayHome : route)
+  let trail = $derived(inWorld && line ? createTrail(line.line, line.distance_m) : null)
+  // Redrawn every 10 m, not every frame.
+  let trailLeft = $derived(Math.ceil((progress?.remaining_m ?? 0) / 10) * 10)
+  let trailLine = $derived(trail?.ahead(trailLeft) ?? [])
 
   const report = (e: unknown) => {
     err = String(e)
@@ -344,27 +367,43 @@
     Some buildings and woods are missing: {sceneryProblem}. Trying again by itself.
   </div>
 {/if}
+{#if worldProblem}
+  <div class="banner quiet" data-testid="world-banner">
+    The detailed scenery stopped, so this is the simple view: {worldProblem}
+  </div>
+{/if}
 {#if err}<div class="banner" data-testid="error-banner">{err}</div>{/if}
 
 <div class="ride">
-  <MapView
-    {geojson}
-    follow
-    position={frame?.position_wgs84 ?? null}
-    bearing={frame?.bearing_deg ?? 0}
-    end={frame?.end_of_map ?? null}
-    {dem}
-    mode={view}
-    overlays={overlaysGeo}
-    route={home ? wayHome : route}
-    remaining={progress?.remaining_m ?? 0}
-    skipped={home ? [] : skipped}
-    company={frame?.company ?? []}
-    onPick={(lon, lat) => {
-      if (skipping && canSkip) skip({ lon, lat })
-      else if (debugOpen) teleportAt(lon, lat).catch(report)
-    }}
-  />
+  {#if inWorld}
+    {#if World}
+      <World
+        {frame}
+        {geojson}
+        overlays={overlaysGeo}
+        trail={trailLine}
+        onProblem={(problem) => (worldProblem = problem)} debug={debugOpen} />
+    {/if}
+  {:else}
+    <MapView
+      {geojson}
+      follow
+      position={frame?.position_wgs84 ?? null}
+      bearing={frame?.bearing_deg ?? 0}
+      end={frame?.end_of_map ?? null}
+      {dem}
+      mode={view}
+      overlays={overlaysGeo}
+      route={home ? wayHome : route}
+      remaining={progress?.remaining_m ?? 0}
+      skipped={home ? [] : skipped}
+      company={frame?.company ?? []}
+      onPick={(lon, lat) => {
+        if (skipping && canSkip) skip({ lon, lat })
+        else if (debugOpen) teleportAt(lon, lat).catch(report)
+      }}
+    />
+  {/if}
   {#if frame?.company.length}<Company company={frame.company} />{/if}
   <div class="ways">
     {#if canSkip && skipping}

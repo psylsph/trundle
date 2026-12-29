@@ -61,6 +61,8 @@
   let maxHeart = $state<number | null>(readMaxHeart(localStorage.getItem('maxHeart')))
   let friends = $state(localStorage.getItem('friends') ?? 'none')
   let feel = $state(50)
+  /** What the first-person view is drawn with. */
+  let scenery = $state(localStorage.getItem('scenery') ?? 'simple')
   let powerWindow = $state(savedPowerWindow(localStorage.getItem('powerWindow')))
   let err = $state<string | null>(null)
   let saved = $state<RideSummary | null>(null)
@@ -410,6 +412,18 @@
           {#each POWER_WINDOWS as s (s)}
             <option value={s}>{s ? `${s} s Average` : 'Every Reading'}</option>
           {/each}
+        </select>
+      </label>
+      <label class="row">
+        Rider’s View
+        <select
+          bind:value={scenery}
+          onchange={() => localStorage.setItem('scenery', scenery)}
+          disabled={busy}
+          data-testid="scenery"
+        >
+          <option value="simple">Simple Scenery</option>
+          <option value="detailed">Detailed Scenery (Trial)</option>
         </select>
       </label>
       <label class="row">

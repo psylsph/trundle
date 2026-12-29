@@ -1,0 +1,460 @@
+// The live first-person world: squares of scenery that come and go round the
+// rider, and the hills beyond them.
+import * as THREE from 'three'
+import type { Done, Job } from './build.worker'
+import BuildWorker from './build.worker?worker'
+import { geometry, picture, wind } from './draw'
+import { farTrees, treeMaterial } from './far-trees'
+import { createMaterials, ground, NEAR } from './materials'
+import { distanceTo, squaresNear } from './near'
+import { createPlants } from './plants'
+import { createSky } from './sky'
+import { CELL, HEDGE, TREE, TUFT, type Built, type Cell } from './square'
+import { hash, SQUARE } from './util'
+
+export const LEVELS = {
+  low: { ratio: 0.8, shadow: 1024, radius: 30, tree: [28, 42], hedge: [22, 34], grass: [12, 22] },
+  medium: { ratio: 1, shadow: 2048, radius: 48, tree: [44, 64], hedge: [36, 54], grass: [24, 40] },
+  high: { ratio: 2, shadow: 4096, radius: 95, tree: [95, 125], hedge: [80, 110], grass: [38, 62] },
+}
+export type Level = keyof typeof LEVELS
+
+/** Squares this near are built, and those further than this let go, metres. */
+const BUILD_M = 800
+const DROP_M = 1100
+/** Squares being fetched and built at once. */
+const AT_ONCE = 3
+/** The hills are laid again once the rider is this far from their middle. */
+const RELAY_M = 1500
+/** Cells of whole plants built in one frame; more would be felt. */
+const CELLS_A_FRAME = 2
+
+/** Where the scenery comes from. */
+export interface Supply {
+  square: (x: number, y: number) => Promise<ArrayBuffer>
+  hills: (e: number, n: number, again: boolean) => Promise<ArrayBuffer>
+}
+
+/** Where to look from: metres east, north and up, and radians. */
+export interface Eye {
+  e: number
+  n: number
+  up: number
+  /** Anticlockwise from east. */
+  heading: number
+  /** Upwards. */
+  pitch: number
+}
+
+interface Plot {
+  x: number
+  y: number
+  group: THREE.Group
+  cells: (Cell & { planted: THREE.Group | null })[]
+}
+
+/** Builds things in the background, handing each back to whoever asked. */
+class Builder {
+  private worker = new BuildWorker()
+  private waiting = new Map<number, (d: Done) => void>()
+  private count = 0
+  constructor() {
+    this.worker.onmessage = ({ data }: MessageEvent<Done>) => {
+      this.waiting.get(data.id)?.(data)
+      this.waiting.delete(data.id)
+    }
+    this.worker.onerror = (e) => {
+      for (const [id, done] of this.waiting) done({ id, problem: e.message || 'worker failed' })
+      this.waiting.clear()
+    }
+  }
+  run(kind: Job['kind'], x: number, y: number, bytes: ArrayBuffer): Promise<Done> {
+    const job: Job = { id: ++this.count, kind, x, y, bytes }
+    return new Promise((done) => {
+      this.waiting.set(job.id, done)
+      this.worker.postMessage(job, [bytes])
+    })
+  }
+  stop() {
+    this.worker.terminate()
+  }
+}
+
+export class World {
+  private renderer: THREE.WebGLRenderer
+  private scene = new THREE.Scene()
+  private camera = new THREE.PerspectiveCamera(62, 1, 0.25, 14_000)
+  private sky: ReturnType<typeof createSky>
+  private plants: ReturnType<typeof createPlants>
+  private materials = createMaterials()
+  private behind: THREE.Material
+  private beyond: THREE.Material
+  private squares = new Builder()
+  private hillsBuilder = new Builder()
+  private plots = new Map<string, Plot>()
+  /** Asked for and not here yet, by place. */
+  private asked = new Set<string>()
+  /** Not to be had until the map changes. */
+  private failed = new Set<string>()
+  /** Built, waiting for a frame to be put on the graphics card. */
+  private arrived: { key: string; x: number; y: number; built: Built }[] = []
+  /** Placed before the map last changed: still shown, but wanted again. */
+  private stale = new Set<string>()
+  private edition = 0
+  private hills: { group: THREE.Group; e: number; n: number } | null = null
+  private hillsAsked = false
+  private hillsStale = false
+  /** The world's middle, so that places near the rider are small numbers. */
+  private origin: [number, number] | null = null
+  /** The map is ready to be asked for squares. */
+  private open = false
+  private gone = false
+
+  constructor(
+    host: HTMLElement,
+    private supply: Supply,
+    private onProblem: (problem: string) => void,
+    private level: Level,
+  ) {
+    this.renderer = new THREE.WebGLRenderer({
+      antialias: level === 'high',
+      powerPreference: 'high-performance',
+    })
+    this.renderer.shadowMap.enabled = true
+    this.renderer.shadowMap.type = THREE.PCFShadowMap
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping
+    this.renderer.toneMappingExposure = 1.25
+    host.append(this.renderer.domElement)
+    this.sky = createSky(this.scene)
+    this.plants = createPlants(this.renderer)
+    this.behind = treeMaterial(this.plants, false)
+    this.beyond = treeMaterial(this.plants, true)
+    this.setLevel(level)
+  }
+
+  setLevel(level: Level) {
+    this.level = level
+    const q = LEVELS[level]
+    this.plants.FADE.value.fromArray(q.tree)
+    this.plants.HEDGE.value.fromArray(q.hedge)
+    this.plants.GRASS.value.fromArray(q.grass)
+    this.sky.shadows(q.shadow, q.radius)
+    this.renderer.setPixelRatio(level === 'high' ? Math.min(2, devicePixelRatio) : q.ratio)
+  }
+
+  resize(width: number, height: number) {
+    this.renderer.setSize(width, height)
+    this.camera.aspect = width / Math.max(1, height)
+    this.camera.updateProjectionMatrix()
+  }
+
+  /** The map is open, or has more on it: build it all again, nearest first. */
+  refresh(moreMap: boolean) {
+    this.open = true
+    this.edition++
+    this.asked.clear()
+    this.failed.clear()
+    this.arrived = []
+    for (const key of this.plots.keys()) this.stale.add(key)
+    if (moreMap) this.hillsStale = true
+  }
+
+  /** True once the rider has ground and scenery round them. */
+  get ready(): boolean {
+    return NEAR.value.z > 100
+  }
+
+  stats() {
+    const { triangles, calls } = this.renderer.info.render
+    return { triangles, calls, squares: this.plots.size, near: NEAR.value.z, level: this.level }
+  }
+
+  draw(eye: Eye, dt: number) {
+    const { e, n } = eye
+    const here = this.origin
+    // Far from where it was laid, positions lose their fine detail.
+    if (!here || Math.hypot(e - here[0], n - here[1]) > 30_000) {
+      this.clear()
+      this.origin = [e, n].map((v) => Math.round(v / SQUARE) * SQUARE) as [number, number]
+    }
+    if (this.open) this.stream(e, n)
+    const [x, z] = this.spot(e, n)
+    wind.value += dt
+    const [cos, sin] = [Math.cos(eye.heading), Math.sin(eye.heading)]
+    const ahead = new THREE.Vector3(cos, 0, -sin)
+    this.camera.position.set(x, eye.up, z)
+    this.camera.lookAt(x + cos, eye.up + Math.tan(eye.pitch), z - sin)
+    this.sky.follow(this.camera.position, ahead)
+    this.tend(e, n)
+    this.renderer.render(this.scene, this.camera)
+  }
+
+  dispose() {
+    this.gone = true
+    this.clear()
+    this.squares.stop()
+    this.hillsBuilder.stop()
+    this.renderer.dispose()
+    this.renderer.forceContextLoss()
+    this.renderer.domElement.remove()
+  }
+
+  private spot(e: number, n: number): [number, number] {
+    const [oe, on] = this.origin ?? [0, 0]
+    return [e - oe, on - n]
+  }
+
+  private clear() {
+    for (const key of [...this.plots.keys()]) this.drop(key)
+    this.edition++
+    this.asked.clear()
+    this.failed.clear()
+    this.arrived = []
+    this.stale.clear()
+    this.removeHills()
+    NEAR.value.z = 0
+  }
+
+  // ---- Squares ----
+  private stream(e: number, n: number) {
+    const next = this.arrived.shift()
+    if (next) this.place(next)
+    for (const [key, p] of this.plots) if (distanceTo(p.x, p.y, e, n) > DROP_M) this.drop(key)
+
+    let near = BUILD_M
+    for (const [x, y] of squaresNear(e, n, BUILD_M)) {
+      const key = `${x},${y}`
+      const placed = this.plots.has(key)
+      if (!placed) near = Math.min(near, distanceTo(x, y, e, n))
+      if (this.asked.has(key) || this.failed.has(key) || (placed && !this.stale.has(key))) continue
+      if (this.asked.size < AT_ONCE) void this.fetch(key, x, y)
+    }
+    NEAR.value.set(...this.spot(e, n), near)
+
+    const far = this.hills
+    const off = far ? Math.hypot(far.e - e, far.n - n) : Infinity
+    if ((off > RELAY_M || this.hillsStale) && !this.hillsAsked && this.plots.size > 8)
+      void this.lay(e, n)
+  }
+
+  private async fetch(key: string, x: number, y: number) {
+    const { edition } = this
+    this.asked.add(key)
+    try {
+      const bytes = await this.supply.square(x, y)
+      const done = await this.squares.run('square', x * SQUARE, y * SQUARE, bytes)
+      if (this.gone || edition !== this.edition) return
+      if ('problem' in done) throw new Error(done.problem)
+      if ('square' in done) this.arrived.push({ key, x, y, built: done.square })
+    } catch (problem) {
+      if (this.gone || edition !== this.edition) return
+      this.asked.delete(key)
+      this.failed.add(key)
+      this.onProblem(String(problem))
+    }
+  }
+
+  private place({ key, x, y, built }: { key: string; x: number; y: number; built: Built }) {
+    this.drop(key)
+    this.asked.delete(key)
+    this.stale.delete(key)
+    const [ox, oy] = [x * SQUARE, y * SQUARE]
+    const group = new THREE.Group()
+    const [px, pz] = this.spot(ox, oy)
+    group.position.set(px, 0, pz)
+
+    const colours = new THREE.Texture(built.picture)
+    colours.colorSpace = THREE.SRGBColorSpace
+    colours.flipY = false
+    colours.generateMipmaps = true
+    colours.minFilter = THREE.LinearMipmapLinearFilter
+    colours.anisotropy = 8
+    colours.needsUpdate = true
+    // It is on the graphics card after this; let the copy here go.
+    colours.onUpdate = () => built.picture.close()
+    const land = new THREE.Mesh(
+      geometry(built.ground),
+      ground(colours, this.materials.detail, false),
+    )
+    land.receiveShadow = true
+    group.add(land)
+    for (const [name, m] of Object.entries(built.parts)) {
+      const mesh = new THREE.Mesh(geometry(m), this.materials.parts[name])
+      mesh.receiveShadow = true
+      mesh.castShadow = !['main', 'lined', 'plain', 'track', 'verge'].includes(name)
+      group.add(mesh)
+    }
+    const trees = new Float32Array(built.cells.reduce((sum, c) => sum + c.trees.length, 0))
+    let from = 0
+    for (const c of built.cells) {
+      trees.set(c.trees, from)
+      from += c.trees.length
+    }
+    const behind = farTrees(trees, [ox, oy], this.plants, this.behind)
+    if (behind) group.add(behind)
+    this.scene.add(group)
+    this.plots.set(key, { x, y, group, cells: built.cells.map((c) => ({ ...c, planted: null })) })
+  }
+
+  private drop(key: string) {
+    const plot = this.plots.get(key)
+    if (!plot) return
+    for (const c of plot.cells) this.uproot(plot, c)
+    this.scene.remove(plot.group)
+    for (const o of plot.group.children) {
+      if (!(o instanceof THREE.Mesh)) continue
+      o.geometry.dispose()
+      // Only the ground has a picture of its own.
+      if (o.material instanceof THREE.MeshLambertMaterial && o === plot.group.children[0]) {
+        o.material.map?.dispose()
+        o.material.dispose()
+      }
+    }
+    this.plots.delete(key)
+    this.stale.delete(key)
+  }
+
+  // ---- Whole plants, close by ----
+  private tend(e: number, n: number) {
+    const q = LEVELS[this.level]
+    const wanted: { plot: Plot; cell: Plot['cells'][number]; d: number }[] = []
+    for (const plot of this.plots.values()) {
+      if (distanceTo(plot.x, plot.y, e, n) > q.tree[1] + CELL) {
+        for (const c of plot.cells) this.uproot(plot, c)
+        continue
+      }
+      for (const cell of plot.cells) {
+        const [x, y] = [plot.x * SQUARE + cell.x, plot.y * SQUARE + cell.y]
+        const d = Math.hypot(x - e, y - n) - CELL * 0.71
+        if (d > q.tree[1] + CELL) this.uproot(plot, cell)
+        if (d < q.tree[1] && !cell.planted) wanted.push({ plot, cell, d })
+        if (!cell.planted) continue
+        for (const m of cell.planted.children) m.visible = d < (m.userData.until as number[])[1]
+      }
+    }
+    wanted.sort((a, b) => a.d - b.d)
+    for (const { plot, cell } of wanted.slice(0, CELLS_A_FRAME)) this.plant(plot, cell)
+  }
+
+  private uproot(plot: Plot, cell: Plot['cells'][number]) {
+    if (!cell.planted) return
+    plot.group.remove(cell.planted)
+    for (const m of cell.planted.children) (m as THREE.InstancedMesh).dispose()
+    cell.planted = null
+  }
+
+  private plant(plot: Plot, cell: Plot['cells'][number]) {
+    const { plants } = this
+    const q = LEVELS[this.level]
+    const [ox, oy] = [plot.x * SQUARE, plot.y * SQUARE]
+    const group = new THREE.Group()
+    const M = new THREE.Matrix4()
+    const Q = new THREE.Quaternion()
+    const [at, size, up] = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3(0, 1, 0)]
+    const colour = new THREE.Color()
+    const many = (
+      shape: THREE.BufferGeometry,
+      material: THREE.Material,
+      list: Float32Array[],
+      until: number[],
+      cast: boolean,
+      scaled: (o: Float32Array) => [number, number, number],
+      tint?: (o: Float32Array) => [number, number, number],
+    ) => {
+      if (!list.length) return
+      const mesh = new THREE.InstancedMesh(shape, material, list.length)
+      list.forEach((o, i) => {
+        M.compose(at.set(o[0], o[2], -o[1]), Q.setFromAxisAngle(up, o[4]), size.set(...scaled(o)))
+        mesh.setMatrixAt(i, M)
+        if (tint) mesh.setColorAt(i, colour.setRGB(...tint(o)))
+      })
+      mesh.castShadow = cast
+      mesh.receiveShadow = true
+      mesh.computeBoundingSphere()
+      mesh.userData.until = until
+      group.add(mesh)
+    }
+    const split = (all: Float32Array, each: number) =>
+      Array.from({ length: all.length / each }, (_, i) => all.subarray(i * each, (i + 1) * each))
+    const even = (o: Float32Array): [number, number, number] => [o[3], o[3], o[3]]
+
+    const trees = split(cell.trees, TREE)
+    plants.kinds.forEach((kind, i) => {
+      const list = trees.filter((t) => t[5] === i)
+      many(kind.wood, plants.wood, list, q.tree, true, even)
+      many(kind.leaf, plants.leafy[kind.map], list, q.tree, true, even, (t) => {
+        const v = 0.84 + 0.32 * hash(t[0] + ox, t[1] + oy, 32)
+        return [v, v, v * 0.96]
+      })
+    })
+    const { hedge, grass, parsley } = plants
+    many(
+      hedge.geometry,
+      hedge.material,
+      split(cell.hedge, HEDGE),
+      q.hedge,
+      true,
+      (h) => [1.05, h[3], h[5]],
+      (h) => {
+        const v = 0.85 + 0.3 * hash(h[0] + ox, h[1] + oy, 33)
+        return [v, v, v]
+      },
+    )
+    const blade = (t: Float32Array): [number, number, number] => {
+      const v = 0.75 + 0.4 * hash((t[0] + ox) * 5, (t[1] + oy) * 5, 34)
+      return [v * (t[5] ? 0.95 : 1.08), v, v * 0.9]
+    }
+    many(grass.geometry, grass.material, split(cell.grass, TUFT), q.grass, false, even, blade)
+    many(parsley.geometry, parsley.material, split(cell.parsley, TUFT), q.grass, false, even, blade)
+    cell.planted = group
+    plot.group.add(group)
+  }
+
+  // ---- The hills beyond ----
+  private async lay(e: number, n: number) {
+    const again = this.hillsStale
+    this.hillsAsked = true
+    this.hillsStale = false
+    const [ce, cn] = [e, n].map((v) => Math.round(v / 40) * 40)
+    try {
+      const bytes = await this.supply.hills(ce, cn, again)
+      const done = await this.hillsBuilder.run('hills', ce, cn, bytes)
+      if (this.gone || !('hills' in done)) return
+      const { ground: mesh, picture: pixels, size, trees } = done.hills
+      const c = document.createElement('canvas')
+      c.width = c.height = size
+      c.getContext('2d')?.putImageData(new ImageData(pixels, size, size), 0, 0)
+      const colours = picture(c)
+      colours.flipY = false
+      const group = new THREE.Group()
+      const [px, pz] = this.spot(ce, cn)
+      group.position.set(px, 0, pz)
+      group.add(new THREE.Mesh(geometry(mesh), ground(colours, this.materials.detail, true)))
+      const woods = farTrees(trees, [ce, cn], this.plants, this.beyond)
+      if (woods) group.add(woods)
+      this.removeHills()
+      this.scene.add(group)
+      this.hills = { group, e: ce, n: cn }
+    } catch (problem) {
+      // The ride goes on without them.
+      console.warn('no hills:', problem)
+    } finally {
+      // Not at once after a failure: `hills` is still far off or missing.
+      window.setTimeout(() => (this.hillsAsked = false), this.hills?.e === ce ? 0 : 20_000)
+    }
+  }
+
+  private removeHills() {
+    if (!this.hills) return
+    this.scene.remove(this.hills.group)
+    for (const o of this.hills.group.children as THREE.Mesh[]) {
+      o.geometry.dispose()
+      if (o.material instanceof THREE.MeshLambertMaterial) {
+        o.material.map?.dispose()
+        o.material.dispose()
+      }
+    }
+    this.hills = null
+  }
+}
+

@@ -1,0 +1,350 @@
+//! What the first-person scenery is built from: squares of ground with their
+//! roads and shapes, and the hills beyond, cut from the saved map.
+
+use ride_core::area::AreaPack;
+use ride_core::surface::Surface;
+use serde::Serialize;
+use serde_json::Value;
+
+use crate::cache::AreaCache;
+use crate::coords::wgs84_to_bng;
+use crate::dem::Ground;
+use crate::source::DataError;
+use crate::tiles::Bbox;
+
+/// A square's side, and the spacing of its heights, metres.
+pub const SQUARE_M: f64 = 240.0;
+const STEP_M: f64 = 4.0;
+/// Heights beyond each edge, for verges that cross it, and along a whole side.
+const PAD: usize = 3;
+const SIDE: usize = (SQUARE_M / STEP_M) as usize + 1 + 2 * PAD;
+/// What this near a square is sent with it: hedges and banks reach across.
+const MARGIN_M: f64 = 30.0;
+/// The hills beyond: spacing, and how far they reach each way.
+const FAR_STEP_M: f64 = 40.0;
+const FAR_CELLS: usize = 200;
+
+type Xy = [f64; 2];
+
+struct Shape {
+    kind: String,
+    bbox: Bbox,
+    ring: Vec<Xy>,
+}
+
+#[derive(Serialize)]
+struct Road<'a> {
+    id: u32,
+    #[serde(rename = "cls")]
+    class: Option<&'a str>,
+    rough: bool,
+    bridge: bool,
+    /// East and north of the square's corner, and height.
+    pts: Vec<[f64; 3]>,
+}
+
+#[derive(Serialize)]
+struct Outline<'a> {
+    kind: &'a str,
+    ring: Vec<Xy>,
+}
+
+#[derive(Serialize)]
+struct Square<'a> {
+    roads: Vec<Road<'a>>,
+    shapes: Vec<Outline<'a>>,
+}
+
+/// One map, ready to be cut up.
+pub struct Scene {
+    area: AreaPack,
+    ground: Ground,
+    shapes: Vec<Shape>,
+    road_boxes: Vec<Bbox>,
+}
+
+/// Heights every [`FAR_STEP_M`] over a whole map. Surveying takes seconds.
+pub struct Hills {
+    corner: Xy,
+    across: usize,
+    up: usize,
+    heights: Vec<f32>,
+}
+
+fn around(points: &[Xy]) -> Option<Bbox> {
+    points
+        .iter()
+        .map(|&[e, n]| Bbox::new(e, n, e, n))
+        .reduce(|a, b| a.union(&b))
+}
+
+fn touches(a: &Bbox, b: &Bbox) -> bool {
+    a.min_e <= b.max_e && b.min_e <= a.max_e && a.min_n <= b.max_n && b.min_n <= a.max_n
+}
+
+fn cm(v: f64) -> f64 {
+    (v * 100.0).round() / 100.0
+}
+
+impl Scene {
+    /// `overlays` as saved by [`crate::overlays`].
+    pub fn new(cache: &AreaCache, area: AreaPack, overlays: &Value) -> Result<Self, DataError> {
+        let ground = Ground::open(cache)?;
+        let features = overlays["features"].as_array().map_or(&[][..], |f| f);
+        let shapes = features.iter().filter_map(|f| {
+            let ring: Vec<Xy> = f["geometry"]["coordinates"][0]
+                .as_array()?
+                .iter()
+                .filter_map(|p| wgs84_to_bng(p[1].as_f64()?, p[0].as_f64()?).ok())
+                .map(|(e, n)| [e, n])
+                .collect();
+            Some(Shape {
+                kind: f["properties"]["kind"].as_str()?.into(),
+                bbox: around(&ring)?,
+                ring,
+            })
+        });
+        let roads = 0..area.graph.segment_count() as u32;
+        let road_boxes = roads
+            .map(|id| {
+                let road = area.graph.segment(id);
+                let found = road.and_then(|s| around(&s.points));
+                // Nowhere, for a road with no points.
+                found.unwrap_or(Bbox::new(0.0, 0.0, 0.0, 0.0))
+            })
+            .collect();
+        Ok(Self {
+            shapes: shapes.collect(),
+            ground,
+            road_boxes,
+            area,
+        })
+    }
+
+    /// Where the map has no heights, those of the nearest road.
+    fn height(&mut self, e: f64, n: f64) -> f64 {
+        self.ground.at(e, n).unwrap_or_else(|| {
+            let road = self.area.graph.nearest([e, n]);
+            road.and_then(|(id, at, _)| self.area.elev_at(id, at))
+                .unwrap_or(0.0)
+        })
+    }
+
+    /// The square with its corner at `(x, y)` times [`SQUARE_M`]: the length of
+    /// some JSON as a little-endian `u32`, that JSON padded with spaces to a
+    /// multiple of four, then `f32` heights, rows from south to north.
+    pub fn square(&mut self, x: i32, y: i32) -> Result<Vec<u8>, DataError> {
+        let (e0, n0) = (f64::from(x) * SQUARE_M, f64::from(y) * SQUARE_M);
+        let bbox = Bbox::new(e0, n0, e0 + SQUARE_M, n0 + SQUARE_M).expanded(MARGIN_M);
+        let from_corner = |[e, n]: Xy| [cm(e - e0), cm(n - n0)];
+
+        let mut heights = Vec::with_capacity(SIDE * SIDE);
+        for j in 0..SIDE {
+            for i in 0..SIDE {
+                let at = |k: usize| (k as f64 - PAD as f64) * STEP_M;
+                heights.push(self.height(e0 + at(i), n0 + at(j)) as f32);
+            }
+        }
+
+        let roads = self.road_boxes.iter().enumerate();
+        let roads = roads
+            .filter(|(_, b)| touches(b, &bbox))
+            .filter_map(|(id, _)| {
+                let id = id as u32;
+                let road = self.area.graph.segment(id)?;
+                let heights = &self.area.profile(id)?.elev_m;
+                if road.tags.tunnel || heights.len() != road.points.len() {
+                    return None;
+                }
+                let place = |(&p, &h): (&Xy, &f64)| {
+                    let [x, y] = from_corner(p);
+                    [x, y, cm(h)]
+                };
+                Some(Road {
+                    id,
+                    class: road.tags.highway.as_deref(),
+                    rough: !Surface::of(&road.tags).is_paved(),
+                    bridge: road.tags.bridge,
+                    pts: road.points.iter().zip(heights).map(place).collect(),
+                })
+            })
+            .collect();
+        let shapes = self
+            .shapes
+            .iter()
+            .filter(|s| touches(&s.bbox, &bbox))
+            .map(|s| Outline {
+                kind: &s.kind,
+                ring: s.ring.iter().map(|&p| from_corner(p)).collect(),
+            })
+            .collect();
+
+        let mut json =
+            serde_json::to_vec(&Square { roads, shapes }).map_err(|e| DataError::Cache {
+                message: e.to_string(),
+            })?;
+        json.resize(json.len().next_multiple_of(4), b' ');
+        let mut out = (json.len() as u32).to_le_bytes().to_vec();
+        out.extend(json);
+        out.extend(heights.iter().flat_map(|h| h.to_le_bytes()));
+        Ok(out)
+    }
+}
+
+impl Hills {
+    pub fn survey(cache: &AreaCache, area: &AreaPack) -> Result<Self, DataError> {
+        let whole = (0..area.graph.segment_count() as u32)
+            .filter_map(|id| around(&area.graph.segment(id)?.points))
+            .reduce(|a, b| a.union(&b));
+        let whole = whole.unwrap_or(Bbox::new(0.0, 0.0, 0.0, 0.0));
+        let corner = [whole.min_e, whole.min_n].map(|v| (v / FAR_STEP_M).floor() * FAR_STEP_M);
+        let count = |from: f64, to: f64| ((to - from) / FAR_STEP_M).ceil() as usize + 1;
+        let (across, up) = (count(corner[0], whole.max_e), count(corner[1], whole.max_n));
+        let mut heights = vec![f32::NAN; across * up];
+        // A block of the map at a time, letting go of its rasters after each:
+        // open together they fill the memory.
+        const BLOCK: usize = 64;
+        for row in (0..up).step_by(BLOCK) {
+            for col in (0..across).step_by(BLOCK) {
+                let mut ground = Ground::open(cache)?;
+                for j in row..(row + BLOCK).min(up) {
+                    for i in col..(col + BLOCK).min(across) {
+                        let e = corner[0] + i as f64 * FAR_STEP_M;
+                        let n = corner[1] + j as f64 * FAR_STEP_M;
+                        if let Some(h) = ground.at(e, n) {
+                            heights[j * across + i] = h as f32;
+                        }
+                    }
+                }
+            }
+        }
+        // Holes take the height last seen along the row, else the first known.
+        let first = heights.iter().copied().find(|h| h.is_finite());
+        let mut last = first.unwrap_or_else(|| {
+            let road = area.profile(0);
+            road.and_then(|p| p.elev_m.first())
+                .map_or(0.0, |&h| h as f32)
+        });
+        for h in &mut heights {
+            if h.is_finite() {
+                last = *h;
+            } else {
+                *h = last;
+            }
+        }
+        Ok(Self {
+            corner,
+            across,
+            up,
+            heights,
+        })
+    }
+
+    /// `f32` heights every [`FAR_STEP_M`] round a place, rows from south to
+    /// north, [`FAR_CELLS`] each way from the middle.
+    pub fn around(&self, e: f64, n: f64) -> Vec<u8> {
+        let place = |v: f64, corner: f64, i: usize, count: usize| {
+            let k = (v - corner) / FAR_STEP_M + i as f64 - FAR_CELLS as f64;
+            // Beyond the map, the land carries on as it was at the edge.
+            (k.round().max(0.0) as usize).min(count - 1)
+        };
+        let side = 0..=2 * FAR_CELLS;
+        side.clone()
+            .flat_map(|j| side.clone().map(move |i| (i, j)))
+            .flat_map(|(i, j)| {
+                let col = place(e, self.corner[0], i, self.across);
+                let row = place(n, self.corner[1], j, self.up);
+                self.heights[row * self.across + col].to_le_bytes()
+            })
+            .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ride_core::area::SegmentProfile;
+    use ride_core::graph::{Graph, Segment, SegmentTags};
+    use serde_json::json;
+
+    /// A track running east across two squares, climbing 1 in 10; no rasters.
+    fn scene(dir: &std::path::Path) -> Scene {
+        let mut g = Graph::new();
+        let points: Vec<Xy> = (0..=80)
+            .map(|i| [480_010.0 + 5.0 * f64::from(i), 240_100.0])
+            .collect();
+        let (from, to) = (g.add_node(points[0]), g.add_node(points[80]));
+        let profile = SegmentProfile {
+            elev_m: (0..=80).map(|i| 50.0 + 0.5 * f64::from(i)).collect(),
+            grade_pct: vec![10.0; 81],
+        };
+        g.add_segment(Segment {
+            id: 0,
+            from,
+            to,
+            points,
+            tags: SegmentTags {
+                highway: Some("track".into()),
+                ..SegmentTags::default()
+            },
+        });
+        g.finish();
+        let area = AreaPack::new(g, vec![profile], None).unwrap();
+        let (lat, lon) = crate::coords::bng_to_wgs84(480_300.0, 240_120.0).unwrap();
+        let house = json!({ "features": [{
+            "properties": { "kind": "building" },
+            "geometry": { "type": "Polygon", "coordinates": [
+                [[lon, lat], [lon + 1e-4, lat], [lon, lat + 1e-4], [lon, lat]]
+            ] },
+        }] });
+        Scene::new(&AreaCache::open(dir).unwrap(), area, &house).unwrap()
+    }
+
+    fn open(bytes: &[u8]) -> (Value, Vec<f32>) {
+        let (len, rest) = bytes.split_at(4);
+        let (json, heights) = rest.split_at(u32::from_le_bytes(len.try_into().unwrap()) as usize);
+        let heights = heights.as_chunks::<4>().0.iter();
+        (
+            serde_json::from_slice(json).unwrap(),
+            heights.map(|b| f32::from_le_bytes(*b)).collect(),
+        )
+    }
+
+    #[test]
+    fn a_square_has_its_ground_roads_and_houses() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut scene = scene(tmp.path());
+        // 480 000 / 240 and 240 000 / 240.
+        let (west, heights) = open(&scene.square(2000, 1000).unwrap());
+        assert_eq!(heights.len(), SIDE * SIDE);
+        let road = &west["roads"][0];
+        assert_eq!(road["pts"][0], json!([10.0, 100.0, 50.0]));
+        assert_eq!(
+            (&road["cls"], &road["rough"]),
+            (&json!("track"), &json!(true))
+        );
+        assert_eq!(west["shapes"], json!([]));
+        // No rasters: the ground is as high as the road.
+        let middle = heights[(25 + PAD) * SIDE + 30 + PAD];
+        assert!((middle - 61.0).abs() < 0.5, "{middle}");
+
+        let (east, _) = open(&scene.square(2001, 1000).unwrap());
+        assert_eq!(east["roads"][0]["id"], 0);
+        assert_eq!(east["roads"][0]["pts"][0][0], -230.0);
+        assert_eq!(east["shapes"][0]["kind"], "building");
+        let corner = east["shapes"][0]["ring"][0][0].as_f64().unwrap();
+        assert!((corner - 60.0).abs() < 0.1, "{corner}");
+
+        let (away, _) = open(&scene.square(2010, 1000).unwrap());
+        assert_eq!(away, json!({ "roads": [], "shapes": [] }));
+    }
+
+    #[test]
+    fn hills_reach_beyond_the_map() {
+        let tmp = tempfile::tempdir().unwrap();
+        let area = scene(tmp.path()).area;
+        let hills = Hills::survey(&AreaCache::open(tmp.path()).unwrap(), &area).unwrap();
+        let far = hills.around(480_200.0, 240_100.0);
+        assert_eq!(far.len(), (2 * FAR_CELLS + 1).pow(2) * 4);
+    }
+}

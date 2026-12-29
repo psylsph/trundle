@@ -440,8 +440,20 @@ Visual stages:
   instanced from a fixed seed (Blender available for assets); fog; moving
   coordinate origin; low/medium/high presets. Recognisable from road shape,
   hills and building positions; not photoreal. Target 60 fps main machine,
-  30 fps on low. A prototype was made outside the app for the rider to judge;
-  nothing goes in until they decide.
+  30 fps on low. The rider judged a prototype and said yes (29 December 2026).
+  Built in steps, each ridden before the next: (1) the live world, **built**;
+  (2) what the simple view shows and this does not yet: route line on the road,
+  junction turns, friends and ghost, railway bridges; (3) settings, and a check
+  on Windows. It is a choice, "Rider's View", and the simple view stays for
+  slower graphics and whenever the detailed one cannot draw.
+  - `ride-data::scene` cuts the map into 240 m squares aligned to BNG metres
+    (roads, shapes, heights on a 4 m grid); a web worker (`ui/src/lib/world/`)
+    turns one into meshes and plant lists. Made-up detail is hashed from BNG
+    position, so it is the same every ride and meets the square next door.
+  - Beyond the squares, the whole map's hills at 40 m.
+  - Measured in the app in WebKitGTK at 1920x1080 on Ryzen built-in graphics:
+    low 57-58 fps, medium 49-57. Detail steps down by itself below 33 fps; F1
+    Debug shows the rate.
 
 Stage C look checklist (from Eric Michaud's "Claude Games Look INSANE When
 You Set Them Up Right", youtube.com/watch?v=sZBHbOFP4QM — 13–15 effects with
@@ -519,4 +531,4 @@ Mac build is wanted.
 | Gradient feel lookahead and rate | Tuned on the bike; values in settings |
 | FIT writer | Hand-rolled; `fitparser` round-trip in tests |
 | Geocoder | Nominatim, fine for personal use; revisit only if the app ever goes public |
-| Stage B before C | Stage B is live; the rider decides Stage C after real rides (ROADMAP.md, P1) |
+| Stage B before C | Stage B is live; the rider said yes to Stage C on 29 December 2026 (§9) |

@@ -1,0 +1,142 @@
+<script lang="ts">
+  // The detailed first-person view (PLAN §9 Stage C): follows the ride through
+  // scenery built from the map as it goes.
+  import { onMount, untrack } from 'svelte'
+  import { sceneHills, sceneOpen, sceneSquare } from '../bridge'
+  import { glide, SWING, type LonLat, type View } from '../camera'
+  import MiniMap from '../MiniMap.svelte'
+  import type { Frame } from '../types'
+  import { eyeOf, fromView, nextLevel, toView } from './eye'
+  import { LEVELS, World, type Level } from './world'
+
+  interface Props {
+    frame: Frame | null
+    geojson: unknown
+    /** Buildings and woods; more may arrive during the ride. */
+    overlays: { features: unknown[] } | null
+    /** The planned route still ahead. */
+    trail: LonLat[]
+    /** Show how fast it draws. */
+    debug: boolean
+    /** It cannot be shown after all. */
+    onProblem: (problem: string) => void
+  }
+
+  let { frame, geojson, overlays, trail, debug, onProblem }: Props = $props()
+
+  let host: HTMLDivElement
+  let world = $state.raw<World | null>(null)
+  let ready = $state(false)
+  let speed = $state('')
+
+  onMount(() => {
+    const saved = localStorage.getItem('sceneryLevel') ?? ''
+    let level: Level = saved in LEVELS ? (saved as Level) : 'medium'
+    let made: World
+    try {
+      const supply = { square: sceneSquare, hills: sceneHills }
+      made = new World(host, supply, onProblem, level)
+    } catch (e) {
+      onProblem(String(e))
+      return
+    }
+    const fit = new ResizeObserver(() => made.resize(host.clientWidth, host.clientHeight))
+    fit.observe(host)
+    world = made
+
+    let last = performance.now()
+    let shown: View | null = null
+    let drawn = 0
+    let since = last
+    let running = requestAnimationFrame(function tick(now: number) {
+      running = requestAnimationFrame(tick)
+      const dt = Math.min(0.1, (now - last) / 1000)
+      last = now
+      if (!frame) return
+      shown = glide(shown, toView(eyeOf(frame)), dt, SWING.street)
+      try {
+        made.draw(fromView(shown), dt)
+      } catch (e) {
+        cancelAnimationFrame(running)
+        onProblem(String(e))
+        return
+      }
+      ready = made.ready
+      drawn++
+      if (now - since < 4000) return
+      const fps = (1000 * drawn) / (now - since)
+      host.dataset.stats = JSON.stringify({ fps: Math.round(fps * 10) / 10, ...made.stats() })
+      speed = `${Math.round(fps)} frames a second, ${level} detail`
+      // Loading is slower than riding, and a hidden window hardly draws.
+      const lower = made.ready && !document.hidden ? nextLevel(level, fps) : level
+      if (lower !== level) {
+        level = lower
+        made.setLevel(level)
+        made.resize(host.clientWidth, host.clientHeight)
+        localStorage.setItem('sceneryLevel', level)
+      }
+      drawn = 0
+      since = now
+    })
+    return () => {
+      cancelAnimationFrame(running)
+      fit.disconnect()
+      made.dispose()
+    }
+  })
+
+  // Open the map, and again whenever there is more of it or more on it.
+  let opened: unknown = null
+  $effect(() => {
+    const [w, map] = [world, geojson]
+    void overlays
+    if (!w) return
+    sceneOpen()
+      .then(() => {
+        const first = opened === null
+        w.refresh(!first && opened !== map)
+        opened = map
+      })
+      .catch((e: unknown) => untrack(() => onProblem(String(e))))
+  })
+</script>
+
+<div class="world" bind:this={host} role="img" aria-label="The Road Ahead" data-testid="world">
+  {#if !ready}<p>Building the scenery…</p>{/if}
+  {#if debug && speed}<output>{speed}</output>{/if}
+  {#if frame}
+    <div class="mini">
+      <MiniMap {geojson} position={frame.position_wgs84} bearing={frame.bearing_deg} {trail} />
+    </div>
+  {/if}
+</div>
+
+<style>
+  .world {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    background: #a9c4dc;
+  }
+  .world :global(canvas) {
+    display: block;
+  }
+  output {
+    position: absolute;
+    left: 50%;
+    top: 8px;
+    transform: translateX(-50%);
+    padding: 4px 10px;
+    border-radius: 6px;
+    background: #15222bcc;
+    color: #fff;
+  }
+  p {
+    position: absolute;
+    inset: 40% 0 auto;
+    margin: 0;
+    text-align: center;
+    font-weight: 600;
+    color: #15222b;
+  }
+</style>

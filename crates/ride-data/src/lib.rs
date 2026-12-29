@@ -43,6 +43,7 @@ pub mod live;
 pub mod loader;
 pub mod overlays;
 pub mod overpass;
+pub mod scene;
 pub mod source;
 pub mod store;
 pub mod tiles;

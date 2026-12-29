@@ -1,0 +1,580 @@
+// One square of the world round the rider, built in a worker: the lie of the
+// land, its colours, roads, hedges, houses and where everything grows. What
+// the map does not say is made up from the place itself, so it is the same on
+// every ride and matches the square next door.
+//
+// x is east and y north, in metres from the square's south-west corner; in the
+// meshes, as in Three.js, y is up and z is south.
+import { buildHouses } from './houses'
+import {
+  clamp,
+  fbm,
+  hash,
+  lerp,
+  Mesher,
+  noise,
+  smooth,
+  SQUARE,
+  type Mesh,
+  type Point,
+} from './util'
+
+export interface Road {
+  id: number
+  cls: string | null
+  rough: boolean
+  bridge: boolean
+  /** x, y and height. */
+  pts: Point[]
+}
+export interface Shape {
+  kind: string
+  ring: Point[]
+}
+export interface Source {
+  roads: Road[]
+  shapes: Shape[]
+  heights: Float32Array
+}
+
+/** Floats for each: x, y, height, scale, turn, kind. */
+export const TREE = 6
+/** Floats for each: x, y, height, scale, turn, and 1 on the verge. */
+export const TUFT = 6
+/** Floats for each: x, y, height, how tall, turn, how thick. */
+export const HEDGE = 6
+/** Plants are kept in cells this size, which come and go near the rider. */
+export const CELL = 60
+const CELLS = SQUARE / CELL
+
+/** What grows in one cell. */
+export interface Cell {
+  /** The middle of it. */
+  x: number
+  y: number
+  trees: Float32Array
+  hedge: Float32Array
+  grass: Float32Array
+  parsley: Float32Array
+}
+export interface Built {
+  ground: Mesh
+  /** The ground's colours; north is at the top. */
+  picture: ImageBitmap
+  /** Everything else that stands still, by material. */
+  parts: Record<string, Mesh>
+  cells: Cell[]
+}
+
+const STEP = 4
+const PAD = 3
+const SIDE = SQUARE / STEP + 1 + 2 * PAD
+/** Ground looked at beyond the edges, so that neighbours agree. */
+const MARGIN = 24
+const PIXELS = 512
+
+const HALF: Record<string, number> = {
+  motorway: 5.5,
+  trunk: 4,
+  primary: 3.8,
+  secondary: 3.3,
+  tertiary: 2.9,
+  unclassified: 2.3,
+  residential: 2.7,
+  service: 1.8,
+  track: 1.5,
+  bridleway: 1.2,
+}
+/** Bigger roads lie on top where they meet. */
+const RANK: Record<string, number> = {
+  service: 1,
+  residential: 2,
+  living_street: 2,
+  unclassified: 3,
+  tertiary: 4,
+  secondary: 5,
+  primary: 6,
+  trunk: 7,
+  motorway: 8,
+}
+const VERGE = 2.4
+const classOf = (road: Road) => (road.cls ?? 'unclassified').replace(/_link$/, '')
+export const halfOf = (road: Road) => HALF[classOf(road)] ?? 1.2
+const rankOf = (road: Road) => RANK[classOf(road)] ?? 0
+export type Skin = 'main' | 'lined' | 'plain' | 'track'
+export function skinOf(road: Road): Skin {
+  if (road.rough) return 'track'
+  const rank = rankOf(road)
+  return rank >= 5 ? 'main' : rank === 4 ? 'lined' : 'plain'
+}
+
+/** Ripe wheat, stubble, young crop, plough, long grass: hue, saturation, light. */
+export const CROPS = [
+  [44, 48, 55],
+  [42, 40, 60],
+  [78, 33, 35],
+  [30, 26, 38],
+  [66, 34, 43],
+]
+
+export function parse(bytes: ArrayBuffer): Source {
+  const length = new DataView(bytes).getUint32(0, true)
+  const json = new TextDecoder().decode(new Uint8Array(bytes, 4, length))
+  const { roads, shapes } = JSON.parse(json) as Omit<Source, 'heights'>
+  return { roads, shapes, heights: new Float32Array(bytes, 4 + length) }
+}
+
+/** The ground, levelled to the roads: heights and a way to ask for one. */
+export function levelled({ roads, heights }: Source) {
+  const H = heights.slice()
+  const best = new Float32Array(H.length).fill(1e9)
+  const level = new Float32Array(H.length)
+  const REACH = 13
+  const node = (v: number) => v / STEP + PAD
+  for (const road of roads) {
+    // The ground carries on below a bridge.
+    if (road.bridge) continue
+    const half = halfOf(road)
+    for (let k = 1; k < road.pts.length; k++) {
+      const [a, b] = [road.pts[k - 1], road.pts[k]]
+      const i0 = Math.max(0, Math.floor(node(Math.min(a[0], b[0]) - REACH)))
+      const i1 = Math.min(SIDE - 1, Math.ceil(node(Math.max(a[0], b[0]) + REACH)))
+      const j0 = Math.max(0, Math.floor(node(Math.min(a[1], b[1]) - REACH)))
+      const j1 = Math.min(SIDE - 1, Math.ceil(node(Math.max(a[1], b[1]) + REACH)))
+      const [dx, dy] = [b[0] - a[0], b[1] - a[1]]
+      const len2 = dx * dx + dy * dy || 1
+      for (let j = j0; j <= j1; j++)
+        for (let i = i0; i <= i1; i++) {
+          const [x, y] = [(i - PAD) * STEP, (j - PAD) * STEP]
+          const t = clamp(((x - a[0]) * dx + (y - a[1]) * dy) / len2, 0, 1)
+          const d = Math.hypot(x - a[0] - t * dx, y - a[1] - t * dy) - half
+          const n = j * SIDE + i
+          if (d < best[n]) {
+            best[n] = d
+            level[n] = lerp(a[2], b[2], t)
+          }
+        }
+    }
+  }
+  for (let n = 0; n < H.length; n++)
+    if (best[n] < 11) H[n] = lerp(level[n] - 0.22, H[n], smooth(4.4, 11, best[n]))
+
+  /** Ground height, on the triangles as drawn. */
+  const height = (x: number, y: number) => {
+    const [u, v] = [clamp(node(x), 0, SIDE - 1.001), clamp(node(y), 0, SIDE - 1.001)]
+    const [i, j] = [Math.floor(u), Math.floor(v)]
+    const [s, t] = [u - i, v - j]
+    const at = (a: number, b: number) => H[(j + b) * SIDE + i + a]
+    return s + t < 1
+      ? at(0, 0) + s * (at(1, 0) - at(0, 0)) + t * (at(0, 1) - at(0, 0))
+      : at(1, 1) + (1 - s) * (at(0, 1) - at(1, 1)) + (1 - t) * (at(1, 0) - at(1, 1))
+  }
+  return { H, height }
+}
+
+function landMesh(H: Float32Array): Mesh {
+  const m = new Mesher()
+  const count = SQUARE / STEP
+  for (let j = 0; j <= count; j++)
+    for (let i = 0; i <= count; i++) {
+      const at = (a: number, b: number) => H[(j + PAD + b) * SIDE + i + PAD + a]
+      const n = [at(-1, 0) - at(1, 0), 2 * STEP, at(0, 1) - at(0, -1)]
+      const l = Math.hypot(...n)
+      m.vert(
+        [i * STEP, at(0, 0), -j * STEP],
+        n.map((v) => v / l),
+        [i / count, 1 - j / count],
+      )
+    }
+  const at = (i: number, j: number) => j * (count + 1) + i
+  for (let j = 0; j < count; j++)
+    for (let i = 0; i < count; i++)
+      m.i.push(at(i, j), at(i + 1, j), at(i, j + 1), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1))
+  return m.build()
+}
+
+type Pen = OffscreenCanvasRenderingContext2D
+
+function trace(g: Pen, line: Point[], close = true) {
+  g.beginPath()
+  line.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y)))
+  if (close) g.closePath()
+}
+
+function strokeRoads(g: Pen, roads: Road[], extra: number) {
+  for (const r of roads) {
+    g.lineWidth = (halfOf(r) + extra) * 2
+    trace(g, r.pts, false)
+    g.stroke()
+  }
+}
+
+/** Yes or no for every half metre, painted once and looked up. */
+function stencils({ roads, shapes }: Source) {
+  const size = (SQUARE + 2 * MARGIN) * 2
+  const g = new OffscreenCanvas(size, size).getContext('2d', { willReadFrequently: true })
+  if (!g) throw new Error('no canvas to draw on')
+  return (kind: string | null, outline: number) => {
+    g.setTransform(1, 0, 0, 1, 0, 0)
+    g.fillStyle = '#000'
+    g.fillRect(0, 0, size, size)
+    g.setTransform(2, 0, 0, 2, 2 * MARGIN, 2 * MARGIN)
+    g.fillStyle = g.strokeStyle = '#fff'
+    g.lineJoin = g.lineCap = 'round'
+    if (kind) {
+      g.lineWidth = outline
+      for (const s of shapes) {
+        if (s.kind !== kind) continue
+        trace(g, s.ring)
+        g.fill()
+        if (outline) g.stroke()
+      }
+    } else strokeRoads(g, roads, outline)
+    const px = g.getImageData(0, 0, size, size).data
+    const out = new Uint8Array(size * size)
+    for (let i = 0; i < out.length; i++) out[i] = px[i * 4]
+    const at = (v: number) => clamp(Math.floor((v + MARGIN) * 2), 0, size - 1)
+    return (x: number, y: number) => out[at(y) * size + at(x)] > 127
+  }
+}
+
+const area = (ring: Point[]) =>
+  Math.abs(
+    ring.reduce((sum, p, i) => {
+      const q = ring[(i + 1) % ring.length]
+      return sum + p[0] * q[1] - p[1] * q[0]
+    }, 0) / 2,
+  )
+
+/** Fields, woods and verges seen from above. */
+function paint({ roads, shapes }: Source, [ox, oy]: Point): ImageBitmap {
+  const canvas = new OffscreenCanvas(PIXELS, PIXELS)
+  const g = canvas.getContext('2d')
+  if (!g) throw new Error('no canvas to draw on')
+  g.fillStyle = 'hsl(76 31% 35%)'
+  g.fillRect(0, 0, PIXELS, PIXELS)
+  const k = PIXELS / SQUARE
+  g.setTransform(k, 0, 0, -k, 0, PIXELS)
+  const luck = (s: Shape, salt: number) => hash(s.ring[0][0] + ox, s.ring[0][1] + oy, salt)
+  const of = (kind: string) =>
+    shapes.filter((s) => s.kind === kind).sort((a, b) => area(b.ring) - area(a.ring))
+  const field = ({ ring }: Shape, [h, s, l]: Point, rows = false) => {
+    trace(g, ring)
+    g.fillStyle = `hsl(${h} ${s}% ${l}%)`
+    g.fill()
+    if (!rows) return
+    // Rows along the longest side.
+    let [len, angle] = [0, 0]
+    for (let i = 1; i < ring.length; i++) {
+      const [dx, dy] = [ring[i][0] - ring[i - 1][0], ring[i][1] - ring[i - 1][1]]
+      if (Math.hypot(dx, dy) > len) [len, angle] = [Math.hypot(dx, dy), Math.atan2(dy, dx)]
+    }
+    const c = [0, 1].map((n) => ring.reduce((sum, p) => sum + p[n], 0) / ring.length)
+    const reach = Math.max(...ring.map((p) => Math.hypot(p[0] - c[0], p[1] - c[1])))
+    g.save()
+    g.clip()
+    g.translate(c[0], c[1])
+    g.rotate(angle)
+    for (let y = -reach; y < reach; y += 3) {
+      g.fillStyle = `hsl(${h} ${s}% ${l + (hash(y, c[0] + ox) - 0.5) * 7}% / .5)`
+      g.fillRect(-reach, y, 2 * reach, 3)
+    }
+    // Tramlines, where the sprayer goes.
+    g.fillStyle = `hsl(${h - 8} ${s * 0.8}% ${l * 0.72}%)`
+    for (let y = -reach; y < reach; y += 24)
+      for (const o of [0, 1.9]) g.fillRect(-reach, y + o, 2 * reach, 0.55)
+    g.restore()
+  }
+  for (const s of of('green')) {
+    const r = luck(s, 7)
+    field(s, [70 + r * 12, 30 + r * 7, 34 + r * 6])
+  }
+  for (const s of of('urban')) field(s, [78, 29, 35])
+  for (const s of of('farm')) field(s, CROPS[Math.floor(luck(s, 3) * CROPS.length)], true)
+  g.lineJoin = g.lineCap = 'round'
+  for (const s of of('wood')) {
+    field(s, [70, 26, 20])
+    g.strokeStyle = 'hsl(80 30% 24% / .6)'
+    g.lineWidth = 5
+    g.stroke()
+  }
+  for (const s of of('water')) field(s, [200, 30, 30])
+  // Longer, darker grass by the roads and worn ground by the houses.
+  g.strokeStyle = 'hsl(74 31% 31%)'
+  strokeRoads(g, roads, 3.4)
+  g.strokeStyle = 'hsl(50 14% 48%)'
+  g.lineWidth = 3
+  for (const s of of('building')) {
+    trace(g, s.ring)
+    g.stroke()
+  }
+  return canvas.transferToImageBitmap()
+}
+
+/** Which way the road runs at point `i`: a unit vector. */
+function along(pts: Point[], i: number): Point {
+  const [a, b] = [pts[Math.max(0, i - 1)], pts[Math.min(pts.length - 1, i + 1)]]
+  const l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1
+  return [(b[0] - a[0]) / l, (b[1] - a[1]) / l]
+}
+
+const isIn = (x: number, y: number, margin = 0) =>
+  x >= -margin && y >= -margin && x < SQUARE + margin && y < SQUARE + margin
+
+interface HedgePiece {
+  a: Point
+  b: Point
+  run: number
+  step: number
+  tall: number
+}
+
+/** `ox`, `oy`: the square's corner in the world, metres. */
+export function buildSquare(source: Source, ox: number, oy: number): Built {
+  const { roads, shapes } = source
+  const { H, height } = levelled(source)
+  const stencil = stencils(source)
+  const isWood = stencil('wood', 0)
+  const isTown = stencil('urban', 0)
+  const isWater = stencil('water', 0)
+  const nearHouse = stencil('building', 9)
+  const nearRoad = stencil(null, 1.2)
+  const onRoad = stencil(null, 0.2)
+  const parts: Record<string, Mesher> = {}
+  const part = (name: string) => (parts[name] ??= new Mesher())
+
+  // ---- Roads: each piece belongs to the square its middle is in ----
+  const lists = Array.from({ length: CELLS * CELLS }, () => ({
+    trees: [] as number[],
+    hedge: [] as number[],
+    grass: [] as number[],
+    parsley: [] as number[],
+  }))
+  const cellOf = (x: number, y: number) =>
+    lists[
+      clamp(Math.floor(y / CELL), 0, CELLS - 1) * CELLS + clamp(Math.floor(x / CELL), 0, CELLS - 1)
+    ]
+  for (const road of roads) {
+    const { pts } = road
+    const half = halfOf(road)
+    const surface = part(skinOf(road))
+    const verge = part('verge')
+    const lift = 0.02 + rankOf(road) * 0.014 + (road.id % 5) * 0.0015
+    const row = (i: number, far: number) => {
+      const p = pts[i]
+      const [ux, uy] = along(pts, i)
+      const y = p[2] + lift
+      const at = (o: number, drop = 0): Point => [p[0] - uy * o, y - drop, -(p[1] + ux * o)]
+      const side = (o: number) => {
+        const q = at(o)
+        return [q[0], Math.max(height(q[0], -q[2]) - 0.06, y - 0.5), q[2]]
+      }
+      const v = fbm((p[0] + ox) / 9, (p[1] + oy) / 9)
+      const tint = [0.92 + v * 0.16, 0.95 + v * 0.1, 0.9]
+      const up = [0, 1, 0]
+      const across = [
+        [half, 0.05, 0],
+        [0, 0, 0.5],
+        [-half, 0.05, 1],
+      ]
+      return {
+        road: across.map(([o, drop, u]) => surface.vert(at(o, drop), up, [u, far / 12])),
+        green: [
+          verge.vert(side(half + VERGE), up, [0, far / 3], tint),
+          verge.vert(at(half - 0.3, 0.06), up, [0.9, far / 3], tint),
+          verge.vert(at(-half + 0.3, 0.06), up, [0.9, far / 3], tint),
+          verge.vert(side(-half - VERGE), up, [0, far / 3], tint),
+        ],
+      }
+    }
+    let far = 0
+    let last: { i: number; row: ReturnType<typeof row> } | null = null
+    for (let i = 1; i < pts.length; i++) {
+      const [a, b] = [pts[i - 1], pts[i]]
+      const l = Math.hypot(b[0] - a[0], b[1] - a[1])
+      far += l
+      if (!l || !isIn((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)) continue
+      const from = last?.i === i - 1 ? last.row : row(i - 1, far - l)
+      const to = row(i, far)
+      last = { i, row: to }
+      for (const k of [0, 1]) surface.quad(from.road[k], from.road[k + 1], to.road[k + 1], to.road[k])
+      const [ux, uy] = [(b[0] - a[0]) / l, (b[1] - a[1]) / l]
+      for (const k of [0, 2]) {
+        // No verge across the mouth of another road.
+        const o = (k ? -1 : 1) * (half + 0.7)
+        if (onRoad((a[0] + b[0]) / 2 - uy * o, (a[1] + b[1]) / 2 + ux * o)) continue
+        verge.quad(from.green[k], from.green[k + 1], to.green[k + 1], to.green[k])
+      }
+      if (road.bridge) continue
+
+      // Grass on the verge, thinning into the field.
+      const [sx, sy] = [(a[0] + ox) * 3, (a[1] + oy) * 3]
+      const count = Math.round(l * 22)
+      for (let k = 0; k < count; k++) {
+        const [r1, r2, r3] = [40, 41, 42].map((salt) => hash(sx + k * 17, sy, salt))
+        const near = k % 11 < 6
+        const o = (k % 2 ? 1 : -1) * (half + 0.45 + (near ? r1 * 1.9 : 2.4 + r1 ** 2 * 15))
+        const [x, y] = [a[0] + ux * r2 * l - uy * o, a[1] + uy * r2 * l + ux * o]
+        if (!isIn(x, y) || nearHouse(x, y)) continue
+        if (onRoad(x, y) || (nearRoad(x, y) && Math.abs(o) > half + 1.3)) continue
+        if (!near && isTown(x, y)) continue
+        if (isWood(x, y) && r3 < 0.6) continue
+        const flowers =
+          near && r3 > 0.72 && !isTown(x, y) && noise((x + ox) / 14, (y + oy) / 14, 50) > 0.62
+        const short = isTown(x, y) ? 0.45 : near ? 1 : 0.75 - 0.4 * r1
+        const scale = (0.7 + r3 * 0.75) * short
+        cellOf(x, y)[flowers ? 'parsley' : 'grass'].push(
+          ...[x, y, height(x, y) + (near ? 0.02 : -0.02), scale, r1 * 6.28, near ? 1 : 0],
+        )
+      }
+    }
+  }
+
+  // ---- Hedges: along the roads, then round the fields ----
+  const taken = new Map<string, number>()
+  const spot = (x: number, y: number) => `${Math.round(x / 3)},${Math.round(y / 3)}`
+  const free = ([x, y]: Point, run: number) =>
+    [-3, 0, 3].every((i) =>
+      [-3, 0, 3].every((j) => (taken.get(spot(x + i, y + j)) ?? run) === run),
+    )
+  const hedges: HedgePiece[] = []
+  let runs = 0
+  const plant = (line: Point[], open: (x: number, y: number) => boolean) => {
+    const PIECE = 2.4
+    const run = ++runs
+    const from = hedges.length
+    let [left, step] = [0, 0]
+    let at: Point | null = null
+    for (let i = 1; i < line.length; i++) {
+      const [p, q] = [line[i - 1], line[i]]
+      const l = Math.hypot(q[0] - p[0], q[1] - p[1])
+      for (; left < l; left += PIECE) {
+        const b = [lerp(p[0], q[0], left / l), lerp(p[1], q[1], left / l)]
+        if (at && isIn(b[0], b[1], MARGIN - 4)) {
+          const mid = [(at[0] + b[0]) / 2, (at[1] + b[1]) / 2]
+          const blocked = [at, mid, b].some(
+            ([x, y]) => nearRoad(x, y) || nearHouse(x, y) || isTown(x, y) || isWater(x, y),
+          )
+          const [x, y] = [mid[0] + ox, mid[1] + oy]
+          if (!blocked && !open(mid[0], mid[1]) && free(mid, run))
+            hedges.push({
+              a: at,
+              b,
+              run,
+              step,
+              tall: 0.8 + 0.5 * fbm(x / 40, y / 40, 4) + 0.2 * hash(x, y, 2),
+            })
+        }
+        at = b
+        step++
+      }
+      left -= l
+    }
+    for (const h of hedges.slice(from)) taken.set(spot(h.a[0], h.a[1]), run)
+  }
+  const patchy = (salt: number, size: number, most: number) => (x: number, y: number) =>
+    isWood(x, y) || noise((x + ox) / size, (y + oy) / size, salt) > most
+  for (const road of [...roads].sort((a, b) => rankOf(b) - rankOf(a) || a.id - b.id)) {
+    if (classOf(road) === 'service' || road.bridge || HALF[classOf(road)] === undefined) continue
+    for (const side of [1, -1]) {
+      const o = side * (halfOf(road) + 2.5)
+      const line = road.pts.map((p, i) => {
+        const [ux, uy] = along(road.pts, i)
+        return [p[0] - uy * o, p[1] + ux * o]
+      })
+      plant(line, patchy(10 + side, 70, 0.68))
+    }
+  }
+  for (const { kind, ring } of shapes)
+    if ((kind === 'farm' || kind === 'green') && area(ring) > 3000)
+      plant([...ring, ring[0]], patchy(20, 90, 0.8))
+
+  const inside = part('hedge')
+  hedges.forEach((h, i) => {
+    const mid = [(h.a[0] + h.b[0]) / 2, (h.a[1] + h.b[1]) / 2]
+    if (!isIn(mid[0], mid[1])) return
+    const [wx, wy] = [mid[0] + ox, mid[1] + oy]
+    const { hedge, trees } = cellOf(mid[0], mid[1])
+    const turn = Math.atan2(h.b[1] - h.a[1], h.b[0] - h.a[0]) + (h.step % 2 ? Math.PI : 0)
+    const z = height(mid[0], mid[1])
+    hedge.push(mid[0], mid[1], z - 0.1, h.tall, turn, 1 + 0.25 * hash(wx, wy, 3))
+    const luck = hash(wx * 3, wy * 3, 12)
+    if (luck < 0.075) {
+      const [kind, scale] = luck < 0.034 ? [Math.floor(luck * 1e4) % 4, 0.7] : [4, 0.6]
+      const size = scale + 0.4 * hash(wx, wy, 4)
+      trees.push(mid[0], mid[1], z - 0.15, size, hash(wx * 7, wy * 7, 9) * 6.28, kind)
+    }
+    // The solid middle, which is all that shows of a distant hedge. Leaves
+    // alone at the ends of each run, or it would show there.
+    const joins = (o: HedgePiece | undefined, by: number) => o?.run === h.run && o.step === h.step + by
+    if (!joins(hedges[i - 1], -1) || !joins(hedges[i + 1], 1)) return
+    const l = Math.hypot(h.b[0] - h.a[0], h.b[1] - h.a[1]) || 1
+    const [nx, ny] = [-(h.b[1] - h.a[1]) / l, (h.b[0] - h.a[0]) / l]
+    const shade = 0.8 + 0.4 * hash(wx, wy, 6)
+    const profile = [
+      [0.42, -0.2, 1],
+      [0.34, 1.3 * h.tall, 1],
+      [-0.34, 1.3 * h.tall, -1],
+      [-0.42, -0.2, -1],
+    ]
+    const [a, b] = [h.a, h.b].map((e) => {
+      const ground = height(e[0], e[1])
+      return profile.map(([w, t, out]) => {
+        const lit = t > 0 ? shade : shade * 0.55
+        const up = t > 0 ? 0.9 : 0.1
+        const n = Math.hypot(1, up)
+        return inside.vert(
+          [e[0] + nx * w, ground + t, -(e[1] + ny * w)],
+          [(nx * out) / n, up / n, (-ny * out) / n],
+          [0, 0],
+          [0.06 * lit, 0.078 * lit, 0.022 * lit],
+        )
+      })
+    })
+    for (const k of [0, 1, 2]) inside.quad(a[k], b[k], b[k + 1], a[k + 1])
+  })
+
+  // ---- Trees, on a jittered grid that runs on from square to square ----
+  const GRID = 6.4
+  for (let j = Math.floor(oy / GRID); j * GRID < oy + SQUARE + GRID; j++)
+    for (let i = Math.floor(ox / GRID); i * GRID < ox + SQUARE + GRID; i++) {
+      const luck = (salt: number) => hash(i, j, salt)
+      const x = i * GRID - ox + (luck(1) - 0.5) * 5.4
+      const y = j * GRID - oy + (luck(2) - 0.5) * 5.4
+      if (!isIn(x, y) || nearRoad(x, y) || nearHouse(x, y) || isWater(x, y)) continue
+      let [kind, scale] = [-1, 0]
+      if (isWood(x, y)) {
+        kind = [0.28, 0.5, 0.72, 0.86, 1].findIndex((to) => luck(3) < to)
+        scale = 0.8 + 0.45 * luck(4)
+      } else if (isTown(x, y)) {
+        if (luck(5) < 0.05) [kind, scale] = [luck(6) < 0.5 ? 3 : 4, 0.6 + 0.4 * luck(4)]
+      } else if (luck(8) < 0.0012) [kind, scale] = [0, 1.1 + 0.3 * luck(4)]
+      if (kind >= 0)
+        cellOf(x, y).trees.push(x, y, height(x, y) - 0.15, scale, luck(9) * 6.28, kind)
+    }
+
+  const houses = shapes.filter((s) => s.kind === 'building' && isIn(s.ring[0][0], s.ring[0][1]))
+  buildHouses(
+    houses.map((s) => s.ring),
+    [ox, oy],
+    height,
+    part,
+  )
+  return {
+    ground: landMesh(H),
+    picture: paint(source, [ox, oy]),
+    parts: Object.fromEntries(
+      Object.entries(parts)
+        .filter(([, m]) => m.i.length)
+        .map(([name, m]) => [name, m.build()]),
+    ),
+    cells: lists.map((c, n) => ({
+      x: ((n % CELLS) + 0.5) * CELL,
+      y: (Math.floor(n / CELLS) + 0.5) * CELL,
+      trees: new Float32Array(c.trees),
+      hedge: new Float32Array(c.hedge),
+      grass: new Float32Array(c.grass),
+      parsley: new Float32Array(c.parsley),
+    })),
+  }
+}

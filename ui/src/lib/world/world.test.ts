@@ -1,0 +1,119 @@
+import { describe, expect, it } from 'vitest'
+import { boxes, buildHouses } from './houses'
+import { fromView, heightAhead, nextLevel, toView } from './eye'
+import { patch } from './hills'
+import { levelled, parse, skinOf, type Road } from './square'
+import { Mesher } from './util'
+import { distanceTo, squaresNear } from './near'
+
+const road = (over: Partial<Road>): Road => ({
+  id: 1,
+  cls: 'unclassified',
+  rough: false,
+  bridge: false,
+  pts: [
+    [0, 100, 50],
+    [240, 100, 50],
+  ],
+  ...over,
+})
+const SIDE = 67
+
+describe('squares round the rider', () => {
+  it('come nearest first and cover everything within reach', () => {
+    const near = squaresNear(490_100, 210_100, 500)
+    expect(near[0]).toEqual([Math.floor(490_100 / 240), Math.floor(210_100 / 240)])
+    const d = near.map(([x, y]) => distanceTo(x, y, 490_100, 210_100))
+    expect(d).toEqual([...d].sort((a, b) => a - b))
+    for (let a = 0; a < 6.28; a += 0.1) {
+      const [e, n] = [490_100 + 499 * Math.cos(a), 210_100 + 499 * Math.sin(a)]
+      expect(near).toContainEqual([Math.floor(e / 240), Math.floor(n / 240)])
+    }
+  })
+
+  it('are read from the bytes Rust sends', () => {
+    const json = new TextEncoder().encode('{"roads":[],"shapes":[] }   ')
+    const bytes = new Uint8Array(4 + json.length + 8)
+    new DataView(bytes.buffer).setUint32(0, json.length, true)
+    bytes.set(json, 4)
+    bytes.set(new Uint8Array(new Float32Array([1.5, -2]).buffer), 4 + json.length)
+    const source = parse(bytes.buffer)
+    expect(source.roads).toEqual([])
+    expect([...source.heights]).toEqual([1.5, -2])
+  })
+})
+
+describe('the ground', () => {
+  const hill = new Float32Array(SIDE * SIDE).fill(60)
+  const flat = (r: Road) => levelled({ roads: [r], shapes: [], heights: hill })
+
+  it('is levelled to a road and left alone further off', () => {
+    const { height } = flat(road({}))
+    expect(height(120, 100)).toBeCloseTo(49.78, 1)
+    expect(height(120, 140)).toBe(60)
+    expect(hill[0]).toBe(60)
+  })
+
+  it('carries on below a bridge', () => {
+    expect(flat(road({ bridge: true })).height(120, 100)).toBe(60)
+  })
+})
+
+describe('what is on it', () => {
+  it('roads look like what they are made of', () => {
+    expect(skinOf(road({ cls: 'primary_link' }))).toBe('main')
+    expect(skinOf(road({ cls: 'cycleway' }))).toBe('plain')
+    expect(skinOf(road({ cls: 'unclassified', rough: true }))).toBe('track')
+    expect(skinOf(road({ cls: null }))).toBe('plain')
+  })
+
+  it('an L-shaped house is two boxes under roofs above its walls', () => {
+    const ring = [
+      [0, 0],
+      [12, 0],
+      [12, 6],
+      [6, 6],
+      [6, 12],
+      [0, 12],
+    ]
+    expect(boxes(ring).found).toHaveLength(2)
+    const parts: Record<string, Mesher> = {}
+    buildHouses([ring], [0, 0], () => 100, (name) => (parts[name] ??= new Mesher()))
+    const roof = Object.entries(parts).find(([name]) => name.startsWith('roof'))
+    const heights = roof![1].p.filter((_, i) => i % 3 === 1)
+    expect(Math.min(...heights)).toBeGreaterThan(102)
+    expect(Math.max(...heights)).toBeLessThan(110)
+  })
+
+  it('made-up fields stay where they are', () => {
+    expect(patch(490_000, 210_000)).toEqual(patch(490_000, 210_000))
+  })
+})
+
+describe('the eye', () => {
+  it('survives the smoothing, and sits on the left', () => {
+    const v = toView({ e: 490_000, n: 210_000, up: 80, heading: Math.PI / 2, pitch: 0.05 })
+    const eye = fromView(v)
+    // Riding north, left is west.
+    expect(eye.e).toBeCloseTo(490_000 - 1.15, 3)
+    expect(eye.n).toBeCloseTo(210_000, 3)
+    expect(eye.up).toBeCloseTo(81.62)
+    expect(eye.pitch).toBeCloseTo(0.05)
+    expect(Math.cos(eye.heading)).toBeCloseTo(0)
+  })
+
+  it('reads heights between the points ahead', () => {
+    const ahead: [number, number][] = [
+      [0, 10],
+      [20, 14],
+    ]
+    expect([0, 5, 50].map((d) => heightAhead(ahead, d))).toEqual([10, 11, 14])
+    expect(heightAhead([], 5)).toBe(0)
+  })
+
+  it('asks for less detail only when frames are slow', () => {
+    expect(nextLevel('high', 60)).toBe('high')
+    expect(nextLevel('high', 25)).toBe('medium')
+    expect(nextLevel('low', 10)).toBe('low')
+  })
+})

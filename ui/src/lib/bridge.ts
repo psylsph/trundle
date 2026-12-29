@@ -105,6 +105,21 @@ export async function makeRoutes(wish: RouteWish): Promise<MadeRoute[]> {
   return invoke('make_routes', { wish })
 }
 
+/** Get the ride's map ready for the first-person scenery. */
+export async function sceneOpen(): Promise<void> {
+  await invoke('scene_open')
+}
+
+/** One square of scenery, for `world/square.ts`. */
+export async function sceneSquare(x: number, y: number): Promise<ArrayBuffer> {
+  return invoke('scene_square', { x, y })
+}
+
+/** Heights of the hills round a place, for `world/hills.ts`. */
+export async function sceneHills(e: number, n: number, again: boolean): Promise<ArrayBuffer> {
+  return invoke('scene_hills', { e, n, again })
+}
+
 /** Names of the saved routes, newest first. */
 export async function listRoutes(): Promise<string[]> {
   return invoke('list_routes')

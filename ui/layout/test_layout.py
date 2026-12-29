@@ -171,7 +171,7 @@ class Layout(unittest.TestCase):
             made = ('terrain', 'shape')
             selects = [c for c in page.controls() if c['tag'] == 'select' and c['id'] not in made]
             route = page.js("!!document.querySelector('[data-testid=test-route]')")
-            self.assertEqual(len(selects), 5 if route else 4)
+            self.assertEqual(len(selects), 6 if route else 5)
             self.assertEqual(len({round(c['left']) for c in selects}), 1)
             self.assertEqual(len({round(c['width']) for c in selects}), 1)
 
