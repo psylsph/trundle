@@ -20,6 +20,8 @@ const HEADER: u8 = 1;
 const SAMPLE: u8 = 2;
 const FINISH: u8 = 3;
 const NOTE: u8 = 4;
+/// How much of the GPX route has been ridden (f64 LE metres).
+const ROUTE: u8 = 5;
 /// Longest note kept, in bytes.
 const NOTE_MAX: usize = 300;
 /// Samples written before heart rate was recorded are one byte shorter.
@@ -37,6 +39,9 @@ pub struct Header {
     pub trainer: String,
     pub mass_kg: f64,
     pub feel_pct: f64,
+    /// The saved GPX route being followed, by name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub route: Option<String>,
 }
 
 /// One second of riding.
@@ -156,6 +161,8 @@ pub struct Ride {
     pub header: Header,
     pub samples: Vec<Sample>,
     pub notes: Vec<Note>,
+    /// Metres of the route ridden when last written down.
+    pub route_m: Option<f64>,
     pub finished: bool,
     /// Bytes up to the end of the last good record.
     good_len: u64,
@@ -170,6 +177,7 @@ impl Ride {
         let header = serde_json::from_slice(json)?;
         rest = &rest[used..];
         let (mut samples, mut notes, mut finished) = (Vec::new(), Vec::new(), false);
+        let mut route_m = None;
         while !finished && let Some((kind, payload, used)) = unframe(rest) {
             match kind {
                 SAMPLE => match Sample::decode(payload) {
@@ -178,6 +186,7 @@ impl Ride {
                 },
                 FINISH => finished = true,
                 NOTE => notes.extend(Note::decode(payload)),
+                ROUTE => route_m = payload.try_into().ok().map(f64::from_le_bytes).or(route_m),
                 // Sound, but from a later version: not worth losing the ride.
                 _ => {}
             }
@@ -187,6 +196,7 @@ impl Ride {
             header,
             samples,
             notes,
+            route_m,
             finished,
             good_len: (bytes.len() - rest.len()) as u64,
         })
@@ -270,6 +280,10 @@ impl RideLog {
         self.write(&frame(NOTE, &note.encode()))
     }
 
+    pub fn route_m(&mut self, gone_m: f64) -> Result<(), RecordError> {
+        self.write(&frame(ROUTE, &gone_m.to_le_bytes()))
+    }
+
     /// Make everything so far survive a crash or power cut.
     pub fn sync(&self) -> Result<(), RecordError> {
         Ok(self.file.sync_data()?)
@@ -308,6 +322,7 @@ pub(crate) mod tests {
             trainer: "stand-in".into(),
             mass_kg: 85.0,
             feel_pct: 50.0,
+            route: None,
         }
     }
 
@@ -400,6 +415,32 @@ pub(crate) mod tests {
             ..sample(1)
         };
         assert_eq!(Ride::parse(&bytes).unwrap().samples, [old, sample(2)]);
+    }
+
+    #[test]
+    fn the_route_and_how_far_along_it_survive_a_crash() {
+        let dir = tempfile::tempdir().unwrap();
+        let header = Header {
+            route: Some("Sunday Loop".into()),
+            ..header()
+        };
+        let mut log = RideLog::create(dir.path(), &header).unwrap();
+        for i in 1..=3 {
+            log.append(&sample(i)).unwrap();
+            log.route_m(100.0 * f64::from(i)).unwrap();
+        }
+        let path = log.path.clone();
+        drop(log);
+        let ride = Ride::read(&path).unwrap();
+        assert_eq!(ride.header, header);
+        assert_eq!(ride.route_m, Some(300.0));
+        assert_eq!(ride.samples.len(), 3);
+        // Rides without one say nothing about it, as before routes existed.
+        assert!(
+            !serde_json::to_string(&tests::header())
+                .unwrap()
+                .contains("route")
+        );
     }
 
     #[test]

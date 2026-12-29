@@ -225,7 +225,13 @@ fn turns(chain: &[&State]) -> Vec<(usize, f64)> {
     for w in chain.windows(2) {
         let (a, b) = (w[0], w[1]);
         if a.leg.0 == b.leg.0 && a.leg.1 != b.leg.1 && b.path.len() == 1 {
-            out.push((leg, a.at_m));
+            // The change of direction falls between two samples: the turn is
+            // at whichever is further along.
+            let turn = match a.leg.1 {
+                Dir::Forward => a.at_m.max(b.at_m),
+                Dir::Reverse => a.at_m.min(b.at_m),
+            };
+            out.push((leg, turn));
         }
         leg += b.path.len();
     }
@@ -271,6 +277,34 @@ impl Route {
             on: true,
             done: false,
         }
+    }
+
+    /// Pick the route up part-way, on `leg` with `gone_m` of it already ridden:
+    /// after a crash, or on a map rebuilt under a ride in progress. A road the
+    /// route uses twice is taken as the pass nearest that distance.
+    pub fn resume(m: &Matched, graph: &Graph, leg: Leg, at_m: f64, gone_m: f64) -> Self {
+        let mut route = Self::new(m);
+        let mut before = 0.0;
+        let (mut on, mut off) = (None::<(f64, usize)>, 0);
+        for (i, &l) in m.legs.iter().enumerate() {
+            let (from, to) = m.span(graph, i);
+            if before <= gone_m {
+                off = i;
+            }
+            if l == leg {
+                let here = before + along(graph, leg, at_m).clamp(from, to) - from;
+                let apart = (here - gone_m).abs();
+                // Roads already ridden do not put the rider back on the route.
+                if here > gone_m - 50.0 && on.is_none_or(|b| apart < b.0) {
+                    on = Some((apart, i));
+                }
+            }
+            before += to - from;
+        }
+        route.on = on.is_some();
+        route.at = on.map_or(off, |b| b.1);
+        route.done = gone_m >= before - 1.0;
+        route
     }
 
     /// The rider is now on `leg`, `at_m` along its point order.
@@ -355,14 +389,17 @@ impl Route {
         } else {
             0.0
         };
+        let remaining_m = if self.done {
+            0.0
+        } else {
+            (rest - gone).max(0.0)
+        };
+        let before: f64 = (0..self.at).map(|i| span(i).1 - span(i).0).sum();
         RouteStatus {
             on_route: self.on,
             done: self.done,
-            remaining_m: if self.done {
-                0.0
-            } else {
-                (rest - gone).max(0.0)
-            },
+            remaining_m,
+            gone_m: before + rest - remaining_m,
         }
     }
 }
@@ -372,6 +409,8 @@ pub struct RouteStatus {
     pub on_route: bool,
     pub done: bool,
     pub remaining_m: f64,
+    /// Metres of the route behind the rider.
+    pub gone_m: f64,
 }
 
 #[cfg(test)]
@@ -424,6 +463,39 @@ mod tests {
         assert!(!route.status(&g, 0.0).on_route);
         route.follow(&g, (2, Dir::Forward), 61.0);
         assert!(route.status(&g, 61.0).done);
+    }
+
+    #[test]
+    fn a_route_is_picked_up_where_it_was_left() {
+        let g = cross();
+        // East along the first road, back again, then up the side road.
+        let track = [
+            [10.0, 0.0],
+            [70.0, 0.0],
+            [10.0, 0.0],
+            [98.0, 0.0],
+            [100.0, 60.0],
+        ];
+        let m = match_track(&g, &track).unwrap();
+        let west = (0, Dir::Forward);
+        assert_eq!(m.legs, [west, (0, Dir::Reverse), west, (2, Dir::Forward)]);
+        let total = Route::new(&m).status(&g, 10.0).remaining_m;
+
+        // The same road twice: the distance ridden says which time this is.
+        for gone in [20.0, 60.0 + 60.0 + 20.0] {
+            let s = Route::resume(&m, &g, west, 30.0, gone).status(&g, 30.0);
+            assert!(s.on_route && !s.done);
+            assert!((s.gone_m - gone).abs() < 1.0, "{gone}: {s:?}");
+            assert!((s.gone_m + s.remaining_m - total).abs() < 0.01);
+        }
+        // Down a side road, it waits to be rejoined.
+        let mut off = Route::resume(&m, &g, (1, Dir::Forward), 5.0, 130.0);
+        assert!(!off.status(&g, 5.0).on_route);
+        off.follow(&g, (2, Dir::Forward), 10.0);
+        assert!(off.status(&g, 10.0).on_route);
+        // One already ridden to the end stays done.
+        let done = Route::resume(&m, &g, (1, Dir::Forward), 5.0, total);
+        assert!(done.status(&g, 5.0).done);
     }
 
     #[test]

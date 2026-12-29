@@ -185,6 +185,8 @@ export interface RideSummary {
   climbing_m: number
   average_power_w: number
   average_heart_rate_bpm: number | null
+  /** The saved GPX route followed, by name. */
+  route: string | null
 }
 
 /** One finished ride, for its summary screen. Lines are `[lon, lat]`. */
@@ -207,10 +209,16 @@ export interface RoutePreview {
   profile: [number, number][]
 }
 
+/** What the ride screen draws. */
+export interface RideMap {
+  /** The road graph as WGS84 GeoJSON (BNG never leaves the shell). */
+  roads: unknown
+  route: RoutePreview | null
+}
+
 /** A saved route, ready to look at and ride. */
 export interface OpenRoute {
   name: string
-  gpx: string
   preview: RoutePreview
 }
 

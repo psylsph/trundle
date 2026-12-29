@@ -11,6 +11,7 @@ import type {
   Progress,
   RideCmd,
   RideDetail,
+  RideMap,
   RideSummary,
   OpenRoute,
   Setup,
@@ -58,7 +59,8 @@ export interface RideOptions {
   heart: HeartChoice
   /** An unfinished ride to carry on with; it decides `demo` and `real`. */
   resume: string | null
-  gpx?: string | null
+  /** The name of a saved GPX route to follow. */
+  route?: string | null
 }
 
 export async function connect(
@@ -123,9 +125,9 @@ export async function rideCommand(cmd: RideCmd): Promise<void> {
   await invoke('ride_command', { cmd })
 }
 
-/** The area graph as WGS84 GeoJSON for the map (BNG never leaves the shell). */
-export async function graphGeojson(): Promise<unknown> {
-  return invoke('graph_geojson')
+/** The roads and route of the ride in progress. */
+export async function rideMap(): Promise<RideMap> {
+  return invoke('ride_map')
 }
 
 /** Terrain for the pitched map (§8 Stage B): where the DEM tiles live. */

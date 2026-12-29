@@ -16,12 +16,12 @@ vi.mock('./lib/bridge', async (original) => ({
   listRides: async () => [ride],
   rideDetail: async () => detail,
   listRoutes: async () => [...saved],
-  addRoute: async (file: string, gpx: string) => {
+  addRoute: async (file: string) => {
     const name = file.replace('.gpx', '')
     saved.push(name)
-    return { name, gpx, preview }
+    return { name, preview }
   },
-  openRoute: async (name: string) => ({ name, gpx: '<gpx/>', preview }),
+  openRoute: async (name: string) => ({ name, preview }),
   deleteRoute: async (name: string) => {
     saved.splice(saved.indexOf(name), 1)
   },
@@ -38,6 +38,7 @@ const ride = vi.hoisted(() => ({
   climbing_m: 250,
   average_power_w: 170,
   average_heart_rate_bpm: 140,
+  route: null as string | null,
 }))
 const detail = vi.hoisted(() => ({
   ...ride,

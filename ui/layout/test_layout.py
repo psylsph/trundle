@@ -45,7 +45,7 @@ window.__TAURI_INTERNALS__ = {
     ? { setup: { mass_kg: 95, radius_km: 10, home: { lat: 51, lon: -1, bearing_deg: 0 } },
         draft: null, has_area: true, feel_pct: 50, unfinished: [] }
     : { list_rides: [ride], ride_detail: ride, list_routes: ['Sunday Loop', 'A Rather Long Name for a Route Through Several Villages'],
-        add_route: { name: 'Loop', gpx: '', preview: route } }[cmd] ?? null,
+        add_route: { name: 'Loop', preview: route } }[cmd] ?? null,
 };
 """
 

@@ -16,7 +16,7 @@ use ride_record::rides::Summary;
 /// As fine as the roads themselves, so the trail stays on them round bends.
 const STEP_M: f64 = 5.0;
 
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 pub struct RoutePreview {
     pub distance_m: f64,
     pub climbing_m: f64,
@@ -44,7 +44,6 @@ pub struct RideDetail {
 #[derive(Debug, Serialize)]
 pub struct OpenRoute {
     pub name: String,
-    pub gpx: String,
     pub preview: RoutePreview,
 }
 
@@ -122,18 +121,29 @@ fn lonlat([e, n]: [f64; 2]) -> Option<[f64; 2]> {
     bng_to_wgs84(e, n).ok().map(|(lat, lon)| [lon, lat])
 }
 
-/// Fit a GPX file to the area's roads.
-pub fn plan(area: &AreaPack, xml: &str) -> Result<Matched, String> {
-    let track = gpx::parse(xml)?
+/// The points of a GPX file in BNG metres.
+pub fn track(xml: &str) -> Result<Vec<[f64; 2]>, String> {
+    gpx::parse(xml)?
         .into_iter()
         .map(|[lat, lon]| wgs84_to_bng(lat, lon).map(|(e, n)| [e, n]))
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|e| e.to_string())?;
-    gpx::match_track(&area.graph, &track)
+        .collect::<Result<_, _>>()
+        .map_err(|e| e.to_string())
+}
+
+/// The points of a saved route.
+pub fn read(dir: &Path, name: &str) -> Result<Vec<[f64; 2]>, String> {
+    track(&std::fs::read_to_string(find(dir, name)?).map_err(|e| e.to_string())?)
+}
+
+/// Fit a track to the area's roads.
+pub fn fit(area: &AreaPack, track: &[[f64; 2]]) -> Result<(Matched, RoutePreview), String> {
+    let m = gpx::match_track(&area.graph, track)?;
+    let preview = preview(area, &m);
+    Ok((m, preview))
 }
 
 /// The route as it will be ridden, with our heights, never the file's.
-pub fn preview(area: &AreaPack, m: &Matched) -> RoutePreview {
+fn preview(area: &AreaPack, m: &Matched) -> RoutePreview {
     let (mut line, mut profile) = (Vec::new(), Vec::new());
     let (mut distance, mut climbing, mut last) = (0.0, 0.0, None::<f64>);
     for (i, &(id, dir)) in m.legs.iter().enumerate() {
@@ -243,7 +253,7 @@ mod tests {
             .map(|[lon, lat]| format!("<trkpt lat=\"{lat}\" lon=\"{lon}\"/>"))
             .collect();
         let gpx = format!("<gpx><trk><trkseg>{points}</trkseg></trk></gpx>");
-        let route = preview(&area, &plan(&area, &gpx).unwrap());
+        let (_, route) = fit(&area, &track(&gpx).unwrap()).unwrap();
         assert!((route.distance_m - road.length_m()).abs() < 20.0);
         assert!(route.matched_pct > 99.0);
         assert!(route.line.len() > 2 && !route.profile.is_empty());

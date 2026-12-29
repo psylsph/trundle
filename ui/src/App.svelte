@@ -1,6 +1,6 @@
 <script lang="ts">
   // Trundle main window: start screen, first-run setup, ride.
-  import { appInfo, connect, disconnect, graphGeojson, saveUnfinished } from './lib/bridge'
+  import { appInfo, connect, disconnect, rideMap, saveUnfinished } from './lib/bridge'
   import { describeRide, rideDate } from './lib/format'
   import { POWER_WINDOWS, savedPowerWindow } from './lib/power'
   import Ride from './lib/Ride.svelte'
@@ -14,8 +14,8 @@
     Frame,
     HeartChoice,
     OpenRoute,
+    RideMap,
     RideSummary,
-    RoutePreview as Preview,
     TrainerInfo,
   } from './lib/types'
 
@@ -24,14 +24,12 @@
   let showRides = $state(false)
   /** The ride whose summary is open. */
   let viewing = $state<string | null>(null)
-  /** The route being ridden, to draw on the road. */
-  let riding = $state.raw<Preview | null>(null)
   let showRoutes = $state(false)
   /** The route open for a look before riding. */
   let route = $state.raw<OpenRoute | null>(null)
   let frame = $state.raw<Frame | null>(null)
   let info = $state<TrainerInfo | null>(null)
-  let geojson = $state.raw<unknown>(null)
+  let map = $state.raw<RideMap | null>(null)
   let seed = $state(7)
   let busy = $state(false)
   let real = $state(localStorage.getItem('trainer') === 'kickr')
@@ -54,18 +52,20 @@
   }
   load()
 
-  async function ride(demo: boolean, resume: string | null = null, gpx: string | null = null) {
+  async function ride(demo: boolean, resume: string | null = null, along: string | null = null) {
     busy = true
     err = null
     saved = null
     try {
       if (!resume) localStorage.setItem('trainer', real ? 'kickr' : 'sim')
       localStorage.setItem('heart', heart)
-      const trainer = await connect({ seed: Number(seed) || 7, demo, real, feelPct: feel, heart, resume, gpx }, (f) => {
-        frame = f
-      })
-      geojson = await graphGeojson()
-      riding = gpx ? (route?.preview ?? null) : null
+      const trainer = await connect(
+        { seed: Number(seed) || 7, demo, real, feelPct: feel, heart, resume, route: along },
+        (f) => {
+          frame = f
+        },
+      )
+      map = await rideMap()
       info = trainer
       route = null
       showRoutes = false
@@ -96,7 +96,7 @@
     }
     frame = null
     info = null
-    geojson = null
+    map = null
   }
 
   async function keep(file: string) {
@@ -115,7 +115,7 @@
 
 <main>
   {#if info}
-    <Ride {frame} {info} {geojson} {powerWindow} route={riding} onFinish={finish} />
+    <Ride {frame} {info} geojson={map?.roads ?? null} {powerWindow} route={map?.route} onFinish={finish} />
   {:else if settingUp}
     <Setup
       previous={app?.setup ?? null}
@@ -131,7 +131,7 @@
       name={route.name}
       route={route.preview}
       {busy}
-      onRide={() => ride(false, null, route?.gpx)}
+      onRide={() => ride(false, null, route?.name)}
       onCancel={() => {
         route = null
         err = null
@@ -152,7 +152,9 @@
       {#if unfinished}
         <div class="note" data-testid="unfinished">
           <p>
-            Your ride on {rideDate(unfinished.started_unix_ms)} was cut short: {describeRide(unfinished)}.
+            Your ride on {rideDate(unfinished.started_unix_ms)} was cut short: {describeRide(unfinished)}{unfinished.route
+              ? `, following ${unfinished.route}`
+              : ''}.
           </p>
           <button class="ghost" onclick={() => ride(false, unfinished.file)} disabled={busy}>
             Carry On ({unfinished.simulated ? 'Simulated Bike' : 'KICKR'})

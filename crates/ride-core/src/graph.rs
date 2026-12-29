@@ -221,6 +221,28 @@ impl Graph {
             .collect()
     }
 
+    /// The road a rider at `pos` heading `heading` (radians) is on: how to find
+    /// the same place on a rebuilt graph, where segment ids mean nothing. At a
+    /// junction or under a bridge the heading picks the road.
+    pub fn locate(&self, pos: [f64; 2], heading: f64, r: f64) -> Option<(SegmentId, Dir, f64)> {
+        let mut best: Option<(f64, (SegmentId, Dir, f64))> = None;
+        for (id, at, off) in self.within(pos, r) {
+            let seg = &self.segments[id as usize];
+            let turn = (seg.heading_at(at) - heading).cos();
+            for (dir, turn) in [(Dir::Forward, turn), (Dir::Reverse, -turn)] {
+                if dir == Dir::Reverse && seg.tags.one_way {
+                    continue;
+                }
+                // Square to the road counts as ten metres off it.
+                let score = off + 10.0 * (1.0 - turn);
+                if best.is_none_or(|b| score < b.0) {
+                    best = Some((score, (id, dir, at)));
+                }
+            }
+        }
+        best.map(|b| b.1)
+    }
+
     /// Nearest point on the graph to `pos`: segment, distance along its point
     /// order, and the offset from the centre line, metres.
     pub fn nearest(&self, pos: [f64; 2]) -> Option<(SegmentId, f64, f64)> {
@@ -430,5 +452,38 @@ mod tests {
         let (id, _, off) = g.nearest([20.0, 0.0]).unwrap();
         assert_eq!(id, 1);
         assert!((off - 10.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_place_is_found_again_by_position_and_heading() {
+        // A road going east, one crossing over it going north, one-way.
+        let mut g = Graph::new();
+        let ends = [[0.0, 0.0], [100.0, 0.0], [50.0, -50.0], [50.0, 50.0]];
+        for p in ends {
+            g.add_node(p);
+        }
+        for (id, from, to, one_way) in [(0, 0, 1, false), (1, 2, 3, true)] {
+            g.add_segment(Segment {
+                id,
+                from,
+                to,
+                points: vec![ends[from as usize], ends[to as usize]],
+                tags: SegmentTags {
+                    one_way,
+                    ..Default::default()
+                },
+            });
+        }
+        g.finish();
+        let (east, north) = (0.0, std::f64::consts::FRAC_PI_2);
+        let west = std::f64::consts::PI;
+        let at = [50.0, 0.0];
+        assert_eq!(g.locate(at, east, 5.0), Some((0, Dir::Forward, 50.0)));
+        assert_eq!(g.locate(at, west, 5.0), Some((0, Dir::Reverse, 50.0)));
+        assert_eq!(g.locate(at, north, 5.0), Some((1, Dir::Forward, 50.0)));
+        // Never the wrong way up a one-way road.
+        let one_way = g.locate([50.0, 40.0], -north, 5.0).unwrap();
+        assert_eq!((one_way.0, one_way.1), (1, Dir::Forward));
+        assert_eq!(g.locate([500.0, 0.0], east, 5.0), None);
     }
 }
