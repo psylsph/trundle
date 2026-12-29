@@ -137,11 +137,11 @@ only.
    exist in `tiles`/`cache`, nothing merges new tiles mid-ride), cached-area
    viewer/delete screen.
 
-9. ⏳ Task 9 code done, **the app's own trainer path never run against hardware**
-   (only the separate `spike ble` program has been): `FtmsTrainer` +
+9. ⏳ Task 9 code done; first ride through the app on the real KICKR 2026-12-29,
+   including unplug and self-reconnect (see `SPIKES.md`): `FtmsTrainer` +
    `BtleLink`, reconnect/fade/auto-pause, power sanity filter, trainer choice
    and feel slider in the app. **Stage 3 gate open** (needs a 45-minute
-   ride and a mid-ride trainer power cut).
+   ride).
 
 Never commit the rider's home location: it lives in the app data dir
 (`LOCAL_RIDE_DATA` overrides) or gitignored `cache/`.

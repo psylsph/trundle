@@ -59,6 +59,31 @@ settled value.
 - **Resistance changes:** pass (rider felt each step, and the release at the end).
 - **Power within ~5 % of the Wahoo app:** not tested.
 
+### First ride through the app, 2026-12-29 (Stage 3, not the spike program)
+
+Demo village, 50 % feel, about 4 minutes and 0.9 km on the KICKR CORE, logged
+from the screen about once a second.
+
+- **Climb:** true 10 %, sent 5 %. Over the crest the sent gradient ramped from
+  5 % to −2.5 % in about 4 s, and from −2.5 % to 2.5 % in about 3 s in the dip.
+- **Trainer unplugged:** power read 0 W first; the "connection lost" banner came
+  about 9 s after power began to fall, then the ride paused itself at a standstill.
+- **Plugged back in:** the banner and the pause cleared without a click, about
+  25 s after the banner appeared, and power drove the bike again. The resent
+  gradient was not seen in the message log (it had scrolled off).
+- **Finish** returned to the start screen.
+- **Unexplained:** earlier, on the climb, 12 s of stale and then zero power
+  with no banner. Either the rider paused or the signal was poor.
+
+First connections can fail with "bluetooth: Not connected": 1 of 10 runs of
+`BtleLink::open` did. The trace shows the link up, down 0.27 s later and up again
+0.1 s after that, which btleplug reports as a failure. The trainer reads about
+−72 to −78 dBm here. `driver.rs` now tries a dropped first connection three
+times; the next six connections all worked first time, so the retry itself is
+proven only against the simulator.
+
+The KICKR reported no Supported Inclination Range, so the app keeps its default.
+
 ## Spike B — one real hill, real DTM
 
 Pipeline: `crates/ride-data/src/dtm.rs` — resample every `step_m`, median of
