@@ -32,6 +32,15 @@ export async function searchPlace(query: string): Promise<Place[]> {
   return invoke('search_place', { query })
 }
 
+/** Elevation blocks an area needs, and how many are not downloaded yet. */
+export async function areaBlocks(
+  lat: number,
+  lon: number,
+  radiusKm: number,
+): Promise<{ total: number; missing: number }> {
+  return invoke('area_blocks', { lat, lon, radiusKm })
+}
+
 export async function prepareArea(
   place: SetupDraft,
   refresh: boolean,

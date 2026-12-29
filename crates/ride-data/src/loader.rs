@@ -15,7 +15,7 @@ use thiserror::Error;
 use ride_core::area::{AreaPack, Home};
 use ride_core::graph::Dir;
 
-use crate::cache::CachedSource;
+use crate::cache::{AreaCache, CachedSource};
 use crate::coords::{self, wgs84_to_bng};
 use crate::dtm::DtmGrid;
 use crate::graphbuild::{AreaBuildError, ElevationSource, build_area};
@@ -142,6 +142,14 @@ impl Coverage {
                 .iter()
                 .any(|dy| !self.contains(e + dx, n + dy))
         })
+    }
+
+    /// How many blocks of elevation are still to download.
+    pub fn missing(&self, cache: &AreaCache) -> usize {
+        self.blocks
+            .iter()
+            .filter(|&&k| cache.dtm_path(&block_bbox(k)).is_none())
+            .count()
     }
 
     /// The 5 km road tiles these blocks sit in.
@@ -440,7 +448,6 @@ pub fn place_home(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::cache::AreaCache;
     use crate::coords::bng_to_wgs84;
     use crate::source::ElevationRaster;
     use async_trait::async_trait;
@@ -615,10 +622,12 @@ mod tests {
         );
         let coverage = Coverage::around(321_250.0, 501_250.0, 1500.0);
         let filter = RoadFilter::default();
+        assert_eq!(coverage.missing(source.cache()), coverage.blocks.len());
         let mut stages = Vec::new();
         let got = fetch(&source, coverage.clone(), false, |p| stages.push(p.stage))
             .await
             .unwrap();
+        assert_eq!(coverage.missing(source.cache()), 0);
         assert!(stages.contains(&"roads") && stages.contains(&"elevation"));
         let (pack, cov) = build(got, &filter).unwrap();
 

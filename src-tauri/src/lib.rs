@@ -1075,6 +1075,33 @@ async fn search_place(query: String, state: State<'_, AppState>) -> Result<Vec<P
         .map_err(|e| e.to_string())
 }
 
+/// Elevation blocks for an area: all of them, and those not here yet.
+#[derive(Serialize)]
+struct AreaBlocks {
+    total: usize,
+    missing: usize,
+}
+
+#[tauri::command]
+async fn area_blocks(
+    lat: f64,
+    lon: f64,
+    radius_km: f64,
+    state: State<'_, AppState>,
+) -> Result<AreaBlocks, String> {
+    let coverage = coverage_of(lat, lon, radius_km)?;
+    let cache = AreaCache::open(state.data_dir.join("areas")).map_err(|e| e.to_string())?;
+    Ok(AreaBlocks {
+        total: coverage.blocks.len(),
+        missing: coverage.missing(&cache),
+    })
+}
+
+fn coverage_of(lat: f64, lon: f64, radius_km: f64) -> Result<Coverage, String> {
+    let (e, n) = wgs84_to_bng(lat, lon).map_err(|e| e.to_string())?;
+    Ok(Coverage::around(e, n, radius_km.clamp(2.0, 25.0) * 1000.0))
+}
+
 /// Download (or read from cache) and build the area round a point. Returns
 /// its roads for the rider to click their own.
 #[tauri::command]
@@ -1088,10 +1115,9 @@ async fn prepare_area(
         .preparing
         .try_lock()
         .map_err(|_| "still working on the map: try again in a moment")?;
-    let (e, n) = wgs84_to_bng(place.lat, place.lon).map_err(|e| e.to_string())?;
+    let coverage = coverage_of(place.lat, place.lon, place.radius_km)?;
     // Before the download, which can fail or be cut short.
     state.store.save_draft(&place).map_err(|e| e.to_string())?;
-    let coverage = Coverage::around(e, n, place.radius_km.clamp(2.0, 25.0) * 1000.0);
     let cache = AreaCache::open(state.data_dir.join("areas")).map_err(|e| e.to_string())?;
     let source = CachedSource::new(LiveSource::new().map_err(|e| e.to_string())?, cache);
     let fetched = loader::fetch(&source, coverage, refresh, move |p| {
@@ -1897,6 +1923,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             app_info,
             search_place,
+            area_blocks,
             prepare_area,
             snap_road,
             save_setup,

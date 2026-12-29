@@ -92,6 +92,20 @@ export function areaDownloadGb(radiusKm: number): number {
   return (Math.PI * (radiusKm + 1.4) ** 2 * (26 / 6.25)) / 1000
 }
 
+/** What choosing an area will download; `blocks` once its place is known. */
+export function areaDownload(
+  radiusKm: number,
+  blocks: { total: number; missing: number } | null,
+  again: boolean,
+): string {
+  const gb = (n: number) => `${Math.max(0.1, (n * 26) / 1000).toFixed(1)} GB`
+  if (!blocks) return `About ${areaDownloadGb(radiusKm).toFixed(1)} GB to download, once.`
+  if (again) return `About ${gb(blocks.total)} to download again.`
+  if (!blocks.missing) return 'Already on this computer: nothing to download.'
+  const here = blocks.total - blocks.missing
+  return `About ${gb(blocks.missing)} still to download${here ? `; ${gb(here)} is already here` : ''}.`
+}
+
 /** "lat, lon" typed straight in, or null if it is something else. */
 export function parseLatLon(text: string): { lat: number; lon: number } | null {
   const m = /^\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*$/.exec(text)

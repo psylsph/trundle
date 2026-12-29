@@ -1,8 +1,8 @@
 <script lang="ts">
   // First run (implementation-plan §5.1): weight and area size, find home,
   // download the roads round it, click your own road and pick a direction.
-  import { prepareArea, saveMass, saveSetup, searchPlace, snapRoad } from './bridge'
-  import { areaDownloadGb, closestBearing, compassName, parseLatLon } from './format'
+  import { areaBlocks, prepareArea, saveMass, saveSetup, searchPlace, snapRoad } from './bridge'
+  import { areaDownload, closestBearing, compassName, parseLatLon } from './format'
   import MapView from './MapView.svelte'
   import type { Place, Progress, Setup, SetupDraft, Snap } from './types'
 
@@ -16,11 +16,12 @@
 
   let { previous, draft, onDone, onCancel }: Props = $props()
 
-  // The form starts from the saved values and is the rider's from then on.
+  // The form starts from the saved values and is the rider's from then on. An
+  // unfinished try at another area must not look like what is saved.
   // svelte-ignore state_referenced_locally
-  let mass = $state(draft?.mass_kg ?? previous?.mass_kg ?? 85)
+  let mass = $state(previous?.mass_kg ?? draft?.mass_kg ?? 85)
   // svelte-ignore state_referenced_locally
-  let radius = $state(draft?.radius_km ?? previous?.radius_km ?? 10)
+  let radius = $state(previous?.radius_km ?? draft?.radius_km ?? 10)
   // The place to offer again: the one under way, else the saved home.
   // svelte-ignore state_referenced_locally
   let known = $state<Place | null>(
@@ -37,6 +38,18 @@
   let centre = $state<[number, number] | null>(null)
   let snap = $state<Snap | null>(null)
   let bearing = $state(0)
+
+  let blocks = $state.raw<{ total: number; missing: number } | null>(null)
+  $effect(() => {
+    if (!known || busy) return
+    let current = true
+    areaBlocks(known.lat, known.lon, radius)
+      .then((b) => current && (blocks = b))
+      .catch(() => current && (blocks = null))
+    return () => {
+      current = false
+    }
+  })
 
   async function attempt(work: () => Promise<void>) {
     busy = true
@@ -136,8 +149,8 @@
         <input type="range" min="5" max="25" bind:value={radius} disabled={busy} />
       </label>
       <p class="muted small">
-        About {areaDownloadGb(radius).toFixed(1)} GB of 1 m elevation data, downloaded once.
-        England only.
+        {areaDownload(radius, blocks, refresh)} The map also grows by itself as you ride, so a small
+        area is enough to start with. England only.
       </p>
       <label class="check">
         <input type="checkbox" bind:checked={refresh} disabled={busy} />
