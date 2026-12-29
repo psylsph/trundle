@@ -10,9 +10,9 @@ Status is as of the working tree on 29 December 2026; §11 carries the live
 task order and what is left.
 
 **The app is named Trundle** (renamed 29 December 2026), after the iOS app
-[LocalRide](https://apps.apple.com/app/id6756280821) conflict. One old name
-stays on purpose: the Tauri identifier `dev.psylsph.local-ride`, which names
-the data dir, so saved homes, rides and settings are not orphaned.
+[LocalRide](https://apps.apple.com/app/id6756280821) conflict. A data dir
+under the old identifier `dev.psylsph.local-ride` is moved to
+`dev.psylsph.trundle` on first start.
 
 ## 1. What it is
 

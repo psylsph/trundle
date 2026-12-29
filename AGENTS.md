@@ -13,9 +13,9 @@ deleted; history still has them). Read the relevant section before work:
 product shape, physics spec (§6), graph rules (§7), riding rules (§8),
 engineering conventions (§3), spike findings and live status (§11).
 
-The app is **Trundle** (formerly local-ride). The Tauri identifier and so the
-app data dir are still `dev.psylsph.local-ride`: changing it would orphan the
-rider's home, rides, map data and screen settings. Crates are `ride-*`.
+The app is **Trundle** (formerly local-ride). Its identifier is
+`dev.psylsph.trundle`; `src-tauri/src/migrate.rs` moves a data dir left under
+the old `dev.psylsph.local-ride` on first start. Crates are `ride-*`.
 
 ## Layout
 

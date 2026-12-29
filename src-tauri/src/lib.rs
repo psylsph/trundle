@@ -5,6 +5,8 @@
 //! 20 Hz; the UI subscribes with a `tauri::ipc::Channel` and sends keys as
 //! [`RideCmd`] messages.
 
+mod migrate;
+
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -1249,12 +1251,23 @@ fn messages(state: State<'_, AppState>) -> Vec<MsgLog> {
 }
 
 pub fn run() {
+    let context = tauri::generate_context!();
+    // Both bases: on Windows the webview's storage is apart from the app data.
+    for base in [dirs::data_dir(), dirs::data_local_dir()]
+        .into_iter()
+        .flatten()
+    {
+        migrate::adopt_old_dir(&base, &context.config().identifier);
+    }
     tauri::Builder::default()
         .setup(|app| {
             // `TRUNDLE_DATA` moves settings and downloads elsewhere.
             let (data_dir, export_dir) = match std::env::var_os("TRUNDLE_DATA") {
                 Some(dir) => (PathBuf::from(&dir), PathBuf::from(dir).join("exports")),
-                None => (app.path().app_data_dir()?, app.path().download_dir()?),
+                None => (
+                    migrate::data_dir(app.path().app_data_dir()?),
+                    app.path().download_dir()?,
+                ),
             };
             let state = AppState::new(data_dir, export_dir)?;
             tauri::async_runtime::spawn(run_loop(state.clone()));
@@ -1283,7 +1296,7 @@ pub fn run() {
             messages,
             strap_events
         ])
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("error while building tauri application")
         .run(|app, event| {
             // Closing the window must not leave the trainer holding a hill.

@@ -1,8 +1,7 @@
 #!/bin/sh
 # Build the app and add it to the Linux desktop: program, icon, menu entry and
 # desktop shortcut. Run again after pulling changes to update it.
-# Settings and map data stay in ~/.local/share/dev.psylsph.local-ride (the old name,
-# kept so nothing saved is lost).
+# Settings and map data stay in ~/.local/share/dev.psylsph.trundle.
 set -eu
 cd "$(dirname "$0")/.."
 

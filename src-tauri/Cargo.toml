@@ -26,6 +26,7 @@ ride-record.workspace = true
 ride-trainer.workspace = true
 ride-data.workspace = true
 tauri-plugin-opener = "2"
+dirs = "6"
 
 [dev-dependencies]
 tempfile.workspace = true
