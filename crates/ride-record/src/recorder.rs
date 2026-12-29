@@ -12,6 +12,7 @@ use crate::log::{Note, RideLog, Sample};
 enum Msg {
     Sample(Sample),
     Note(Note),
+    RouteM(f64),
     Finish,
 }
 
@@ -43,6 +44,11 @@ impl Recorder {
 
     pub fn note(&self, note: Note) {
         self.send(Msg::Note(note));
+    }
+
+    /// How much of the GPX route has been ridden.
+    pub fn route_m(&self, gone_m: f64) {
+        self.send(Msg::RouteM(gone_m));
     }
 
     fn send(&self, msg: Msg) {
@@ -78,6 +84,7 @@ fn run(
             match msg {
                 Msg::Sample(s) => wrote = wrote.and(log.append(&s)),
                 Msg::Note(n) => wrote = wrote.and(log.note(&n)),
+                Msg::RouteM(m) => wrote = wrote.and(log.route_m(m)),
                 Msg::Finish => return log.finish().map(Some),
             }
         }

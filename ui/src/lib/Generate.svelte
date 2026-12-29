@@ -1,0 +1,75 @@
+<script lang="ts">
+  // Pick a distance, terrain and shape, and get a route made up from home.
+  import type { RouteWish } from './types'
+
+  interface Props {
+    wish: RouteWish
+    busy: boolean
+    onGenerate: () => void
+  }
+
+  let { wish = $bindable(), busy, onGenerate }: Props = $props()
+
+  let km = $state(wish.metres / 1000)
+</script>
+
+<form
+  onsubmit={(e) => {
+    e.preventDefault()
+    wish = { ...wish, metres: km * 1000 }
+    onGenerate()
+  }}
+>
+  <span class="distance">
+    <input
+      type="number"
+      aria-label="Distance"
+      bind:value={km}
+      min="1"
+      max="300"
+      step="any"
+      required
+      disabled={busy}
+      data-testid="route-km"
+    />
+    km
+  </span>
+  <select aria-label="Terrain" bind:value={wish.terrain} disabled={busy} data-testid="terrain">
+    <option value="flat">Flat</option>
+    <option value="rolling">Rolling</option>
+    <option value="hilly">Hilly</option>
+  </select>
+  <select aria-label="Shape" bind:value={wish.shape} disabled={busy} data-testid="shape">
+    <option value="loop">Loop</option>
+    <option value="oneWay">One Way</option>
+  </select>
+  <button class="ghost" disabled={busy}>Generate Route</button>
+</form>
+
+<style>
+  /* Three in a row, or fewer where they would not fit. */
+  form {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    align-items: center;
+  }
+  .distance,
+  select {
+    flex: 1 1 6.3rem;
+    min-width: 0;
+  }
+  .distance {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+  }
+  form .distance input {
+    flex: 1;
+    width: auto;
+    min-width: 0;
+  }
+  button {
+    flex: 1 1 100%;
+  }
+</style>

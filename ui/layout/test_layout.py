@@ -45,7 +45,8 @@ window.__TAURI_INTERNALS__ = {
     ? { setup: { mass_kg: 95, radius_km: 10, home: { lat: 51, lon: -1, bearing_deg: 0 } },
         draft: null, has_area: true, feel_pct: 50, unfinished: [] }
     : { list_rides: [ride], ride_detail: ride, list_routes: ['Sunday Loop', 'A Rather Long Name for a Route Through Several Villages'],
-        add_route: { name: 'Loop', gpx: '', preview: route } }[cmd] ?? null,
+        make_routes: [1, 2].map(() => ({ name: '42 km Rolling Loop North West', gpx: '', preview: route })),
+        add_route: { name: 'Loop', preview: route } }[cmd] ?? null,
 };
 """
 
@@ -166,9 +167,10 @@ class Layout(unittest.TestCase):
         def check(page):
             self.check_controls(page)
             # The settings share one column: same left edge, same width.
-            selects = [c for c in page.controls() if c['tag'] == 'select']
+            made = ('terrain', 'shape')
+            selects = [c for c in page.controls() if c['tag'] == 'select' and c['id'] not in made]
             route = page.js("!!document.querySelector('[data-testid=test-route]')")
-            self.assertEqual(len(selects), 4 if route else 3)
+            self.assertEqual(len(selects), 5 if route else 4)
             self.assertEqual(len({round(c['left']) for c in selects}), 1)
             self.assertEqual(len({round(c['width']) for c in selects}), 1)
 
@@ -195,7 +197,11 @@ class Layout(unittest.TestCase):
 
     def test_route_preview(self):
         def check(page):
-            page.click('GPX Routes', '.routes li')
+            page.click('Generate Route', '.preview')
+            self.check_controls(page)
+            self.assert_shape(page)
+            page.click('Cancel', '.start')
+            page.click('Saved Routes', '.routes li')
             self.check_controls(page)
             page.js("(() => { const t = new DataTransfer();"
                     " t.items.add(new File(['<gpx/>'], 'loop.gpx'));"

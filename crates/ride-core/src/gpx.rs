@@ -3,6 +3,7 @@
 use quick_xml::Reader;
 use quick_xml::events::Event;
 
+use crate::area::AreaPack;
 use crate::graph::{Dir, Graph, SegmentId};
 use crate::nav;
 
@@ -225,7 +226,13 @@ fn turns(chain: &[&State]) -> Vec<(usize, f64)> {
     for w in chain.windows(2) {
         let (a, b) = (w[0], w[1]);
         if a.leg.0 == b.leg.0 && a.leg.1 != b.leg.1 && b.path.len() == 1 {
-            out.push((leg, a.at_m));
+            // The change of direction falls between two samples: the turn is
+            // at whichever is further along.
+            let turn = match a.leg.1 {
+                Dir::Forward => a.at_m.max(b.at_m),
+                Dir::Reverse => a.at_m.min(b.at_m),
+            };
+            out.push((leg, turn));
         }
         leg += b.path.len();
     }
@@ -249,28 +256,105 @@ impl Matched {
         };
         (from, to.max(from))
     }
+
+    /// Every rise along the way added up, metres.
+    pub fn climbing(&self, area: &AreaPack) -> f64 {
+        let (mut up, mut last) = (0.0, None::<f64>);
+        for (i, &(id, dir)) in self.legs.iter().enumerate() {
+            let (Some(road), Some(profile)) = (area.graph.segment(id), area.profile(id)) else {
+                continue;
+            };
+            let (from, to) = self.span(&area.graph, i);
+            let length = road.length_m();
+            let [a, b] = match dir {
+                Dir::Forward => [from, to],
+                Dir::Reverse => [length - to, length - from],
+            };
+            let mut heights: Vec<f64> = area.elev_at(id, a).into_iter().collect();
+            let mut at = 0.0;
+            for (k, w) in road.points.windows(2).enumerate() {
+                at += (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]);
+                if at > a && at < b {
+                    heights.extend(profile.elev_m.get(k + 1));
+                }
+            }
+            heights.extend(area.elev_at(id, b));
+            if dir == Dir::Reverse {
+                heights.reverse();
+            }
+            for h in heights {
+                up += last.map_or(0.0, |l| (h - l).max(0.0));
+                last = Some(h);
+            }
+        }
+        up
+    }
 }
 
 /// How far ahead along the route to look for the road just entered.
 const LOOK: usize = 8;
 
+/// Turning off with less than this left counts as having ridden the route: it
+/// ends just past a junction, and the rider went another way home.
+const NEARLY_M: f64 = 30.0;
+
 /// Progress along a matched route.
 #[derive(Clone, Debug)]
 pub struct Route {
     path: Matched,
+    /// The part of each leg used, along its travel, and the metres of route
+    /// before it.
+    spans: Vec<(f64, f64, f64)>,
+    total_m: f64,
     at: usize,
     on: bool,
     done: bool,
 }
 
 impl Route {
-    pub fn new(m: &Matched) -> Self {
+    pub fn new(m: &Matched, graph: &Graph) -> Self {
+        let mut total_m = 0.0;
+        let spans = (0..m.legs.len())
+            .map(|i| {
+                let (from, to) = m.span(graph, i);
+                let before = total_m;
+                total_m += to - from;
+                (from, to, before)
+            })
+            .collect();
         Self {
             path: m.clone(),
+            spans,
+            total_m,
             at: 0,
             on: true,
             done: false,
         }
+    }
+
+    /// Pick the route up part-way, on `leg` with `gone_m` of it already ridden:
+    /// after a crash, or on a map rebuilt under a ride in progress. A road the
+    /// route uses twice is taken as the pass nearest that distance.
+    pub fn resume(m: &Matched, graph: &Graph, leg: Leg, at_m: f64, gone_m: f64) -> Self {
+        let mut route = Self::new(m, graph);
+        let here = along(graph, leg, at_m);
+        let apart = |i: usize| (route.gone_on(i, here) - gone_m).abs();
+        let on = (0..m.legs.len())
+            .filter(|&i| m.legs[i] == leg)
+            .min_by(|&a, &b| apart(a).total_cmp(&apart(b)));
+        route.on = on.is_some();
+        route.at = on.unwrap_or_else(|| {
+            let started = route.spans.partition_point(|s| s.2 <= gone_m);
+            started.saturating_sub(1)
+        });
+        route.done = gone_m >= route.total_m - 1.0;
+        route
+    }
+
+    /// Metres of route ridden by a rider `here` along the travel of leg `i`.
+    fn gone_on(&self, i: usize, here: f64) -> f64 {
+        let (from, to, before) = self.spans[i];
+        before + here.clamp(from, to) - from
     }
 
     /// The rider is now on `leg`, `at_m` along its point order.
@@ -278,21 +362,31 @@ impl Route {
         if self.done {
             return;
         }
-        // Once off the route, any later part of it will do to rejoin.
-        let reach = if self.on { LOOK } else { self.path.legs.len() };
-        let found = self
-            .path
-            .legs
-            .iter()
-            .skip(self.at)
-            .take(reach)
-            .position(|&l| l == leg);
-        self.on = found.is_some();
-        if let Some(i) = found {
-            self.at += i;
-            self.done = self.at + 1 == self.path.legs.len()
-                && along(graph, leg, at_m) >= along(graph, leg, self.path.end_at_m) - 10.0;
+        let legs = &self.path.legs;
+        let ahead = |reach| {
+            let i = legs[self.at..].iter().take(reach).position(|&l| l == leg)?;
+            Some(self.at + i)
+        };
+        let found = if self.on {
+            ahead(LOOK)
+        } else {
+            // Off the route, any part will do to rejoin: ahead for choice, or
+            // else the last of what is behind.
+            ahead(legs.len()).or_else(|| legs[..self.at].iter().rposition(|&l| l == leg))
+        };
+        match found {
+            Some(i) => {
+                self.at = i;
+                self.done =
+                    i + 1 == legs.len() && along(graph, leg, at_m) >= self.spans[i].1 - 10.0;
+            }
+            None if self.on => {
+                let (from, to, before) = self.spans[self.at];
+                self.done = self.total_m - (before + to - from) < NEARLY_M;
+            }
+            None => {}
         }
+        self.on = found.is_some();
     }
 
     /// True once the rider on `leg` has reached the point where the route
@@ -344,25 +438,24 @@ impl Route {
             .find_map(|l| exits.iter().position(|e| e == l))
     }
 
+    pub fn done(&self) -> bool {
+        self.done
+    }
+
     pub fn status(&self, graph: &Graph, at_m: f64) -> RouteStatus {
-        let span = |i| self.path.span(graph, i);
-        let rest: f64 = (self.at..self.path.legs.len())
-            .map(|i| span(i).1 - span(i).0)
-            .sum();
-        // Off the route, count from the start of the leg last on.
-        let gone = if self.on {
-            (along(graph, self.path.legs[self.at], at_m) - span(self.at).0).max(0.0)
+        let gone_m = if self.done {
+            self.total_m
+        } else if self.on {
+            self.gone_on(self.at, along(graph, self.path.legs[self.at], at_m))
         } else {
-            0.0
+            // Off the route, count from the start of the leg last on.
+            self.spans[self.at].2
         };
         RouteStatus {
             on_route: self.on,
             done: self.done,
-            remaining_m: if self.done {
-                0.0
-            } else {
-                (rest - gone).max(0.0)
-            },
+            remaining_m: self.total_m - gone_m,
+            gone_m,
         }
     }
 }
@@ -372,6 +465,8 @@ pub struct RouteStatus {
     pub on_route: bool,
     pub done: bool,
     pub remaining_m: f64,
+    /// Metres of the route behind the rider.
+    pub gone_m: f64,
 }
 
 #[cfg(test)]
@@ -416,7 +511,7 @@ mod tests {
         assert!((m.start_at_m - 10.0).abs() < 1.0);
         assert_eq!(m.matched, 1.0);
 
-        let mut route = Route::new(&m);
+        let mut route = Route::new(&m, &g);
         let ways = [((1, Dir::Forward), None), ((2, Dir::Forward), None)];
         assert_eq!(route.pick((0, Dir::Forward), &ways), Some(1));
         assert!((route.status(&g, 10.0).remaining_m - 150.0).abs() < 2.0);
@@ -427,6 +522,39 @@ mod tests {
     }
 
     #[test]
+    fn a_route_is_picked_up_where_it_was_left() {
+        let g = cross();
+        // East along the first road, back again, then up the side road.
+        let track = [
+            [10.0, 0.0],
+            [70.0, 0.0],
+            [10.0, 0.0],
+            [98.0, 0.0],
+            [100.0, 60.0],
+        ];
+        let m = match_track(&g, &track).unwrap();
+        let west = (0, Dir::Forward);
+        assert_eq!(m.legs, [west, (0, Dir::Reverse), west, (2, Dir::Forward)]);
+        let total = Route::new(&m, &g).status(&g, 10.0).remaining_m;
+
+        // The same road twice: the distance ridden says which time this is.
+        for gone in [20.0, 60.0 + 60.0 + 20.0] {
+            let s = Route::resume(&m, &g, west, 30.0, gone).status(&g, 30.0);
+            assert!(s.on_route && !s.done);
+            assert!((s.gone_m - gone).abs() < 1.0, "{gone}: {s:?}");
+            assert!((s.gone_m + s.remaining_m - total).abs() < 0.01);
+        }
+        // Down a side road, it waits to be rejoined.
+        let mut off = Route::resume(&m, &g, (1, Dir::Forward), 5.0, 130.0);
+        assert!(!off.status(&g, 5.0).on_route);
+        off.follow(&g, (2, Dir::Forward), 10.0);
+        assert!(off.status(&g, 10.0).on_route);
+        // One already ridden to the end stays done.
+        let done = Route::resume(&m, &g, (1, Dir::Forward), 5.0, total);
+        assert!(done.status(&g, 5.0).done);
+    }
+
+    #[test]
     fn an_out_and_back_turns_round_in_the_road() {
         let track = [[10.0, 0.0], [70.0, 0.0], [15.0, 0.0]];
         let m = match_track(&cross(), &track).unwrap();
@@ -434,10 +562,59 @@ mod tests {
         assert_eq!(m.matched, 1.0);
         assert_eq!(m.turns, [(0, 70.0)]);
         let g = cross();
-        let route = Route::new(&m);
+        let route = Route::new(&m, &g);
         assert!((route.status(&g, 10.0).remaining_m - 115.0).abs() < 1.0);
         assert!(!route.turns_here(&g, (0, Dir::Forward), 60.0));
         assert!(route.turns_here(&g, (0, Dir::Forward), 71.0));
+    }
+
+    #[test]
+    fn a_rider_off_the_route_can_rejoin_any_part_of_it() {
+        let g = cross();
+        let path = Matched {
+            legs: vec![
+                (0, Dir::Forward),
+                (2, Dir::Forward),
+                (2, Dir::Reverse),
+                (1, Dir::Forward),
+            ],
+            start_at_m: 0.0,
+            end_at_m: 100.0,
+            turns: Vec::new(),
+            matched: 1.0,
+        };
+        let mut route = Route::new(&path, &g);
+        route.follow(&g, (2, Dir::Forward), 50.0);
+        // Back down the first road, the wrong way.
+        route.follow(&g, (0, Dir::Reverse), 50.0);
+        assert!(!route.status(&g, 50.0).on_route);
+        // Round again and along it the right way: earlier, but on the route.
+        route.follow(&g, (0, Dir::Forward), 50.0);
+        let s = route.status(&g, 50.0);
+        assert!(s.on_route && (s.gone_m - 50.0).abs() < 0.01, "{s:?}");
+        // Skipping a piece is fine too.
+        route.follow(&g, (0, Dir::Reverse), 50.0);
+        route.follow(&g, (1, Dir::Forward), 10.0);
+        assert!((route.status(&g, 10.0).gone_m - 310.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn turning_off_at_the_last_junction_finishes_the_route() {
+        let g = cross();
+        for (end_at_m, done) in [(20.0, true), (90.0, false)] {
+            let path = Matched {
+                legs: vec![(0, Dir::Forward), (2, Dir::Forward)],
+                start_at_m: 0.0,
+                end_at_m,
+                turns: Vec::new(),
+                matched: 1.0,
+            };
+            let mut route = Route::new(&path, &g);
+            route.follow(&g, (1, Dir::Forward), 5.0);
+            let s = route.status(&g, 5.0);
+            assert_eq!((s.done, s.on_route), (done, false));
+            assert_eq!(s.remaining_m == 0.0, done);
+        }
     }
 
     #[test]

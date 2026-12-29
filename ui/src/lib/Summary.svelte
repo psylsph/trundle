@@ -5,7 +5,15 @@
   import RouteShape from './RouteShape.svelte'
   import type { RideDetail } from './types'
 
-  let { file, onClose }: { file: string; onClose: () => void } = $props()
+  interface Props {
+    file: string
+    /** A ride is being started. */
+    starting?: boolean
+    /** Ride it again, against this one. */
+    onRace: (file: string) => void
+    onClose: () => void
+  }
+  let { file, starting = false, onRace, onClose }: Props = $props()
 
   let ride = $state<RideDetail | null>(null)
   let trim = $state(true)
@@ -89,8 +97,16 @@
         </button>
       {/if}
     {/if}
+    <button
+      class="ghost"
+      onclick={() => onRace(file)}
+      disabled={starting || !ride}
+      title="Ride the same roads against the ghost of this ride"
+    >
+      {starting ? 'Loading…' : 'Race This Ride'}
+    </button>
     <button class="ghost" onclick={save} disabled={busy || !ride}>Export FIT</button>
-    <button onclick={onClose}>Done</button>
+    <button onclick={onClose} disabled={starting}>Done</button>
   </div>
 </section>
 

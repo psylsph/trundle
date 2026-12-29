@@ -1,9 +1,17 @@
 <script lang="ts">
   // The ride screen (build plan §9): map, the three big figures, elevation
   // ahead, junction choices, keyboard map and debug panel.
-  import { onMount } from 'svelte'
   import { convertFileSrc } from '@tauri-apps/api/core'
-  import { demTiles, fetchMessages, fetchStrapEvents, mapOverlays, rideCommand, teleportAt } from './bridge'
+  import {
+    demTiles,
+    fetchMessages,
+    fetchStrapEvents,
+    homeLine,
+    mapOverlays,
+    rideCommand,
+    teleportAt,
+  } from './bridge'
+  import Company from './Company.svelte'
   import DebugPanel from './DebugPanel.svelte'
   import { gradeColour, gradeInk } from './elevation'
   import ElevationStrip from './ElevationStrip.svelte'
@@ -19,6 +27,8 @@
     info: TrainerInfo
     geojson: unknown
     onFinish: () => void
+    /** The map now reaches further: fetch it again. */
+    onMapGrown: () => void
     /** The GPX route being followed. */
     route?: RoutePreview | null
     /** Seconds of power to average on screen; 0 is off. */
@@ -27,7 +37,7 @@
 
   const OVERLAY_RETRY_MS = 60_000
 
-  let { frame, info, geojson, onFinish, route = null, powerWindow }: Props = $props()
+  let { frame, info, geojson, onFinish, onMapGrown, route = null, powerWindow }: Props = $props()
 
   let watts = $state(0)
   let average = $derived(rollingAverage(powerWindow))
@@ -43,36 +53,56 @@
   /** Drawn once for each map, which can take a while on the first ride. */
   let hills = $state<'drawing' | 'ready' | 'failed'>('drawing')
   let slow = $state(false)
-  let view = $state<'2d' | '3d' | 'fp'>('3d')
   let overlaysGeo = $state.raw<{ features: unknown[] } | null>(null)
   let sceneryProblem = $state<string | null>(null)
-  let progress = $derived(frame?.snap.route ?? null)
+  const VIEWS = ['2d', '3d', 'fp'] as const
+  let view = $state<(typeof VIEWS)[number]>('3d')
+  // The way home comes before the GPX route while being taken there.
+  let home = $derived(frame?.snap.home ?? null)
+  let progress = $derived(home ?? frame?.snap.route ?? null)
+  let wayHome = $state.raw<RoutePreview | null>(null)
+  let homeVersion = $derived(frame?.home_version ?? 0)
+  $effect(() => {
+    if (!homeVersion) return
+    homeLine()
+      .then((line) => {
+        wayHome = line
+      })
+      .catch(() => {})
+  })
   let grade = $derived(frame?.snap.gradient_ahead ?? 0)
 
-  // Terrain and 3D overlays (§8 Stage B), fetched once; without them the
-  // map simply stays flat.
-  onMount(() => {
+  // Terrain and 3D overlays (§8 Stage B), fetched at the start and whenever the
+  // map grows; without them it simply stays flat.
+  let version = $derived(frame?.map_version ?? 0)
+  $effect(() => {
+    if (version) onMapGrown()
+    let over = false
     demTiles()
       .then((d) => {
+        if (over) return
         dem = { url: convertFileSrc(d.tiles_dir), maxZoom: d.max_zoom }
         hills = 'ready'
       })
       .catch(() => {
-        hills = 'failed'
+        // The hills of the smaller map are still there after it grows.
+        if (!over && !dem) hills = 'failed'
       })
     const wait = window.setTimeout(() => (slow = true), 1500)
     // Show what is saved at once, then fetch the rest, however long the map
     // service is out.
     let timer: number | undefined
-    let over = false
     async function loadOverlays(download: boolean) {
       let missing = 1
       try {
         const o = await mapOverlays(download)
+        if (over) return
         missing = o.missing
         sceneryProblem = missing > 0 ? o.problem : null
         const have = overlaysGeo?.features.length ?? 0
-        if (o.geojson.features.length !== have) overlaysGeo = o.geojson
+        const now = o.geojson.features.length
+        // Part of a map that has just grown is less than what is on show.
+        if (now > have || (missing === 0 && now !== have)) overlaysGeo = o.geojson
       } catch (e) {
         sceneryProblem = String(e)
       }
@@ -92,7 +122,11 @@
   }
 
   function send(cmd: RideCmd) {
-    rideCommand(cmd).catch(report)
+    rideCommand(cmd)
+      .then(() => {
+        err = null
+      })
+      .catch(report)
   }
 
   function onKey(ev: KeyboardEvent) {
@@ -111,7 +145,8 @@
       ev.preventDefault()
     } else if (cmd) {
       ev.preventDefault()
-      send(cmd)
+      if (cmd.kind === 'camera') view = VIEWS[(VIEWS.indexOf(view) + 1) % VIEWS.length]
+      else send(cmd)
     }
   }
 
@@ -167,7 +202,7 @@
     </div>
     {#if progress}
       <div data-testid="route-status">
-        <dt>{progress.done || progress.on_route ? 'Route Left' : 'Off Route'}</dt>
+        <dt>{home ? 'To Home' : progress.done || progress.on_route ? 'Route Left' : 'Off Route'}</dt>
         <dd>{progress.done ? 'Done' : formatDistance(progress.remaining_m)}</dd>
       </div>
     {/if}
@@ -222,8 +257,17 @@
 {/if}
 {#if frame?.end_of_map}
   <div class="banner" data-testid="end-of-map">
-    The road ahead leaves the downloaded map.
+    {frame.map_loading
+      ? 'The road ahead is still downloading.'
+      : 'The road ahead leaves the downloaded map.'}
     <button onclick={() => send({ kind: 'uturn' })}>U-Turn (U)</button>
+  </div>
+{/if}
+{#if home?.done}
+  <div class="banner good" data-testid="home-banner">
+    You are home.
+    <button onclick={onFinish}>Finish the Ride</button>
+    <button class="ghost" onclick={() => send({ kind: 'goHome' })}>Keep Riding</button>
   </div>
 {/if}
 {#if frame?.record_problem}
@@ -257,19 +301,27 @@
     {dem}
     mode={view}
     overlays={overlaysGeo}
-    {route}
-    remaining={frame?.snap.route?.remaining_m ?? 0}
+    route={home ? wayHome : route}
+    remaining={progress?.remaining_m ?? 0}
+    company={frame?.company ?? []}
     onPick={(lon, lat) => {
       if (debugOpen) teleportAt(lon, lat).catch(report)
     }}
   />
-  <button
-    class="uturn"
-    onclick={() => send({ kind: 'uturn' })}
-    data-testid="uturn"
-    title="Turn Round (U)"
-    >⟲ U-Turn</button
-  >
+  {#if frame?.company.length}<Company company={frame.company} />{/if}
+  <div class="ways">
+    {#if !home?.done}
+      <button
+        onclick={() => send({ kind: 'goHome' })}
+        data-testid="go-home"
+        title={home ? 'Choose Your Own Way Again (H)' : 'Follow the Shortest Way Home (H)'}
+        >{home ? '✕ Stop Going Home' : '⌂ Take Me Home'}</button
+      >
+    {/if}
+    <button onclick={() => send({ kind: 'uturn' })} data-testid="uturn" title="Turn Round (U)"
+      >⟲ U-Turn</button
+    >
+  </div>
   {#if frame?.snap.junction}
     <JunctionPanel
       junction={frame.snap.junction}
@@ -357,10 +409,22 @@
     flex: 1;
     min-height: 12rem;
   }
-  .ride :global(button.uturn) {
+  .banner.good {
+    background: var(--sign-green);
+  }
+  .banner.good button {
+    border-color: #fff;
+  }
+  .ways {
     position: absolute;
     right: 0.6rem;
     bottom: 0.6rem;
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0.5rem;
+  }
+  .ride .ways button {
     padding: 0.6rem 1rem;
     font-size: 1.1rem;
     color: var(--ink);

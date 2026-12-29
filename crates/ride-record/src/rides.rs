@@ -40,6 +40,8 @@ pub struct Summary {
     pub average_power_w: f64,
     /// Over the time a heart rate monitor was giving readings.
     pub average_heart_rate_bpm: Option<f64>,
+    /// The saved GPX route followed, by name.
+    pub route: Option<String>,
 }
 
 impl Summary {
@@ -57,6 +59,7 @@ impl Summary {
             climbing_m: climbing_m(&ride.samples),
             average_power_w: ride.samples.iter().map(|s| s.power_w).sum::<f64>() / n,
             average_heart_rate_bpm: heart_rate(&ride.samples).map(|(mean, _)| mean),
+            route: ride.header.route.clone(),
         }
     }
 

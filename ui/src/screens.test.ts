@@ -3,6 +3,8 @@ import { fireEvent, render } from '@testing-library/svelte'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import App from './App.svelte'
+import type { RideOptions } from './lib/bridge'
+import type { RouteWish } from './lib/types'
 
 vi.mock('./lib/bridge', async (original) => ({
   ...(await original<typeof import('./lib/bridge')>()),
@@ -13,24 +15,36 @@ vi.mock('./lib/bridge', async (original) => ({
     feel_pct: 50,
     unfinished: [],
   }),
-  connect: async (options: { gpx: string | null }) => {
-    ridden.push(options.gpx)
-    throw 'no trainer here'
+  connect: async (options: RideOptions) => {
+    asked.push(options)
+    throw new Error('no trainer in tests')
   },
   listRides: async () => [ride],
   rideDetail: async () => detail,
   listRoutes: async () => [...saved],
-  addRoute: async (file: string, gpx: string) => {
+  addRoute: async (file: string) => {
     const name = file.replace('.gpx', '')
     saved.push(name)
-    return { name, gpx, preview }
+    return { name, preview }
   },
-  openRoute: async (name: string) => ({ name, gpx: `<gpx>${name}</gpx>`, preview }),
+  makeRoutes: async (wish: RouteWish) => {
+    wishes.push(wish)
+    if (wish.metres > 100_000) throw new Error('No route')
+    const km = wish.metres / 1000
+    return ['North', 'South'].map((n) => ({
+      name: `${km} km ${wish.terrain} ${n} ${wishes.length}`,
+      gpx: n,
+      preview,
+    }))
+  },
+  openRoute: async (name: string) => ({ name, preview }),
   deleteRoute: async (name: string) => {
     saved.splice(saved.indexOf(name), 1)
   },
 }))
 
+const asked = vi.hoisted((): RideOptions[] => [])
+const wishes = vi.hoisted((): RouteWish[] => [])
 const ride = vi.hoisted(() => ({
   file: '1.ride',
   started_unix_ms: 0,
@@ -42,6 +56,7 @@ const ride = vi.hoisted(() => ({
   climbing_m: 250,
   average_power_w: 170,
   average_heart_rate_bpm: 140,
+  route: null as string | null,
 }))
 const detail = vi.hoisted(() => ({
   ...ride,
@@ -62,7 +77,6 @@ const detail = vi.hoisted(() => ({
 
 const saved = vi.hoisted((): string[] => [])
 /** The route of each ride asked for. */
-const ridden = vi.hoisted((): (string | null)[] => [])
 const preview = vi.hoisted(() => ({
   distance_m: 12_345,
   climbing_m: 210,
@@ -109,7 +123,7 @@ async function setup() {
 beforeEach(() => {
   localStorage.clear()
   saved.length = 0
-  ridden.length = 0
+  asked.length = 0
 })
 
 describe('labels', () => {
@@ -165,22 +179,22 @@ describe('the ride button', () => {
     const screen = await start()
     expect(screen.queryByTestId('test-route')).toBeNull()
     await fireEvent.click(screen.getByText('Ride from Home'))
-    await screen.findByText('no trainer here')
-    expect(ridden).toEqual([null])
+    await screen.findByText('Error: no trainer in tests')
+    expect(asked.map((a) => a.route)).toEqual([undefined])
   })
 
   it('follows a saved route in test mode, and keeps to it when another is added', async () => {
     saved.push('Hills')
     let screen = await start()
     await fireEvent.click(await screen.findByText('Ride the Route'))
-    await screen.findByText('no trainer here')
+    await screen.findByText('Error: no trainer in tests')
     screen.unmount()
 
     saved.unshift('Newer')
     screen = await start()
     await fireEvent.click(await screen.findByText('Ride the Route'))
-    await screen.findByText('no trainer here')
-    expect(ridden).toEqual(['<gpx>Hills</gpx>', '<gpx>Hills</gpx>'])
+    await screen.findByText('Error: no trainer in tests')
+    expect(asked.map((a) => a.route)).toEqual(['Hills', 'Hills'])
   })
 
   it('starts from home on the KICKR, or when no route is chosen', async () => {
@@ -199,15 +213,33 @@ describe('the ride button', () => {
     await choose(screen.getByTestId('trainer'), 'kickr')
     expect(screen.queryByTestId('test-route')).toBeNull()
     await fireEvent.click(screen.getByText('Ride from Home'))
-    await screen.findByText('no trainer here')
-    expect(ridden).toEqual([null])
+    await screen.findByText('Error: no trainer in tests')
+    expect(asked.map((a) => a.route)).toEqual([undefined])
   })
 })
 
-describe('GPX routes', () => {
+describe('company', () => {
+  it('races a past ride with the friends chosen, and says why if it cannot', async () => {
+    const screen = await start()
+    await fireEvent.change(screen.getByTestId('friends'), { target: { value: 'all' } })
+    await fireEvent.click(screen.getByText('Past Rides'))
+    await fireEvent.click(await screen.findByText('View'))
+    await screen.findByText('Top Power')
+    await fireEvent.click(screen.getByText('Race This Ride'))
+    expect((await screen.findByTestId('connect-error')).textContent).toContain('no trainer')
+    expect(asked.at(-1)).toMatchObject({
+      ghost: '1.ride',
+      friends: ['easy', 'steady', 'brisk'],
+      demo: false,
+      resume: null,
+    })
+  })
+})
+
+describe('routes', () => {
   it('are previewed when added, kept for later, and deleted only when confirmed', async () => {
     const screen = await start()
-    await fireEvent.click(screen.getByText('GPX Routes'))
+    await fireEvent.click(screen.getByText('Saved Routes'))
     const file = new File(['<gpx/>'], 'Loop.gpx')
     // jsdom's File has no `text`.
     file.text = async () => '<gpx/>'
@@ -230,5 +262,41 @@ describe('GPX routes', () => {
     await fireEvent.click(screen.getByText('Delete for Good'))
     await screen.findByText(/No saved routes yet/)
     expect(saved).toEqual([])
+  })
+
+  it('are generated to order, looked through, and saved or ridden', async () => {
+    const screen = await start()
+    const km = screen.getByTestId('route-km')
+    await fireEvent.input(km, { target: { value: '200' } })
+    await fireEvent.click(screen.getByText('Generate Route'))
+    expect((await screen.findByTestId('connect-error')).textContent).toContain('No route')
+    await fireEvent.input(km, { target: { value: '30' } })
+    await fireEvent.change(screen.getByTestId('terrain'), { target: { value: 'hilly' } })
+    await fireEvent.change(screen.getByTestId('shape'), { target: { value: 'oneWay' } })
+    await fireEvent.click(screen.getByText('Generate Route'))
+    await screen.findByText('30 km hilly North 2')
+    expect(wishes[1]).toMatchObject({ metres: 30_000, terrain: 'hilly', shape: 'oneWay' })
+    expect(wishes[1].seed).not.toBe(wishes[0].seed)
+    expect(labels(screen.container).filter((l) => lowerCased(l).length)).toEqual([])
+
+    // The next one, and after the last, new ones.
+    await fireEvent.click(screen.getByText('Show Another'))
+    await screen.findByText('30 km hilly South 2')
+    await fireEvent.click(screen.getByText('Show Another'))
+    await screen.findByText('30 km hilly North 3')
+    expect(wishes[2].seed).not.toBe(wishes[1].seed)
+    // Only looking keeps nothing.
+    expect(saved).toEqual([])
+
+    await fireEvent.click(screen.getByText('Save for Later'))
+    await screen.findByText('30 km hilly North 3')
+    expect(saved).toEqual(['30 km hilly North 3'])
+    await fireEvent.click(screen.getByText('Back'))
+
+    await fireEvent.click(screen.getByText('Generate Route'))
+    await fireEvent.click(await screen.findByText('Ride This Route'))
+    expect((await screen.findByTestId('connect-error')).textContent).toContain('no trainer')
+    expect(asked.at(-1)).toMatchObject({ route: '30 km hilly North 4' })
+    saved.length = 0
   })
 })

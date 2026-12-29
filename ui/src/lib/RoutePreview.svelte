@@ -1,5 +1,5 @@
 <script lang="ts">
-  // A GPX route fitted to the roads, to check before riding it.
+  // A route on the roads, to check before riding it.
   import { formatDistance } from './format'
   import RouteShape from './RouteShape.svelte'
   import type { RoutePreview } from './types'
@@ -10,9 +10,12 @@
     busy: boolean
     onRide: () => void
     onCancel: () => void
+    /** For routes just made up: keep it without riding, or see the next. */
+    onSave?: () => void
+    onAnother?: () => void
   }
 
-  let { name, route, busy, onRide, onCancel }: Props = $props()
+  let { name, route, busy, onRide, onCancel, onSave, onAnother }: Props = $props()
 </script>
 
 <section class="preview">
@@ -33,6 +36,12 @@
   </p>
   <div class="actions">
     <button class="ghost" onclick={onCancel} disabled={busy}>Cancel</button>
+    {#if onAnother}
+      <button class="ghost" onclick={onAnother} disabled={busy}>Show Another</button>
+    {/if}
+    {#if onSave}
+      <button class="ghost" onclick={onSave} disabled={busy}>Save for Later</button>
+    {/if}
     <button onclick={onRide} disabled={busy}>{busy ? 'Loading…' : 'Ride This Route'}</button>
   </div>
 </section>
@@ -60,6 +69,7 @@
   .actions {
     display: flex;
     justify-content: flex-end;
+    flex-wrap: wrap;
     gap: 0.6rem;
   }
 </style>

@@ -12,13 +12,21 @@
 //! - `nav` — junction lookahead, exit ranking, selection lock, U-turns ✅
 //! - `engine` — the 20 Hz fixed step, `RideConfig`, `RideAction`, `Snapshot` ✅
 //! - `gpx` — parse, match to the roads, follow ✅
+//! - `path` — the cheapest way along the roads between two places ✅
+//! - `home` — the shortest way back by road ✅
+//! - `generate` — makes up a route: how far, how hilly, a loop or one way ✅
 //! - `area` — `AreaPack` load/save ✅
+//! - `company` — riding friends and the ghost of an earlier ride ✅
 //! - `config` — rider settings, gradient-feel settings, units ✅
 
 pub mod area;
+pub mod company;
 pub mod config;
 pub mod engine;
+pub mod generate;
 pub mod gpx;
 pub mod graph;
+pub mod home;
 pub mod nav;
+pub mod path;
 pub mod physics;

@@ -15,6 +15,7 @@ describe('describeRide', () => {
       climbing_m: 119.6,
       average_power_w: 181.7,
       average_heart_rate_bpm: null,
+      route: null,
     }
     expect(describeRide(ride)).toBe('12.34 km in 41:05, 120 m climbed, 182 W average')
     expect(describeRide({ ...ride, average_heart_rate_bpm: 141.6 })).toBe(

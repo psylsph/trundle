@@ -17,19 +17,17 @@
 //! - `source` — the [`source::Source`] trait (`roads(bbox)`, `elevation(bbox)`),
 //!   shared [`source::RoadWay`] / [`source::ElevationRaster`] types and the
 //!   [`source::RoadFilter`] policy (applied at graph-build time, not in sources)
-//! - `tiles` — the 5 km BNG tile grid, [`tiles::Bbox`], and the prefetch
-//!   decisions (`near_edge`, `tiles_to_prefetch`)
+//! - `tiles` — the 5 km BNG tile grid and [`tiles::Bbox`]
 //! - `overpass` — [`overpass::OverpassSource`]: all `highway` ways in a box
 //! - `ealidar` — [`ealidar::EaLidarSource`]: England 1 m DTM via GeoServer WCS
 //! - `cache` — [`cache::AreaCache`] (permanent `cache/areas/<tile-id>/` + SQLite
-//!   DTM catalogue) and [`cache::CachedSource`] (cache wrapper, manual refresh,
-//!   background edge prefetch)
+//!   DTM catalogue) and [`cache::CachedSource`] (cache wrapper, manual refresh)
 //! - `fixture` — [`fixture::FixtureSource`] for tests (no network)
 //!
 //! Task 7 adds the graph build and the full elevation pipeline on top.
 //!
 //! Task 8 adds what first run needs: `loader` (which blocks to download,
-//! build and save the area, snap home), `geocode` (postcode search) and
+//! build and save the area, grow it near the edge, snap home), `geocode` (postcode search) and
 //! `store` (settings in SQLite).
 
 pub mod bridges;

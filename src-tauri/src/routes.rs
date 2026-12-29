@@ -7,6 +7,7 @@ use std::time::SystemTime;
 use serde::Serialize;
 
 use ride_core::area::AreaPack;
+use ride_core::generate::{self, Shape, Terrain, Wish};
 use ride_core::gpx::{self, Matched};
 use ride_core::graph::Dir;
 use ride_data::coords::{bng_to_wgs84, wgs84_to_bng};
@@ -16,7 +17,7 @@ use ride_record::rides::Summary;
 /// As fine as the roads themselves, so the trail stays on them round bends.
 const STEP_M: f64 = 5.0;
 
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 pub struct RoutePreview {
     pub distance_m: f64,
     pub climbing_m: f64,
@@ -43,6 +44,13 @@ pub struct RideDetail {
 /// A saved route opened again.
 #[derive(Debug, Serialize)]
 pub struct OpenRoute {
+    pub name: String,
+    pub preview: RoutePreview,
+}
+
+/// A route made up for the rider, not saved yet.
+#[derive(Debug, Serialize)]
+pub struct MadeRoute {
     pub name: String,
     pub gpx: String,
     pub preview: RoutePreview,
@@ -122,14 +130,25 @@ fn lonlat([e, n]: [f64; 2]) -> Option<[f64; 2]> {
     bng_to_wgs84(e, n).ok().map(|(lat, lon)| [lon, lat])
 }
 
-/// Fit a GPX file to the area's roads.
-pub fn plan(area: &AreaPack, xml: &str) -> Result<Matched, String> {
-    let track = gpx::parse(xml)?
+/// The points of a GPX file in BNG metres.
+pub fn track(xml: &str) -> Result<Vec<[f64; 2]>, String> {
+    gpx::parse(xml)?
         .into_iter()
         .map(|[lat, lon]| wgs84_to_bng(lat, lon).map(|(e, n)| [e, n]))
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|e| e.to_string())?;
-    gpx::match_track(&area.graph, &track)
+        .collect::<Result<_, _>>()
+        .map_err(|e| e.to_string())
+}
+
+/// The points of a saved route.
+pub fn read(dir: &Path, name: &str) -> Result<Vec<[f64; 2]>, String> {
+    track(&std::fs::read_to_string(find(dir, name)?).map_err(|e| e.to_string())?)
+}
+
+/// Fit a track to the area's roads.
+pub fn fit(area: &AreaPack, track: &[[f64; 2]]) -> Result<(Matched, RoutePreview), String> {
+    let m = gpx::match_track(&area.graph, track)?;
+    let preview = preview(area, &m);
+    Ok((m, preview))
 }
 
 /// The route as it will be ridden, with our heights, never the file's.
@@ -170,6 +189,63 @@ pub fn preview(area: &AreaPack, m: &Matched) -> RoutePreview {
         line,
         profile,
     }
+}
+
+/// Routes from home that suit `wish`, best first.
+pub fn make(area: &AreaPack, wish: Wish) -> Vec<MadeRoute> {
+    let Some(home) = &area.home else {
+        return Vec::new();
+    };
+    generate::generate(area, home.segment, home.at_m, wish)
+        .into_iter()
+        .map(|route| {
+            let preview = preview(area, &route.way);
+            let km = (preview.distance_m / 1000.0).round();
+            let terrain = match wish.terrain {
+                Terrain::Flat => "Flat",
+                Terrain::Rolling => "Rolling",
+                Terrain::Hilly => "Hilly",
+            };
+            let shape = match wish.shape {
+                Shape::Loop => "Loop",
+                Shape::OneWay => "One Way",
+            };
+            let way = towards(crate::compass(route.heading));
+            let name = format!("{km} km {terrain} {shape} {way}");
+            MadeRoute {
+                gpx: to_gpx(&name, &preview.line),
+                name,
+                preview,
+            }
+        })
+        .collect()
+}
+
+fn towards(bearing_deg: f64) -> &'static str {
+    const NAMES: [&str; 8] = [
+        "North",
+        "North East",
+        "East",
+        "South East",
+        "South",
+        "South West",
+        "West",
+        "North West",
+    ];
+    NAMES[(bearing_deg / 45.0).round().rem_euclid(8.0) as usize]
+}
+
+/// `name` is ours, so it needs no escaping.
+fn to_gpx(name: &str, line: &[[f64; 2]]) -> String {
+    let points: String = line
+        .iter()
+        .map(|[lon, lat]| format!("<trkpt lat=\"{lat:.7}\" lon=\"{lon:.7}\"/>\n"))
+        .collect();
+    format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+         <gpx version=\"1.1\" creator=\"Trundle\" xmlns=\"http://www.topografix.com/GPX/1/1\">\n\
+         <trk><name>{name}</name><trkseg>\n{points}</trkseg></trk></gpx>\n"
+    )
 }
 
 pub fn detail(summary: Summary, ride: &Ride) -> RideDetail {
@@ -233,6 +309,37 @@ mod tests {
     }
 
     #[test]
+    fn a_route_made_up_comes_back_the_same_from_its_file() {
+        let mut area = crate::demo_area().unwrap();
+        let start = area.graph.segment(0).unwrap().point_at(20.0).0;
+        area.home = Some(ride_core::area::Home {
+            position: start,
+            segment: 0,
+            at_m: 20.0,
+        });
+        let made = (4..12).flat_map(|h| {
+            let wish = Wish {
+                metres: f64::from(h) * 250.0,
+                terrain: Terrain::Rolling,
+                shape: Shape::Loop,
+                seed: 1,
+            };
+            make(&area, wish)
+        });
+        let mut found = 0;
+        for route in made {
+            found += 1;
+            assert!(route.name.contains(" km Rolling Loop "));
+            let (_, again) = fit(&area, &track(&route.gpx).unwrap()).unwrap();
+            assert!((again.distance_m - route.preview.distance_m).abs() < 30.0);
+            assert!(again.matched_pct > 99.0);
+        }
+        assert!(found > 0);
+        assert_eq!(towards(350.0), "North");
+        assert_eq!(towards(230.0), "South West");
+    }
+
+    #[test]
     fn a_gpx_over_the_village_is_fitted_and_measured() {
         let area = crate::demo_area().unwrap();
         let road = area.graph.segment(0).unwrap();
@@ -243,7 +350,7 @@ mod tests {
             .map(|[lon, lat]| format!("<trkpt lat=\"{lat}\" lon=\"{lon}\"/>"))
             .collect();
         let gpx = format!("<gpx><trk><trkseg>{points}</trkseg></trk></gpx>");
-        let route = preview(&area, &plan(&area, &gpx).unwrap());
+        let (_, route) = fit(&area, &track(&gpx).unwrap()).unwrap();
         assert!((route.distance_m - road.length_m()).abs() < 20.0);
         assert!(route.matched_pct > 99.0);
         assert!(route.line.len() > 2 && !route.profile.is_empty());

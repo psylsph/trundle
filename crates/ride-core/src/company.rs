@@ -1,0 +1,596 @@
+//! `company` — who else is on the road: riding friends who keep you company,
+//! and the ghost of an earlier ride. Pure and deterministic, like the engine;
+//! the engine does not know either of them exists.
+
+use serde::{Deserialize, Serialize};
+
+use crate::config::RiderParams;
+use crate::engine::{Engine, Snapshot};
+use crate::gpx::{Matched, Route};
+use crate::graph::Graph;
+use crate::physics;
+
+/// One other rider, as the screens draw them.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Companion {
+    pub name: String,
+    pub ghost: bool,
+    /// BNG metres.
+    pub position: [f64; 2],
+    /// Radians, CCW from east.
+    pub heading: f64,
+    /// Metres ahead of the rider; behind is negative.
+    pub ahead_m: f64,
+    /// Ghosts: seconds the rider is ahead; behind is negative.
+    pub lead_s: Option<f64>,
+    /// Ghosts: the rider has finished, and `lead_s` is the result.
+    pub finished: bool,
+    /// What they are saying just now.
+    pub says: Option<String>,
+}
+
+/// A friend further off than this eases up, or digs in, to stay together.
+const CLOSE_M: f64 = 20.0;
+/// By this far they are doing so for all they are worth.
+const FAR_M: f64 = 80.0;
+/// They never let the gap grow beyond this.
+const TETHER_M: f64 = 150.0;
+/// How long a remark stays up, and the least time between two.
+const SAY_S: f64 = 6.0;
+const QUIET_S: f64 = 25.0;
+/// A climb is worth a remark from this gradient, and over below the second.
+const CLIMB_PCT: f64 = 4.0;
+const CREST_PCT: f64 = 1.0;
+
+/// Who can be asked along.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Pace {
+    Easy,
+    Steady,
+    Brisk,
+}
+
+/// What prompts a friend to speak.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Cue {
+    Start,
+    Climb,
+    Crest,
+    Junction,
+    Dropped,
+    Waiting,
+    Distance,
+}
+
+impl Pace {
+    pub fn name(self) -> &'static str {
+        match self {
+            Pace::Easy => "Robin",
+            Pace::Steady => "Alex",
+            Pace::Brisk => "Jo",
+        }
+    }
+
+    pub fn power_w(self) -> f64 {
+        match self {
+            Pace::Easy => 120.0,
+            Pace::Steady => 170.0,
+            Pace::Brisk => 220.0,
+        }
+    }
+
+    fn lines(self, cue: Cue) -> &'static [&'static str] {
+        use Cue::*;
+        use Pace::*;
+        match (self, cue) {
+            (Easy, Start) => &["No rush today. Let's enjoy it."],
+            (Steady, Start) => &["Ready when you are. Nice and even."],
+            (Brisk, Start) => &["Right, let's get the legs going."],
+            (Easy, Climb) => &[
+                "Here's a hill. Little gear, no heroics.",
+                "Up we go, gently.",
+            ],
+            (Steady, Climb) => &[
+                "Climb coming. Settle in and hold it.",
+                "Steady up this one.",
+            ],
+            (Brisk, Climb) => &["Hill! See you at the top.", "Come on, up and over."],
+            (Easy, Crest) => &[
+                "That's the top. Well ridden.",
+                "Lovely. Get your breath back.",
+            ],
+            (Steady, Crest) => &["Over the top. Keep it rolling.", "Good climb, that."],
+            (Brisk, Crest) => &["Top! Don't stop now.", "Over it. Big gear."],
+            (Easy, Junction) => &["Which way? I'm easy.", "You pick, I'll follow."],
+            (Steady, Junction) => &["Junction coming up. Your call.", "Which way do you fancy?"],
+            (Brisk, Junction) => &["Quick, which way?", "Your turn to choose."],
+            (Easy, Dropped) => &["Go on, I'll catch you up!", "You're flying. Wait for me!"],
+            (Steady, Dropped) => &["You've got a gap. I'm coming.", "Ease up a touch?"],
+            (Brisk, Dropped) => &["Oh, it's like that, is it?", "Hang on, I'm chasing!"],
+            (Easy, Waiting) => &["I'll sit up for you.", "Take your time."],
+            (Steady, Waiting) => &["Easing off. Come across to me.", "No hurry, I'll wait."],
+            (Brisk, Waiting) => &["Come on, slowcoach!", "I'll soft-pedal till you're on."],
+            (Easy, Distance) => &[
+                "That's another five. How are the legs?",
+                "Time for a drink.",
+            ],
+            (Steady, Distance) => &["Five more done. Good pace.", "Remember to drink."],
+            (Brisk, Distance) => &["Five more in the bag!", "Drink, then we go again."],
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+struct Friend {
+    pace: Pace,
+    v: f64,
+    ahead_m: f64,
+    /// Remarks made, to work through the lines in turn.
+    said: usize,
+}
+
+impl Friend {
+    /// Watts just now: their own pace, bent to stay with the rider.
+    fn power_w(&self) -> f64 {
+        let apart = ((self.ahead_m.abs() - CLOSE_M) / (FAR_M - CLOSE_M)).clamp(0.0, 1.0);
+        let effort = if self.ahead_m > 0.0 {
+            1.0 - 0.8 * apart
+        } else {
+            1.0 + 0.6 * apart
+        };
+        self.pace.power_w() * effort
+    }
+}
+
+/// Friends riding along. They go wherever the rider goes, so all each needs is
+/// how far ahead they are; the ground under them comes from the engine.
+#[derive(Clone, Debug)]
+pub struct Friends {
+    friends: Vec<Friend>,
+    rider: RiderParams,
+    /// Where the rider has been: distance, position, heading.
+    trail: Vec<(f64, [f64; 2], f64)>,
+    /// Who is speaking, the words, and seconds left of them.
+    saying: Option<(usize, &'static str, f64)>,
+    quiet_s: f64,
+    /// Whose turn it is to speak.
+    turn: usize,
+    climbing: bool,
+    at_junction: bool,
+    /// Distance of the next remark about distance.
+    next_mark_m: f64,
+    started: bool,
+}
+
+/// Metres between points kept of where the rider has been.
+const TRAIL_STEP_M: f64 = 2.0;
+/// The ride's distance is remarked on this often.
+const MARK_M: f64 = 5000.0;
+
+impl Friends {
+    /// `rider` is the rider's own weight and drag, so equal watts are equal
+    /// speed.
+    pub fn new(paces: &[Pace], rider: RiderParams) -> Self {
+        let friends = paces.iter().enumerate().map(|(i, &pace)| Friend {
+            pace,
+            v: 0.0,
+            // Lined up, not in a heap.
+            ahead_m: 4.0 + 3.0 * i as f64,
+            said: 0,
+        });
+        Self {
+            friends: friends.collect(),
+            rider,
+            trail: Vec::new(),
+            saying: None,
+            quiet_s: 0.0,
+            turn: 0,
+            climbing: false,
+            at_junction: false,
+            next_mark_m: MARK_M,
+            started: false,
+        }
+    }
+
+    /// Move everyone on by `dt`, after the engine has moved the rider to
+    /// `snap`. Not called while the ride is paused: they wait too.
+    pub fn step(&mut self, dt: f64, engine: &Engine, snap: &Snapshot) {
+        self.remember(snap);
+        for i in 0..self.friends.len() {
+            let ahead_m = self.friends[i].ahead_m;
+            let grade_pct = match engine.place_ahead(ahead_m.max(0.0)) {
+                Some(there) => there.grade_pct,
+                None => 0.0,
+            };
+            let f = &mut self.friends[i];
+            f.v = physics::step(&self.rider, f.v, dt, grade_pct / 100.0, f.power_w(), 0.0);
+            // At the end of the tether they go at the rider's speed.
+            if (f.ahead_m >= TETHER_M && f.v > snap.speed)
+                || (f.ahead_m <= -TETHER_M && f.v < snap.speed)
+            {
+                f.v = snap.speed;
+            }
+            f.ahead_m += (f.v - snap.speed) * dt;
+        }
+        self.talk(dt, snap);
+    }
+
+    fn remember(&mut self, snap: &Snapshot) {
+        let last = self.trail.last().copied();
+        // Turned round, or put down elsewhere: everyone is alongside again.
+        let broken = last.is_some_and(|(d, p, h)| {
+            let moved = (snap.position[0] - p[0]).hypot(snap.position[1] - p[1]);
+            (snap.heading - h).cos() < -0.9 || moved > (snap.distance - d).abs() + 25.0
+        });
+        if broken {
+            self.trail.clear();
+            for (i, f) in self.friends.iter_mut().enumerate() {
+                f.ahead_m = 4.0 + 3.0 * i as f64;
+                f.v = snap.speed;
+            }
+        }
+        if broken || last.is_none_or(|(d, ..)| snap.distance - d >= TRAIL_STEP_M) {
+            self.trail
+                .push((snap.distance, snap.position, snap.heading));
+            let keep = ((TETHER_M + 20.0) / TRAIL_STEP_M) as usize;
+            if self.trail.len() > 2 * keep {
+                self.trail.drain(..self.trail.len() - keep);
+            }
+        }
+    }
+
+    fn talk(&mut self, dt: f64, snap: &Snapshot) {
+        if let Some((_, _, left)) = &mut self.saying {
+            *left -= dt;
+            if *left <= 0.0 {
+                self.saying = None;
+            }
+        }
+        self.quiet_s -= dt;
+
+        let was_climbing = self.climbing;
+        self.climbing = snap.gradient_ahead > if was_climbing { CREST_PCT } else { CLIMB_PCT };
+        let was_at_junction = self.at_junction;
+        self.at_junction = snap
+            .junction
+            .as_ref()
+            .is_some_and(|j| !j.dead_end && j.chosen.is_none());
+        let mark = snap.distance >= self.next_mark_m;
+        if mark {
+            self.next_mark_m = (snap.distance / MARK_M).floor() * MARK_M + MARK_M;
+        }
+        let far = |sign: f64| self.friends.iter().position(|f| f.ahead_m * sign > FAR_M);
+
+        // The most useful remark wins; the rest go unsaid.
+        let cue = if !self.started && snap.speed > 1.0 {
+            self.started = true;
+            Some((None, Cue::Start))
+        } else if self.at_junction && !was_at_junction {
+            Some((None, Cue::Junction))
+        } else if self.climbing && !was_climbing {
+            Some((None, Cue::Climb))
+        } else if was_climbing && !self.climbing {
+            Some((None, Cue::Crest))
+        } else if mark {
+            Some((None, Cue::Distance))
+        } else if let Some(i) = far(-1.0) {
+            Some((Some(i), Cue::Dropped))
+        } else {
+            far(1.0).map(|i| (Some(i), Cue::Waiting))
+        };
+        let Some((who, cue)) = cue.filter(|_| self.quiet_s <= 0.0) else {
+            return;
+        };
+        let who = who.unwrap_or(self.turn % self.friends.len().max(1));
+        let Some(f) = self.friends.get_mut(who) else {
+            return;
+        };
+        let lines = f.pace.lines(cue);
+        self.saying = Some((who, lines[f.said % lines.len()], SAY_S));
+        f.said += 1;
+        self.turn += 1;
+        self.quiet_s = QUIET_S;
+    }
+
+    pub fn companions(&self, engine: &Engine) -> Vec<Companion> {
+        let here = self.trail.last().copied();
+        let all = self.friends.iter().enumerate().filter_map(|(i, f)| {
+            let (position, heading) = if f.ahead_m >= 0.0 {
+                let there = engine.place_ahead(f.ahead_m)?;
+                (there.position, there.heading)
+            } else {
+                let at = here?.0 + f.ahead_m;
+                let i = self.trail.partition_point(|t| t.0 < at);
+                let b = self.trail.get(i).or(self.trail.last())?;
+                let a = self.trail.get(i.wrapping_sub(1)).unwrap_or(b);
+                let t = ((at - a.0) / (b.0 - a.0).max(0.01)).clamp(0.0, 1.0);
+                let mix = |k: usize| a.1[k] + (b.1[k] - a.1[k]) * t;
+                ([mix(0), mix(1)], b.2)
+            };
+            let says = self.saying.filter(|s| s.0 == i).map(|s| s.1.to_string());
+            Some(Companion {
+                name: f.pace.name().into(),
+                ghost: false,
+                position,
+                heading,
+                ahead_m: f.ahead_m,
+                lead_s: None,
+                finished: false,
+                says,
+            })
+        });
+        all.collect()
+    }
+}
+
+/// An earlier ride, raced along its own route.
+#[derive(Clone, Debug)]
+pub struct Ghost {
+    /// Ride time, metres of the route ridden, and position; time and distance
+    /// never go down.
+    points: Vec<(f64, f64, [f64; 2])>,
+    /// The lead when the rider finished, which is the result.
+    result_s: Option<f64>,
+}
+
+impl Ghost {
+    /// `ride` is the earlier ride, a time and a position each second, and
+    /// `route` that ride fitted to this graph. Measuring both riders along the
+    /// same line makes the gap mean something.
+    pub fn new(graph: &Graph, route: &Matched, ride: &[(f64, [f64; 2])]) -> Option<Self> {
+        let mut follow = Route::new(route, graph);
+        let (mut points, mut gone, mut from) = (Vec::new(), 0.0f64, ride.first()?.1);
+        let mut heading = ride
+            .iter()
+            .find(|(_, p)| (p[0] - from[0]).hypot(p[1] - from[1]) > 2.0)
+            .map(|(_, p)| (p[1] - from[1]).atan2(p[0] - from[0]))?;
+        for &(t, p) in ride {
+            let (dx, dy) = (p[0] - from[0], p[1] - from[1]);
+            if dx.hypot(dy) > 1.0 {
+                heading = dy.atan2(dx);
+                from = p;
+            }
+            if let Some((segment, dir, at_m)) = graph.locate(p, heading, 5.0) {
+                follow.follow(graph, (segment, dir), at_m);
+                let status = follow.status(graph, at_m);
+                if status.on_route {
+                    gone = gone.max(status.gone_m);
+                }
+            }
+            points.push((t, gone, p));
+        }
+        Some(Self {
+            points,
+            result_s: None,
+        })
+    }
+
+    /// The ghost at ride time `t`, against a rider `gone_m` along the route.
+    /// `done` is true once the rider has finished it.
+    pub fn at(&mut self, t: f64, gone_m: f64, done: bool) -> Option<Companion> {
+        let i = self.points.partition_point(|p| p.0 < t);
+        let b = self.points.get(i).or(self.points.last())?;
+        let a = self.points.get(i.wrapping_sub(1)).unwrap_or(b);
+        let share = ((t - a.0) / (b.0 - a.0).max(0.01)).clamp(0.0, 1.0);
+        let mix = |x: f64, y: f64| x + (y - x) * share;
+        let position = [mix(a.2[0], b.2[0]), mix(a.2[1], b.2[1])];
+        // Which way they are going: over the next few seconds, or as they
+        // arrived.
+        let far = |p: &&(f64, f64, [f64; 2])| (p.2[0] - a.2[0]).hypot(p.2[1] - a.2[1]) > 1.0;
+        let (before, after) = self.points.split_at(i.min(self.points.len()));
+        let (from, to) = match after.iter().find(far) {
+            Some(next) => (a.2, next.2),
+            None => (before.iter().rev().find(far).map_or(a.2, |p| p.2), a.2),
+        };
+        let lead = self.time_at(gone_m) - t;
+        if done && self.result_s.is_none() {
+            self.result_s = Some(lead);
+        }
+        Some(Companion {
+            name: "Ghost".into(),
+            ghost: true,
+            position,
+            heading: (to[1] - from[1]).atan2(to[0] - from[0]),
+            ahead_m: mix(a.1, b.1) - gone_m,
+            lead_s: Some(self.result_s.unwrap_or(lead)),
+            finished: done,
+            says: None,
+        })
+    }
+
+    /// The rider has reached the end, so the result will not change.
+    pub fn finished(&self) -> bool {
+        self.result_s.is_some()
+    }
+
+    /// When the ghost passed `gone_m`.
+    fn time_at(&self, gone_m: f64) -> f64 {
+        let i = self.points.partition_point(|p| p.1 < gone_m);
+        let Some(b) = self.points.get(i).or(self.points.last()) else {
+            return 0.0;
+        };
+        let a = self.points.get(i.wrapping_sub(1)).unwrap_or(b);
+        let share = ((gone_m - a.1) / (b.1 - a.1).max(0.01)).clamp(0.0, 1.0);
+        a.0 + (b.0 - a.0) * share
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::area::{AreaPack, SegmentProfile};
+    use crate::engine::{RideAction, RideConfig, Start};
+    use crate::gpx::match_track;
+    use crate::graph::{Dir, Segment, SegmentTags};
+
+    /// One straight road east, level and then climbing at 6 %.
+    fn road(length: f64) -> AreaPack {
+        let n = (length / 100.0) as usize;
+        let points: Vec<[f64; 2]> = (0..=n).map(|i| [100.0 * i as f64, 0.0]).collect();
+        let half = length / 2.0;
+        let mut g = Graph::new();
+        g.add_node(points[0]);
+        g.add_node(points[n]);
+        let profile = SegmentProfile {
+            elev_m: points
+                .iter()
+                .map(|p| (p[0] - half).max(0.0) * 0.06)
+                .collect(),
+            grade_pct: points
+                .iter()
+                .map(|p| if p[0] < half { 0.0 } else { 6.0 })
+                .collect(),
+        };
+        g.add_segment(Segment {
+            id: 0,
+            from: 0,
+            to: 1,
+            points,
+            tags: SegmentTags::default(),
+        });
+        g.finish();
+        AreaPack::new(g, vec![profile], None).unwrap()
+    }
+
+    fn engine(area: AreaPack) -> Engine {
+        let start = Start {
+            segment: 0,
+            dir: Dir::Forward,
+            at_m: 20.0,
+        };
+        Engine::new(RideConfig::default(), area, start)
+    }
+
+    /// Ride `seconds` at `power_w` with friends; every remark, and the end.
+    fn ride(paces: &[Pace], power_w: f64, seconds: u32) -> (Friends, Engine, Vec<String>) {
+        let mut engine = engine(road(20_000.0));
+        let mut friends = Friends::new(paces, RiderParams::default());
+        let mut heard: Vec<String> = Vec::new();
+        for _ in 0..seconds * 20 {
+            let snap = engine.step(0.05, power_w, RideAction::Camera);
+            friends.step(0.05, &engine, &snap);
+            for c in friends.companions(&engine) {
+                if let Some(says) = c.says
+                    && heard.last() != Some(&says)
+                {
+                    heard.push(says);
+                }
+            }
+        }
+        (friends, engine, heard)
+    }
+
+    #[test]
+    fn friends_stay_within_sight_whoever_is_stronger() {
+        for power_w in [60.0, 170.0, 400.0] {
+            let (friends, engine, heard) = ride(&[Pace::Easy, Pace::Brisk], power_w, 900);
+            let all = friends.companions(&engine);
+            assert_eq!(all.len(), 2);
+            for c in all {
+                assert!(c.ahead_m.abs() <= TETHER_M + 1.0, "{power_w} W: {c:?}");
+                let x = engine.pose().0[0];
+                assert!(
+                    (c.position[0] - x - c.ahead_m).abs() < 3.0,
+                    "{c:?}, rider {x}"
+                );
+            }
+            assert!(heard.len() > 1, "{heard:?}");
+        }
+    }
+
+    #[test]
+    fn a_friend_at_the_same_pace_rides_alongside() {
+        let (friends, engine, _) = ride(&[Pace::Steady], 170.0, 600);
+        let c = &friends.companions(&engine)[0];
+        assert!(c.ahead_m.abs() < CLOSE_M, "{c:?}");
+    }
+
+    #[test]
+    fn friends_talk_about_the_road_but_not_all_the_time() {
+        let (_, _, heard) = ride(&[Pace::Steady], 170.0, 1800);
+        assert_eq!(heard[0], Pace::Steady.lines(Cue::Start)[0]);
+        let climb = Pace::Steady.lines(Cue::Climb);
+        assert!(
+            heard.iter().any(|h| climb.contains(&h.as_str())),
+            "{heard:?}"
+        );
+        assert!(heard.len() < 1800 / QUIET_S as usize, "{}", heard.len());
+    }
+
+    #[test]
+    fn turning_round_brings_everyone_with_you() {
+        let mut engine = engine(road(20_000.0));
+        let mut friends = Friends::new(&[Pace::Brisk], RiderParams::default());
+        for i in 0..20 * 600 {
+            let turn = i == 20 * 500;
+            let action = if turn {
+                RideAction::UTurn
+            } else {
+                RideAction::Camera
+            };
+            let snap = engine.step(0.05, 100.0, action);
+            friends.step(0.05, &engine, &snap);
+        }
+        let c = &friends.companions(&engine)[0];
+        let ([x, _], heading) = engine.pose();
+        assert!(heading.cos() < -0.9 && c.heading.cos() < -0.9);
+        // Ahead of someone going west is further west.
+        assert!(
+            (x - c.position[0] - c.ahead_m).abs() < 3.0,
+            "{c:?}, rider {x}"
+        );
+    }
+
+    /// The same road at `power_w`: time and position each second.
+    fn log(area: &AreaPack, power_w: f64, seconds: u32) -> Vec<(f64, [f64; 2])> {
+        let mut engine = engine(area.clone());
+        (1..=seconds * 20)
+            .map(|i| (i, engine.step(0.05, power_w, RideAction::Camera).position))
+            .filter(|(i, _)| i % 20 == 0)
+            .map(|(i, p)| (f64::from(i) / 20.0, p))
+            .collect()
+    }
+
+    #[test]
+    fn a_ghost_leads_by_what_it_was_quicker() {
+        let area = road(6000.0);
+        let old = log(&area, 200.0, 500);
+        let track: Vec<_> = old.iter().map(|s| s.1).collect();
+        let route = match_track(&area.graph, &track).unwrap();
+        let mut ghost = Ghost::new(&area.graph, &route, &old).unwrap();
+
+        // Racing yourself is a dead heat.
+        for &(t, p) in old.iter().step_by(50) {
+            let gone = p[0] - route.start_at_m;
+            let g = ghost.at(t, gone, false).unwrap();
+            assert!(
+                g.lead_s.unwrap().abs() < 0.5 && g.ahead_m.abs() < 3.0,
+                "{t}: {g:?}"
+            );
+        }
+        // Where it was ten seconds before, you are ten seconds behind.
+        let (t, p) = old[300];
+        let gone = p[0] - route.start_at_m;
+        let g = ghost.at(t + 10.0, gone, false).unwrap();
+        assert!(
+            (g.lead_s.unwrap() + 10.0).abs() < 0.5 && g.ahead_m > 10.0,
+            "{g:?}"
+        );
+        assert!(g.heading.abs() < 0.1);
+
+        // Home and waiting, still facing the way it came in.
+        let end = old.last().unwrap();
+        let g = ghost.at(end.0 + 60.0, gone, false).unwrap();
+        assert!(g.heading.abs() < 0.1 && g.position == end.1);
+
+        // Once over the line the result stands.
+        let far = end.1[0] - route.start_at_m;
+        let won = ghost.at(end.0 - 20.0, far, true).unwrap().lead_s.unwrap();
+        assert!((won - 20.0).abs() < 3.0, "{won}");
+        assert_eq!(
+            ghost.at(end.0 + 500.0, far, true).unwrap().lead_s,
+            Some(won)
+        );
+    }
+}

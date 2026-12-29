@@ -1,5 +1,5 @@
 <script lang="ts">
-  // Saved GPX routes: ride one again, add one from a file, or delete it.
+  // Saved routes: ride one again, add one from a GPX file, or delete it.
   import { addRoute, deleteRoute, listRoutes, openRoute } from './bridge'
   import type { OpenRoute } from './types'
 
@@ -50,10 +50,10 @@
 </script>
 
 <section class="routes">
-  <h1>GPX Routes</h1>
+  <h1>Saved Routes</h1>
   {#if err}<p class="err" data-testid="routes-error">{err}</p>{/if}
   {#if names?.length === 0}
-    <p class="muted">No saved routes yet. A GPX file you add is kept here for next time.</p>
+    <p class="muted">No saved routes yet. GPX files you add, and generated routes you ride or save, are kept here.</p>
   {/if}
   <ul>
     {#each names ?? [] as name (name)}

@@ -6,13 +6,17 @@ import type {
   AppInfo,
   Frame,
   HeartChoice,
+  MadeRoute,
   MsgLog,
   Place,
   Progress,
   RideCmd,
   RideDetail,
+  RideMap,
   RideSummary,
   OpenRoute,
+  RoutePreview,
+  RouteWish,
   Setup,
   SetupDraft,
   Snap,
@@ -58,7 +62,12 @@ export interface RideOptions {
   heart: HeartChoice
   /** An unfinished ride to carry on with; it decides `demo` and `real`. */
   resume: string | null
-  gpx?: string | null
+  /** The name of a saved GPX route to follow. */
+  route?: string | null
+  /** A finished ride to race, by file name; it decides `demo`. */
+  ghost?: string | null
+  /** Friends to ride with, by pace. */
+  friends?: string[]
 }
 
 export async function connect(
@@ -86,6 +95,11 @@ export async function rideDetail(file: string): Promise<RideDetail> {
 /** Fit a GPX file to the saved map, and keep it for later. */
 export async function addRoute(file: string, gpx: string): Promise<OpenRoute> {
   return invoke('add_route', { file, gpx })
+}
+
+/** Make up routes from home, best first. */
+export async function makeRoutes(wish: RouteWish): Promise<MadeRoute[]> {
+  return invoke('make_routes', { wish })
 }
 
 /** Names of the saved routes, newest first. */
@@ -123,9 +137,14 @@ export async function rideCommand(cmd: RideCmd): Promise<void> {
   await invoke('ride_command', { cmd })
 }
 
-/** The area graph as WGS84 GeoJSON for the map (BNG never leaves the shell). */
-export async function graphGeojson(): Promise<unknown> {
-  return invoke('graph_geojson')
+/** The roads and route of the ride in progress. */
+export async function rideMap(): Promise<RideMap> {
+  return invoke('ride_map')
+}
+
+/** The way home; null unless being taken there. */
+export async function homeLine(): Promise<RoutePreview | null> {
+  return invoke('home_line')
 }
 
 /** Terrain for the pitched map (§8 Stage B): where the DEM tiles live. */

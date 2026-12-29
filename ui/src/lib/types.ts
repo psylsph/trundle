@@ -24,6 +24,12 @@ export interface JunctionView {
   dead_end: boolean
 }
 
+export interface RouteStatus {
+  on_route: boolean
+  done: boolean
+  remaining_m: number
+}
+
 export interface Snapshot {
   /** [easting, northing] BNG metres. */
   position: [number, number]
@@ -35,7 +41,9 @@ export interface Snapshot {
   distance: number
   junction: JunctionView | null
   /** Only on a GPX ride. */
-  route?: { on_route: boolean; done: boolean; remaining_m: number }
+  route?: RouteStatus
+  /** Only while being taken home. */
+  home?: RouteStatus
   trainer: { connected: boolean; simulated: boolean }
 }
 
@@ -78,6 +86,22 @@ export interface HeartStatus {
   name: string | null
 }
 
+/** Someone else on the road: a riding friend, or the ghost being raced. */
+export interface Companion {
+  name: string
+  ghost: boolean
+  /** [lon, lat] */
+  position_wgs84: [number, number]
+  bearing_deg: number
+  /** Metres ahead of the rider; behind is negative. */
+  ahead_m: number
+  /** Ghosts: seconds the rider is ahead; behind is negative. */
+  lead_s: number | null
+  /** Ghosts: the race is over and `lead_s` is the result. */
+  finished: boolean
+  says: string | null
+}
+
 export interface Frame {
   snap: Snapshot
   /** [lon, lat] */
@@ -89,6 +113,13 @@ export interface Frame {
   elapsed_s: number
   /** [lon, lat] where the road ahead leaves the map, if it does. */
   end_of_map: [number, number] | null
+  /** More map is on its way. */
+  map_loading: boolean
+  /** Goes up when the map has grown and should be drawn again. */
+  map_version: number
+  /** Goes up when the way home changes, starts or is called off. */
+  home_version: number
+  company: Companion[]
   debug: DebugInfo
   tel: Telemetry
   trainer_problem: string | null
@@ -185,6 +216,8 @@ export interface RideSummary {
   climbing_m: number
   average_power_w: number
   average_heart_rate_bpm: number | null
+  /** The saved GPX route followed, by name. */
+  route: string | null
 }
 
 /** One finished ride, for its summary screen. Lines are `[lon, lat]`. */
@@ -207,11 +240,30 @@ export interface RoutePreview {
   profile: [number, number][]
 }
 
+/** What the ride screen draws. */
+export interface RideMap {
+  /** The road graph as WGS84 GeoJSON (BNG never leaves the shell). */
+  roads: unknown
+  route: RoutePreview | null
+}
+
 /** A saved route, ready to look at and ride. */
 export interface OpenRoute {
   name: string
-  gpx: string
   preview: RoutePreview
+}
+
+/** What kind of route to make up; the same wish and seed give the same ones. */
+export interface RouteWish {
+  metres: number
+  terrain: 'flat' | 'rolling' | 'hilly'
+  shape: 'loop' | 'oneWay'
+  seed: number
+}
+
+/** A route made up from home; kept only if saved or ridden. */
+export interface MadeRoute extends OpenRoute {
+  gpx: string
 }
 
 export interface Place {

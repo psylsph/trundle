@@ -33,6 +33,7 @@ const ride = () =>
     geojson: null,
     powerWindow: 3,
     onFinish: () => {},
+    onMapGrown: () => {},
   })
 
 it('says the hills are being drawn, but not when they are there at once', async () => {

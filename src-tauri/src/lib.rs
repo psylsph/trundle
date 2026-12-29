@@ -11,7 +11,7 @@ mod routes;
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use tauri::ipc::Channel;
@@ -19,8 +19,10 @@ use tauri::{Manager, State};
 use tokio::sync::Mutex as AsyncMutex;
 
 use ride_core::area::AreaPack;
+use ride_core::company::{Companion, Friends, Ghost, Pace};
 use ride_core::engine::{DebugInfo, Engine, RideAction, RideConfig, Snapshot, Start};
-use ride_core::gpx::Route;
+use ride_core::generate::Wish;
+use ride_core::gpx::{Matched, Route};
 use ride_core::graph::Dir;
 use ride_data::cache::{AreaCache, CachedSource};
 use ride_data::coords::{bng_to_wgs84, wgs84_to_bng};
@@ -68,6 +70,10 @@ const EDGE_MARGIN_M: f64 = 60.0;
 /// An interrupted ride may be picked up on a road this close to where it
 /// stopped, if the map has been rebuilt since.
 const REJOIN_M: f64 = 50.0;
+/// How close the same road on the same ground must be after a rebuild.
+const SAME_PLACE_M: f64 = 5.0;
+/// Wait before asking for more map again after a failure.
+const GROW_RETRY: Duration = Duration::from_secs(60);
 /// Rides shorter than this never got going and are not kept.
 const MIN_RIDE_M: f64 = 1.0;
 /// Left off each end of an export on request, to hide home (build plan §10).
@@ -89,6 +95,14 @@ pub struct Frame {
     /// `[lon, lat]` of the edge of the map, when the road ahead runs out
     /// there.
     pub end_of_map: Option<[f64; 2]>,
+    /// More map is on its way.
+    pub map_loading: bool,
+    /// Goes up when the map has grown and should be drawn again.
+    pub map_version: u32,
+    /// Goes up when the way home changes, starts or is called off.
+    pub home_version: u32,
+    /// Riding friends, and the ghost of an earlier ride.
+    pub company: Vec<CompanionView>,
     pub debug: DebugInfo,
     pub tel: ride_trainer::sim::Telemetry,
     /// What the rider should do about the trainer, if anything.
@@ -99,6 +113,15 @@ pub struct Frame {
     pub heart: Option<HeartStatus>,
     pub simulated: bool,
     pub time_scale: f64,
+}
+
+/// Someone else on the road, for the map.
+#[derive(Clone, Serialize)]
+pub struct CompanionView {
+    #[serde(flatten)]
+    pub who: Companion,
+    pub position_wgs84: [f64; 2],
+    pub bearing_deg: f64,
 }
 
 /// One FTMS message in either direction, for the debug panel (§4.4).
@@ -179,9 +202,70 @@ struct RideOptions {
     feel_pct: f64,
     heart: HeartChoice,
     resume: Option<String>,
-    /// The text of a GPX file to follow.
+    /// The name of a saved GPX route to follow.
     #[serde(default)]
-    gpx: Option<String>,
+    route: Option<String>,
+    /// A finished ride to race, by file name.
+    #[serde(default)]
+    ghost: Option<String>,
+    /// Friends to ride with.
+    #[serde(default)]
+    friends: Vec<Pace>,
+}
+
+/// What a ride is following: a GPX route, or the line of an earlier ride.
+#[derive(Clone)]
+struct Line {
+    points: Vec<[f64; 2]>,
+    /// The earlier ride, when it is a race: its time at each point.
+    times: Option<Vec<f64>>,
+}
+
+/// A [`Line`] laid on the roads of a map.
+struct Laid {
+    line: Line,
+    path: Matched,
+    preview: routes::RoutePreview,
+    ghost: Option<Ghost>,
+}
+
+impl Line {
+    /// The route or earlier ride named; `Ok(None)` when neither is.
+    fn read(
+        state: &AppState,
+        route: Option<&String>,
+        ghost: Option<&String>,
+    ) -> Result<Option<Self>, String> {
+        if let Some(file) = ghost {
+            let ride = rides::read_finished(&state.rides_dir(), file).map_err(|e| e.to_string())?;
+            return Ok(Some(Self {
+                points: ride.samples.iter().map(|s| s.position).collect(),
+                times: Some(ride.samples.iter().map(|s| s.elapsed_s).collect()),
+            }));
+        }
+        let Some(name) = route else {
+            return Ok(None);
+        };
+        let points = routes::read(&state.routes_dir(), name)?;
+        Ok(Some(Self {
+            points,
+            times: None,
+        }))
+    }
+
+    fn lay(self, area: &AreaPack) -> Result<Laid, String> {
+        let (path, preview) = routes::fit(area, &self.points)?;
+        let ghost = self.times.as_ref().and_then(|times| {
+            let ride: Vec<_> = std::iter::zip(times.clone(), self.points.clone()).collect();
+            Ghost::new(&area.graph, &path, &ride)
+        });
+        Ok(Laid {
+            line: self,
+            path,
+            preview,
+            ghost,
+        })
+    }
 }
 
 enum Heart {
@@ -224,8 +308,17 @@ struct Session {
     channel: Channel<Frame>,
     /// The area being ridden, so the map and the engine can never disagree.
     area: AreaPack,
+    /// What is being followed, and how it lies on the roads.
+    route: Option<(Line, routes::RoutePreview)>,
+    ghost: Option<Ghost>,
+    friends: Friends,
     /// `None` on the demo village, which has no edge.
     coverage: Option<Coverage>,
+    map_version: u32,
+    /// The download of more map, near the edge of this one.
+    growing: Option<tauri::async_runtime::JoinHandle<()>>,
+    /// Not before this, after a failure.
+    grow_after: Instant,
     /// Desired direct power while the sim is in DirectPower mode (§5).
     direct_w: f64,
     time_scale_idx: usize,
@@ -238,6 +331,103 @@ struct Session {
     last_grade: Option<f64>,
     /// Earliest time to ask for control again after a refusal.
     retry_control_s: f64,
+}
+
+impl Session {
+    fn map_loading(&self) -> bool {
+        self.growing
+            .as_ref()
+            .is_some_and(|task| !task.inner().is_finished())
+    }
+
+    /// Near the edge of the map, start fetching what lies beyond.
+    fn grow_if_near_edge(&mut self, state: &AppState, [e, n]: [f64; 2]) {
+        if self.map_loading() || Instant::now() < self.grow_after {
+            return;
+        }
+        let Some(wanted) = self.coverage.as_ref().and_then(|c| c.grown(e, n)) else {
+            return;
+        };
+        let line = self.route.as_ref().map(|r| r.0.clone());
+        let state = state.clone();
+        self.growing = Some(tauri::async_runtime::spawn(async move {
+            let result = grow_map(&state, wanted, line).await;
+            if let Some(s) = state.session.lock().await.as_mut() {
+                s.recorder.note(Note {
+                    elapsed_s: s.elapsed_s,
+                    text: match result {
+                        Ok(()) => "map: more loaded".into(),
+                        Err(e) => format!("map: no more loaded: {e}"),
+                    },
+                });
+                s.grow_after = Instant::now() + GROW_RETRY;
+            }
+        }));
+    }
+}
+
+/// Fetch the ground missing from `wanted`, rebuild the map with it, and lay
+/// that under the ride in progress. Ending the ride cancels this.
+async fn grow_map(state: &AppState, wanted: Coverage, line: Option<Line>) -> Result<(), String> {
+    let _one_at_a_time = state.preparing.lock().await;
+    let cache = AreaCache::open(state.data_dir.join("areas")).map_err(|e| e.to_string())?;
+    let source = CachedSource::new(LiveSource::new().map_err(|e| e.to_string())?, cache);
+    let fetched = loader::fetch(&source, wanted, false, |_| {})
+        .await
+        .map_err(|e| e.to_string())?;
+    let home = state.store.setup().map_err(|e| e.to_string())?;
+    let (area, coverage, laid) = tauri::async_runtime::spawn_blocking(move || {
+        let (mut area, coverage) =
+            loader::build(fetched, &Default::default()).map_err(|e| e.to_string())?;
+        if let Some(Setup { home: h, .. }) = home {
+            loader::place_home(&mut area, h.lat, h.lon, h.bearing_deg)
+                .map_err(|e| e.to_string())?;
+        }
+        let laid = line.map(|line| line.lay(&area)).transpose()?;
+        Ok::<_, String>((area, coverage, laid))
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+
+    // A turn already picked is a place in the old map: let it be taken first.
+    let mut session = loop {
+        let guard = state.session.lock().await;
+        match guard.as_ref() {
+            None => return Ok(()),
+            Some(s) if !s.engine.mid_turn() => break guard,
+            Some(_) => {}
+        }
+        drop(guard);
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    };
+    let Some(s) = session.as_mut() else {
+        return Ok(());
+    };
+    let (position, heading) = s.engine.pose();
+    let (segment, dir, at_m) = area
+        .graph
+        .locate(position, heading, SAME_PLACE_M)
+        .ok_or("the road here is not on the new map")?;
+    let gone_m = s.engine.route_status().map_or(0.0, |r| r.gone_m);
+    let follow = laid
+        .as_ref()
+        .map(|l| Route::resume(&l.path, &area.graph, (segment, dir), at_m, gone_m));
+    // While the ride is held still, and before the screens ask for it.
+    drop_old_overlays(&state.area_dir(), &coverage);
+    loader::save(&state.area_dir(), &area, &coverage).map_err(|e| e.to_string())?;
+    let at = Start { segment, dir, at_m };
+    s.engine.change_area(area.clone(), at, follow);
+    if let Some(laid) = laid {
+        s.route = Some((laid.line, laid.preview));
+        // A race already run keeps its result.
+        if !s.ghost.as_ref().is_some_and(Ghost::finished) {
+            s.ghost = laid.ghost;
+        }
+    }
+    s.area = area;
+    s.coverage = Some(coverage);
+    s.map_version += 1;
+    Ok(())
 }
 
 /// Shared shell state; cheap to clone (all `Arc`s), so the ride loop and the
@@ -428,6 +618,11 @@ async fn run_loop(state: AppState) {
             let debug = s.engine.debug();
             if !debug.paused {
                 s.elapsed_s += dt;
+                s.friends.step(dt, &s.engine, &snap);
+            }
+            let mut company = s.friends.companions(&s.engine);
+            if let (Some(ghost), Some(route)) = (&mut s.ghost, &snap.route) {
+                company.extend(ghost.at(s.elapsed_s, route.gone_m, route.done));
             }
             let heart = s.heart.latest(dt, tel.power_w);
             if let Heart::Strap(monitor) = &mut s.heart {
@@ -457,6 +652,10 @@ async fn run_loop(state: AppState) {
                     connected: tel.connected,
                     heart_rate_bpm: heart.as_ref().and_then(|h| h.bpm),
                 });
+                if let Some(route) = &snap.route {
+                    s.recorder.route_m(route.gone_m);
+                }
+                s.grow_if_near_edge(&state, snap.position);
             }
             let frame = Frame {
                 position_wgs84: lonlat(snap.position),
@@ -464,6 +663,17 @@ async fn run_loop(state: AppState) {
                 ahead: s.engine.profile_ahead(AHEAD_M, AHEAD_STEP_M),
                 elapsed_s: s.elapsed_s,
                 end_of_map: end_of_map(s, &snap),
+                map_loading: s.map_loading(),
+                map_version: s.map_version,
+                home_version: s.engine.way_home().0,
+                company: company
+                    .into_iter()
+                    .map(|who| CompanionView {
+                        position_wgs84: lonlat(who.position),
+                        bearing_deg: compass(who.heading),
+                        who,
+                    })
+                    .collect(),
                 snap,
                 debug,
                 tel,
@@ -643,10 +853,9 @@ fn list_rides(state: State<'_, AppState>) -> Vec<Summary> {
 }
 
 /// Fit a GPX to the saved map.
-fn fit_route(state: &AppState, name: String, gpx: String) -> Result<routes::OpenRoute, String> {
+fn fit_route(state: &AppState, track: &[[f64; 2]]) -> Result<routes::RoutePreview, String> {
     let (area, _) = loader::load(&state.area_dir()).map_err(|_| "set your home first")?;
-    let preview = routes::preview(&area, &routes::plan(&area, &gpx)?);
-    Ok(routes::OpenRoute { name, gpx, preview })
+    Ok(routes::fit(&area, track)?.1)
 }
 
 /// Take in a GPX file: fit it to the map, and keep it for later if it fits.
@@ -656,10 +865,42 @@ fn add_route(
     gpx: String,
     state: State<'_, AppState>,
 ) -> Result<routes::OpenRoute, String> {
-    let mut route = fit_route(&state, String::new(), gpx)?;
-    route.name = routes::save(&state.routes_dir(), &file, &route.gpx)
+    let preview = fit_route(&state, &routes::track(&gpx)?)?;
+    let name = routes::save(&state.routes_dir(), &file, &gpx)
         .map_err(|e| format!("the route was not saved: {e}"))?;
-    Ok(route)
+    Ok(routes::OpenRoute { name, preview })
+}
+
+/// Make up routes from home. Nothing is saved until one is chosen.
+#[tauri::command]
+async fn make_routes(
+    wish: Wish,
+    state: State<'_, AppState>,
+) -> Result<Vec<routes::MadeRoute>, String> {
+    let km = wish.metres / 1000.0;
+    if !(1.0..=300.0).contains(&km) {
+        return Err("choose a distance between 1 and 300 km".into());
+    }
+    let dir = state.area_dir();
+    let h = state
+        .store
+        .setup()
+        .map_err(|e| e.to_string())?
+        .ok_or("set your home first")?
+        .home;
+    let made = tauri::async_runtime::spawn_blocking(move || {
+        let (mut area, _) = loader::load(&dir).map_err(|_| "set your home first")?;
+        loader::place_home(&mut area, h.lat, h.lon, h.bearing_deg).map_err(|e| e.to_string())?;
+        Ok::<_, String>(routes::make(&area, wish))
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    if made.is_empty() {
+        return Err(format!(
+            "No route of about {km} km was found on your map. Try another distance."
+        ));
+    }
+    Ok(made)
 }
 
 /// Saved routes, newest first.
@@ -670,9 +911,8 @@ fn list_routes(state: State<'_, AppState>) -> Vec<String> {
 
 #[tauri::command]
 fn open_route(name: String, state: State<'_, AppState>) -> Result<routes::OpenRoute, String> {
-    let path = routes::find(&state.routes_dir(), &name)?;
-    let gpx = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
-    fit_route(&state, name, gpx)
+    let preview = fit_route(&state, &routes::read(&state.routes_dir(), &name)?)?;
+    Ok(routes::OpenRoute { name, preview })
 }
 
 #[tauri::command]
@@ -739,7 +979,8 @@ fn open_strava() -> Result<(), String> {
 
 /// Where to pick up an interrupted ride. The same road at the same place, or
 /// the nearest one if the map has been rebuilt since.
-fn rejoin(area: &AreaPack, last: &Sample) -> Result<Start, String> {
+fn rejoin(area: &AreaPack, samples: &[Sample]) -> Result<Start, String> {
+    let last = samples.last().ok_or("that ride is empty")?;
     let [e, n] = last.position;
     if let Some(seg) = area.graph.segment(last.segment) {
         let [se, sn] = seg.point_at(last.at_m).0;
@@ -755,13 +996,15 @@ fn rejoin(area: &AreaPack, last: &Sample) -> Result<Start, String> {
             });
         }
     }
-    match area.graph.nearest(last.position) {
-        Some((segment, at_m, off_m)) if off_m <= REJOIN_M => Ok(Start {
-            segment,
-            dir: Dir::Forward,
-            at_m,
-        }),
-        _ => Err("that ride was on a different map: save it as it is instead".into()),
+    // The map has changed since: go by where the bike was and was heading.
+    let before = samples.iter().rev().map(|s| s.position);
+    let heading = before
+        .map(|[be, bn]| (e - be, n - bn))
+        .find(|(de, dn)| de.hypot(*dn) > 2.0)
+        .map_or(0.0, |(de, dn)| dn.atan2(de));
+    match area.graph.locate(last.position, heading, REJOIN_M) {
+        Some((segment, dir, at_m)) => Ok(Start { segment, dir, at_m }),
+        None => Err("that ride was on a different map: save it as it is instead".into()),
     }
 }
 
@@ -807,21 +1050,29 @@ async fn prepare_area(
     let geojson = geojson_of(&pack);
     // Buildings and woodland for the 3D map (§8 Stage B). Best effort: what is
     // missing is fetched at the next ride.
-    let _ = download_overlays(&state, &coverage).await;
+    let _ = download_overlays(&state, &coverage, refresh).await;
     *state.pending.lock().unwrap() = Some((pack, coverage));
     Ok(geojson)
 }
 
-/// Fetch whatever the 3D map still lacks for an area.
-async fn download_overlays(state: &AppState, coverage: &Coverage) -> Result<(), DataError> {
+/// Fetch whatever the 3D map still lacks for an area; with `refresh`, all of it.
+async fn download_overlays(
+    state: &AppState,
+    coverage: &Coverage,
+    refresh: bool,
+) -> Result<(), DataError> {
     let _one_at_a_time = state.fetching_overlays.lock().await;
     let cache = AreaCache::open(state.data_dir.join("areas"))?;
     let (tiles, source) = (coverage.road_tiles(), OverpassSource::new()?);
-    overlays::download_rail_bridges(&cache, &tiles, &source).await?;
-    if state.area_dir().join("overlays_v2").exists() {
+    overlays::download_rail_bridges(&cache, &tiles, &source, refresh).await?;
+    let one_file = state.area_dir().join("overlays_v2");
+    if one_file.exists() && !refresh {
         return Ok(());
     }
-    overlays::download(&cache, &tiles, &source).await
+    overlays::download(&cache, &tiles, &source, refresh).await?;
+    // What was just fetched takes its place.
+    let _ = std::fs::remove_file(one_file);
+    Ok(())
 }
 
 /// Buildings, woodland, water and landuse for the pitched map.
@@ -846,7 +1097,7 @@ async fn map_overlays(download: bool, state: State<'_, AppState>) -> Result<Over
         });
     };
     let problem = if download {
-        let done = download_overlays(&state, &coverage).await;
+        let done = download_overlays(&state, &coverage, false).await;
         done.err().map(|e| e.to_string())
     } else {
         None
@@ -895,7 +1146,6 @@ fn drop_old_overlays(dir: &Path, coverage: &Coverage) {
     }
 }
 
-/// The road nearest a click, for confirming home.
 #[tauri::command]
 async fn snap_road(lon: f64, lat: f64, state: State<'_, AppState>) -> Result<Snap, String> {
     let (pack, _) = state.current_area().await?;
@@ -952,7 +1202,9 @@ async fn connect(
         feel_pct,
         heart,
         resume,
-        gpx,
+        route,
+        ghost,
+        friends,
     } = options;
     let mut config = RideConfig::default();
     config.feel.slider_pct = feel_pct.clamp(0.0, 100.0);
@@ -967,14 +1219,28 @@ async fn connect(
             let path =
                 rides::find_unfinished(&state.rides_dir(), file).map_err(|e| e.to_string())?;
             let ride = Ride::read(&path).map_err(|e| e.to_string())?;
-            let last = *ride.samples.last().ok_or("that ride is empty")?;
-            Some((path, ride.header, last))
+            Some((path, ride))
         }
         None => None,
     };
-    let (demo, real) = match &interrupted {
-        Some((_, header, _)) => (header.demo, !header.simulated),
-        None => (demo, real),
+    let (route, ghost) = match &interrupted {
+        Some((_, ride)) => (ride.header.route.clone(), ride.header.ghost.clone()),
+        None => (route, ghost),
+    };
+    let line = match Line::read(&state, route.as_ref(), ghost.as_ref()) {
+        // A route deleted since is no reason to lose the ride.
+        Err(_) if interrupted.is_some() => None,
+        line => line?,
+    };
+    let (demo, real) = match (&interrupted, &ghost) {
+        (Some((_, ride)), _) => (ride.header.demo, !ride.header.simulated),
+        // Back to wherever the earlier ride was.
+        (None, Some(file)) => {
+            let earlier =
+                rides::read_finished(&state.rides_dir(), file).map_err(|e| e.to_string())?;
+            (earlier.header.demo, real && !earlier.header.demo)
+        }
+        (None, None) => (demo, real),
     };
     let (area, coverage, mut start) = if demo {
         let start = Start {
@@ -1001,24 +1267,33 @@ async fn connect(
         };
         (area, Some(coverage), start)
     };
-    if let Some((_, _, last)) = &interrupted {
-        start = rejoin(&area, last)?;
-    }
-    // A route starts where its file does.
-    let route = match gpx.filter(|_| interrupted.is_none() && !demo) {
-        Some(xml) => {
-            let m = routes::plan(&area, &xml)?;
-            let (segment, dir) = m.legs[0];
+    let laid = match line.map(|line| line.lay(&area)) {
+        Some(Err(_)) if interrupted.is_some() => None,
+        laid => laid.transpose()?,
+    };
+    let follow = match (&interrupted, &laid) {
+        (Some((_, ride)), laid) => {
+            start = rejoin(&area, &ride.samples)?;
+            laid.as_ref().map(|l| {
+                let leg = (start.segment, start.dir);
+                let gone_m = ride.route_m.unwrap_or(0.0);
+                Route::resume(&l.path, &area.graph, leg, start.at_m, gone_m)
+            })
+        }
+        // A route starts where its file does.
+        (None, Some(l)) => {
+            let (segment, dir) = l.path.legs[0];
             start = Start {
                 segment,
                 dir,
-                at_m: m.start_at_m,
+                at_m: l.path.start_at_m,
             };
-            Some(Route::new(&m))
+            Some(Route::new(&l.path, &area.graph))
         }
-        None => None,
+        (None, None) => None,
     };
     let mass_kg = config.rider.mass_kg;
+    let rider = config.rider;
     let feel_pct = config.feel.slider_pct;
     let (bike, info) = if real {
         let mut trainer = FtmsTrainer::new(BtleLink::default());
@@ -1034,7 +1309,7 @@ async fn connect(
         (Bike::Sim(Box::new(sim)), info)
     };
     let log = match &interrupted {
-        Some((path, _, _)) => RideLog::resume(path).map(|(log, _)| log),
+        Some((path, _)) => RideLog::resume(path).map(|(log, _)| log),
         None => RideLog::create(
             &state.rides_dir(),
             &Header {
@@ -1044,6 +1319,8 @@ async fn connect(
                 trainer: info.name.clone(),
                 mass_kg,
                 feel_pct,
+                route,
+                ghost,
             },
         ),
     };
@@ -1055,10 +1332,12 @@ async fn connect(
         }
     };
     let mut engine = Engine::new(config, area.clone(), start);
-    if let Some(route) = route {
+    if let Some(route) = follow {
         engine.set_route(route);
     }
-    let elapsed_s = interrupted.map_or(0.0, |(_, _, last)| {
+    let (route, ghost) = laid.map_or((None, None), |l| (Some((l.line, l.preview)), l.ghost));
+    let last = interrupted.and_then(|(_, ride)| ride.samples.last().copied());
+    let elapsed_s = last.map_or(0.0, |last| {
         engine.carry_on_from(last.distance_m);
         last.elapsed_s
     });
@@ -1073,7 +1352,13 @@ async fn connect(
         lost: None,
         channel,
         area,
+        route,
+        ghost,
+        friends: Friends::new(&friends, rider),
         coverage,
+        map_version: 0,
+        growing: None,
+        grow_after: Instant::now(),
         direct_w: 180.0,
         time_scale_idx: 0,
         coasting: false,
@@ -1170,7 +1455,11 @@ async fn ride_command(cmd: RideCmd, state: State<'_, AppState>) -> Result<(), St
             s.engine.press(RideAction::Camera);
         }
         RideCmd::GoHome => {
+            let going = s.engine.way_home().1.is_some();
             s.engine.press(RideAction::GoHome);
+            if !going && s.engine.way_home().1.is_none() {
+                return Err("no road on this map leads home from here".into());
+            }
         }
         RideCmd::Override { pct } => s.engine.set_gradient_override(pct),
         // Handled above, for the simulator only.
@@ -1211,6 +1500,9 @@ async fn end_session(state: &AppState) -> Result<Option<Summary>, String> {
     let Some(session) = state.session.lock().await.take() else {
         return Ok(None);
     };
+    if let Some(task) = &session.growing {
+        task.abort();
+    }
     let released = let_go(session.bike).await;
     if let Heart::Strap(monitor) = session.heart {
         monitor.stop().await;
@@ -1246,12 +1538,32 @@ fn geojson_of(area: &AreaPack) -> serde_json::Value {
     serde_json::json!({ "type": "FeatureCollection", "features": lines })
 }
 
-/// The roads of the ride in progress.
+/// What the ride screen draws: the roads, and the route planned over them.
+#[derive(Serialize)]
+struct RideMap {
+    roads: serde_json::Value,
+    route: Option<routes::RoutePreview>,
+}
+
 #[tauri::command]
-async fn graph_geojson(state: State<'_, AppState>) -> Result<serde_json::Value, String> {
+async fn ride_map(state: State<'_, AppState>) -> Result<RideMap, String> {
     let guard = state.session.lock().await;
     let s = guard.as_ref().ok_or("not connected")?;
-    Ok(geojson_of(&s.area))
+    Ok(RideMap {
+        roads: geojson_of(&s.area),
+        route: s.route.as_ref().map(|r| r.1.clone()),
+    })
+}
+
+/// The way home as planned; `None` unless being taken there.
+#[tauri::command]
+async fn home_line(state: State<'_, AppState>) -> Result<Option<routes::RoutePreview>, String> {
+    let guard = state.session.lock().await;
+    let s = guard.as_ref().ok_or("not connected")?;
+    Ok(s.engine
+        .way_home()
+        .1
+        .map(|way| routes::preview(&s.area, way)))
 }
 
 /// Where the 3D map's terrain tiles live, and the zoom they cover (§8 Stage
@@ -1323,6 +1635,15 @@ async fn dem_tiles(state: State<'_, AppState>) -> Result<DemInfo, String> {
             max_zoom,
             tiles: rendered,
         });
+    }
+    // Terrain drawn for maps this one has since outgrown.
+    for old in std::fs::read_dir(state.data_dir.join("dem"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.path() != dir)
+    {
+        let _ = std::fs::remove_dir_all(old.path());
     }
     let tiles = std::fs::read_to_string(&done)
         .map_err(|e| e.to_string())?
@@ -1402,6 +1723,7 @@ pub fn run() {
             list_rides,
             ride_detail,
             add_route,
+            make_routes,
             list_routes,
             open_route,
             delete_route,
@@ -1411,7 +1733,8 @@ pub fn run() {
             connect,
             disconnect,
             ride_command,
-            graph_geojson,
+            ride_map,
+            home_line,
             dem_tiles,
             map_overlays,
             teleport_at,
@@ -1465,7 +1788,7 @@ mod tests {
     fn an_interrupted_ride_carries_on_from_the_same_place() {
         let area = demo_area().unwrap();
         let last = sample(&area, 1, 60.0);
-        let start = rejoin(&area, &last).unwrap();
+        let start = rejoin(&area, &[last]).unwrap();
         let mut engine = Engine::new(RideConfig::default(), area, start);
         engine.carry_on_from(last.distance_m);
         let snap = engine.step(0.05, 180.0, RideAction::Camera);
@@ -1481,13 +1804,23 @@ mod tests {
         // Segment numbers mean something else now, but the road is still there.
         let mut last = sample(&area, 1, 60.0);
         last.segment = 9_999;
-        let start = rejoin(&area, &last).unwrap();
+        let start = rejoin(&area, &[last]).unwrap();
         let there = area.graph.segment(start.segment).unwrap();
         let p = there.point_at(start.at_m).0;
         assert!((p[0] - last.position[0]).hypot(p[1] - last.position[1]) < 1.0);
 
+        // Still going the way it was going.
+        let mut before = last;
+        before.position = there.point_at(start.at_m + 8.0).0;
+        for (samples, dir) in [
+            ([before, last], Dir::Reverse),
+            ([last, before], Dir::Forward),
+        ] {
+            assert_eq!(rejoin(&area, &samples).unwrap().dir, dir);
+        }
+
         last.position[0] += 50_000.0;
-        assert!(rejoin(&area, &last).is_err());
+        assert!(rejoin(&area, &[last]).is_err());
     }
 
     #[test]
@@ -1500,6 +1833,8 @@ mod tests {
             trainer: "sim".into(),
             mass_kg: 85.0,
             feel_pct: 50.0,
+            route: None,
+            ghost: None,
         };
         let recorder = Recorder::start(RideLog::create(dir.path(), &header).unwrap());
         recorder.push(sample(&demo_area().unwrap(), 1, 60.0));
@@ -1519,6 +1854,8 @@ mod tests {
             trainer: "sim".into(),
             mass_kg: 85.0,
             feel_pct: 50.0,
+            route: None,
+            ghost: None,
         };
         let still = Recorder::start(RideLog::create(dir.path(), &header).unwrap());
         assert_eq!(save_ride(still).unwrap(), None);

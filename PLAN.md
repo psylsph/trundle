@@ -390,7 +390,10 @@ Validated so far on Hardknott Pass only (see §11.1 spike B).
 - Dead end: turn round automatically. Roundabout: choose exit, travel
   clockwise. One-ways obeyed.
 - "Take me home": Dijkstra on the graph, preselect each turn; a chosen
-  off-route exit reroutes; arriving at home offers to finish. **Not built.**
+  off-route exit reroutes; arriving at home offers to finish. **Built
+  2026-12-29** (`ride-core::home`, on the shared search in `path`): `H` or the
+  button; turning round, in the road or a dead end, must save 250 m; it is
+  not kept across a crash.
 
 ### GPX
 
@@ -406,9 +409,9 @@ free ride with "Return to route"; at the end, carry on or finish.
 Viterbi match, preview, saved routes (`routes/` in the data dir), turns
 preselected, out-and-back turns made in the road, rejoining by riding back onto
 the route, and the route ahead drawn in purple in every view. **Not built:**
-"Ride to the start" (it always starts at the route's start), polyline roads for
-unmatched parts (the preview gives the matched share), and picking the route up
-again after a crash.
+"Ride to the start" (it always starts at the route's start) and polyline roads
+for unmatched parts (the preview gives the matched share). The ride log names
+the route and how far along it was, so a ride cut short carries on along it.
 
 ## 9. Screens and visuals
 
@@ -426,7 +429,8 @@ Visual stages:
   hillshade trial (removed when it proved suspect under software GL),
   Overpass buildings/woodland/water/parks overlays, first-person camera mode.
   It is the cheap test of whether 3D adds enough.
-- **Stage C — local world:** not started. Three.js: terrain chunks ~250 m with
+- **Stage C — local world:** a prototype was made on 2026-12-29 for the rider to
+  judge, outside the app; nothing goes in until they decide. Three.js: terrain chunks ~250 m with
   LOD; road surfaces over smoothed terrain, rider on the left; buildings from
   map outlines with estimated heights; hedges, verges, walls, trees, fields
   instanced from a fixed seed (Blender available for assets); fog; moving
@@ -586,26 +590,19 @@ the UI lint/tests/build. No CI step calls a live map service.
 
 ## 14. Backlog
 
-- **Generate route** (planned, not built): pick a distance, terrain and
-  shape on the start screen — "20 km flat", "20 km rolling", "20 km
-  hilly" — and Trundle builds a route on the graph for you. Terrain maps
-  to the climb the route must hit, chosen from the area's graph and §5.4
-  grades (flat: near-zero net climb; rolling: a few gentle rises; hilly:
-  real climbing). Shape: loop (back to the start) or one-way (point to
-  point). A pure, seeded `ride-core` function — same area, same seed, same
-  route — on the same Dijkstra machinery as "take me home", scored on
-  distance error, climb target and repeats. Preview on the map, then ride
-  it through the existing route machinery (saved in `routes/`, turns
-  preselected, purple ahead line). Seed varies per generation so the next
-  one is a different route.
-- **AI riding friends** (planned, not built): virtual companions on the ride
-  map that keep you company on solo spins. Simple models first, per the
-  rider: start as scripted pace partners (hold a target power/pace, chat
-  canned lines at junctions), then graduate to small local models — the
-  home machine already runs llama.cpp/Gemma-class models for other projects —
-  for conversation or pacing advice while riding. Offline-first like the map:
-  no cloud, local model behind a trait, optional. Never blocks the ride; the
-  engine doesn't depend on the friend existing.
+- ~~Generate route~~ (built 2026-12-29, `ride-core::generate`): distance,
+  terrain (flat, rolling, hilly) and shape (loop, one way) on the start
+  screen; a pure, seeded function on the same search as "take me home", scored
+  on distance error, climb per km, repeats and main roads. "Show Another" goes
+  through up to six, then uses a new seed. Saved in `routes/` only when ridden
+  or kept. Terrain is the nearest the map has: a hilly area has no flat 20 km
+  loop, and the preview shows the climbing.
+- **AI riding friends** (first step built 2026-12-29, `ride-core::company`):
+  Robin, Alex and Jo hold an easy, steady or brisk pace, wait or press on to
+  stay within sight, and say canned lines about the road. Still to do, ask
+  first: small local models for conversation or pacing advice. Offline-first
+  like the map: no cloud, local model behind a trait, optional. Never blocks
+  the ride; the engine doesn't depend on the friend existing.
 - **Waypoints** (planned): pin points on the map — a summit, a café, a view —
   that a generated or loaded route must pass through; routing runs
   start → waypoint → … → end. The natural extension of Generate route, and
@@ -617,6 +614,14 @@ the UI lint/tests/build. No CI step calls a live map service.
 - **Voice junction calls** (planned): spoken turn announcements ("in 150 m,
   turn left onto …") over the junction banners, using the system TTS; no
   audio assets, mute switch in settings.
+- **Ambient sound and bike noises** (planned): a low background layer so a
+  ride feels less silent — wind that grows with speed, tyre hum on tarmac,
+  and freehub/cassette clicks on coasting, mixed at a modest volume. Short
+  looped clips under the data dir (a few hundred KB each, downloaded once
+  alongside the area pack or bundled), generated procedurally if asset size
+  matters. Speed-driven like the gradient slider: a sound toggle and volume
+  in settings, off by default. Never blocks or pauses the ride; the engine
+  does not depend on it. Stage C (§9) companion to the 3D scene.
 - **Heart rate zones** (planned): five colour-coded zones from the strap with
   a configurable max HR, shown on the ride screen and logged per second (log
   format extension; older logs still read).
@@ -650,11 +655,12 @@ the UI lint/tests/build. No CI step calls a live map service.
   treats rides without GPS as indoor, so check how an upload classifies and,
   if it comes out outdoor, switch to indoor cycling (`sub_sport = 6`) or
   leave the positions out.
-- ESP32 handlebar buttons for turns, braking, U-turn
+- ~~ESP32 handlebar buttons~~ (not wanted, rider's decision 2026-12-29)
 - ~~Heart rate strap~~ (built: matched a watch 2026-12-29; one 28 s gap to
   explain — strap events now shown in debug and saved as log notes)
 - ERG mode and structured workouts
-- Ghost of a previous ride
+- ~~Ghost of a previous ride~~ (built 2026-12-29: "Race This Ride" on a past
+  ride's summary)
 - "Roads ridden" map
 - Real local weather and wind (particles for rain, snow and leaves tie into
   the Stage C look checklist, §9)

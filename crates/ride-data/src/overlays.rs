@@ -14,16 +14,17 @@ use crate::tiles::TileId;
 
 type Line = Vec<[f64; 2]>;
 
-/// Fetch the railway bridges for tiles without them. Few and small, so one
-/// request covers them all.
+/// Fetch the railway bridges for tiles without them (for all, with `refresh`).
+/// Few and small, so one request covers them all.
 pub async fn download_rail_bridges(
     cache: &AreaCache,
     tiles: &BTreeSet<TileId>,
     source: &OverpassSource,
+    refresh: bool,
 ) -> Result<(), DataError> {
     let mut wanted = Vec::new();
     for &tile in tiles {
-        if cache.cached_rail_bridges(tile)?.is_none() {
+        if refresh || cache.cached_rail_bridges(tile)?.is_none() {
             wanted.push(tile);
         }
     }
@@ -74,14 +75,15 @@ pub fn saved_rail_bridges(
     Ok((lines, missing))
 }
 
-/// Fetch the tiles not saved yet, stopping at the first failure.
+/// Fetch the tiles not saved yet (all, with `refresh`), stopping at the first failure.
 pub async fn download(
     cache: &AreaCache,
     tiles: &BTreeSet<TileId>,
     source: &OverpassSource,
+    refresh: bool,
 ) -> Result<(), DataError> {
     for &tile in tiles {
-        if cache.cached_overlays(tile)?.is_none() {
+        if refresh || cache.cached_overlays(tile)?.is_none() {
             let found = source.overlays(tile.bbox().to_wgs84_latlon()?).await?;
             cache.put_overlays(tile, &found)?;
         }

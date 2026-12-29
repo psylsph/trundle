@@ -1,15 +1,18 @@
 <script lang="ts">
   // Trundle main window: start screen, first-run setup, ride.
   import {
+    addRoute,
     appInfo,
     connect,
     disconnect,
-    graphGeojson,
     listRoutes,
-    openRoute,
+    makeRoutes,
+    rideMap,
     saveUnfinished,
   } from './lib/bridge'
+  import { FRIENDS, pacesOf } from './lib/company'
   import { describeRide, rideDate } from './lib/format'
+  import Generate from './lib/Generate.svelte'
   import { POWER_WINDOWS, savedPowerWindow } from './lib/power'
   import Ride from './lib/Ride.svelte'
   import RoutePreview from './lib/RoutePreview.svelte'
@@ -21,9 +24,11 @@
     AppInfo,
     Frame,
     HeartChoice,
+    MadeRoute,
     OpenRoute,
+    RideMap,
     RideSummary,
-    RoutePreview as Preview,
+    RouteWish,
     TrainerInfo,
   } from './lib/types'
 
@@ -32,18 +37,27 @@
   let showRides = $state(false)
   /** The ride whose summary is open. */
   let viewing = $state<string | null>(null)
-  /** The route being ridden, to draw on the road. */
-  let riding = $state.raw<Preview | null>(null)
   let showRoutes = $state(false)
   /** The route open for a look before riding. */
   let route = $state.raw<OpenRoute | null>(null)
+  let wish = $state.raw<RouteWish>({
+    metres: 20_000,
+    terrain: 'rolling',
+    shape: 'loop',
+    ...JSON.parse(localStorage.getItem('wish') ?? '{}'),
+    seed: Date.now() % 1_000_000,
+  })
+  /** Routes just made up, and the one being looked at. */
+  let made = $state.raw<MadeRoute[]>([])
+  let look = $state(0)
   let frame = $state.raw<Frame | null>(null)
   let info = $state<TrainerInfo | null>(null)
-  let geojson = $state.raw<unknown>(null)
+  let map = $state.raw<RideMap | null>(null)
   let seed = $state(7)
   let busy = $state(false)
   let real = $state(localStorage.getItem('trainer') === 'kickr')
   let heart = $state<HeartChoice>((localStorage.getItem('heart') as HeartChoice | null) ?? 'off')
+  let friends = $state(localStorage.getItem('friends') ?? 'none')
   let feel = $state(50)
   let powerWindow = $state(savedPowerWindow(localStorage.getItem('powerWindow')))
   let err = $state<string | null>(null)
@@ -72,37 +86,101 @@
   }
   load()
 
-  /** `along` is a route already open, or the name of a saved one. */
-  async function ride(
-    demo: boolean,
-    resume: string | null = null,
-    along: OpenRoute | string | null = null,
-  ) {
+  interface Ride {
+    demo?: boolean
+    /** An unfinished ride to carry on with. */
+    resume?: string
+    /** A saved route to follow. */
+    route?: string
+    /** A finished ride to race. */
+    ghost?: string
+  }
+
+  async function ride({ demo = false, resume, route: along, ghost }: Ride = {}) {
     busy = true
     err = null
     saved = null
     try {
       if (!resume) localStorage.setItem('trainer', real ? 'kickr' : 'sim')
       localStorage.setItem('heart', heart)
-      const open = typeof along === 'string' ? await openRoute(along) : along
       // Kept once ridden, so that a route added later does not take its place.
-      if (typeof along === 'string') localStorage.setItem('testRoute', along)
-      const gpx = open?.gpx ?? null
+      if (along && along === practice) localStorage.setItem('testRoute', along)
       const trainer = await connect(
-        { seed: Number(seed) || 7, demo, real, feelPct: feel, heart, resume, gpx },
+        {
+          seed: Number(seed) || 7,
+          demo,
+          real,
+          feelPct: feel,
+          heart,
+          resume: resume ?? null,
+          route: along,
+          ghost,
+          friends: pacesOf(friends),
+        },
         (f) => {
           frame = f
         },
       )
-      geojson = await graphGeojson()
-      riding = open?.preview ?? null
+      map = await rideMap()
       info = trainer
       route = null
+      made = []
+      viewing = null
+      showRides = false
       showRoutes = false
     } catch (e) {
       err = String(e)
     } finally {
       busy = false
+    }
+  }
+
+  /** Make up some routes; each time different ones. */
+  async function generate() {
+    busy = true
+    err = null
+    saved = null
+    try {
+      wish = { ...wish, seed: wish.seed + 1 }
+      localStorage.setItem('wish', JSON.stringify(wish))
+      made = await makeRoutes(wish)
+      look = 0
+    } catch (e) {
+      err = String(e)
+    } finally {
+      busy = false
+    }
+  }
+
+  function another() {
+    if (look + 1 < made.length) look += 1
+    else generate()
+  }
+
+  /** Keep the made-up route on show, then ride it if asked. */
+  async function keepMade(riding: boolean) {
+    busy = true
+    err = null
+    try {
+      const { name } = await addRoute(`${made[look].name}.gpx`, made[look].gpx)
+      if (riding) {
+        await ride({ route: name })
+      } else {
+        made = []
+        showRoutes = true
+      }
+    } catch (e) {
+      err = String(e)
+    } finally {
+      busy = false
+    }
+  }
+
+  async function redraw() {
+    try {
+      map = await rideMap()
+    } catch {
+      // The ride has just ended.
     }
   }
 
@@ -136,7 +214,7 @@
     }
     frame = null
     info = null
-    geojson = null
+    map = null
   }
 
   async function keep(file: string) {
@@ -155,7 +233,7 @@
 
 <main>
   {#if info}
-    <Ride {frame} {info} {geojson} {powerWindow} route={riding} onFinish={finish} />
+    <Ride {frame} {info} geojson={map?.roads ?? null} {powerWindow} route={map?.route} onFinish={finish} onMapGrown={redraw} />
   {:else if settingUp}
     <Setup
       previous={app?.setup ?? null}
@@ -164,16 +242,39 @@
       onCancel={cancelSetup}
     />
   {:else if viewing}
-    <Summary file={viewing} onClose={() => (viewing = null)} />
+    {#if err}<p class="err" data-testid="connect-error">{err}</p>{/if}
+    <Summary
+      file={viewing}
+      starting={busy}
+      onRace={(ghost) => ride({ ghost })}
+      onClose={() => {
+        viewing = null
+        err = null
+      }}
+    />
   {:else if route}
     {#if err}<p class="err" data-testid="connect-error">{err}</p>{/if}
     <RoutePreview
       name={route.name}
       route={route.preview}
       {busy}
-      onRide={() => ride(false, null, route)}
+      onRide={() => ride({ route: route?.name })}
       onCancel={() => {
         route = null
+        err = null
+      }}
+    />
+  {:else if made.length}
+    {#if err}<p class="err" data-testid="connect-error">{err}</p>{/if}
+    <RoutePreview
+      name={made[look].name}
+      route={made[look].preview}
+      {busy}
+      onRide={() => keepMade(true)}
+      onSave={() => keepMade(false)}
+      onAnother={another}
+      onCancel={() => {
+        made = []
         err = null
       }}
     />
@@ -195,9 +296,11 @@
       {#if unfinished}
         <div class="note" data-testid="unfinished">
           <p>
-            Your ride on {rideDate(unfinished.started_unix_ms)} was cut short: {describeRide(unfinished)}.
+            Your ride on {rideDate(unfinished.started_unix_ms)} was cut short: {describeRide(unfinished)}{unfinished.route
+              ? `, following ${unfinished.route}`
+              : ''}.
           </p>
-          <button class="ghost" onclick={() => ride(false, unfinished.file)} disabled={busy}>
+          <button class="ghost" onclick={() => ride({ resume: unfinished.file })} disabled={busy}>
             Carry On ({unfinished.simulated ? 'Simulated Bike' : 'KICKR'})
           </button>
           <button class="ghost" onclick={() => keep(unfinished.file)} disabled={busy}>
@@ -207,7 +310,7 @@
       {/if}
       <button
         class="go"
-        onclick={() => ride(false, null, practice || null)}
+        onclick={() => ride({ route: practice || undefined })}
         disabled={busy || !app?.setup || !app.has_area}
         data-testid="ride-home"
       >
@@ -217,17 +320,20 @@
           {practice ? 'Ride the Route' : 'Ride from Home'}
         {/if}
       </button>
+      {#if app?.setup && app.has_area}
+        <Generate bind:wish {busy} onGenerate={generate} />
+      {/if}
       <button
         class="ghost"
         onclick={() => (showRoutes = true)}
         disabled={busy || !app?.setup || !app.has_area}
       >
-        GPX Routes
+        Saved Routes
       </button>
       <button class="ghost" onclick={() => (settingUp = true)} disabled={busy}>
         {app?.setup ? 'Change Home, Weight or Area' : 'Set Up Home'}
       </button>
-      <button class="ghost" onclick={() => ride(true)} disabled={busy} data-testid="connect-sim">
+      <button class="ghost" onclick={() => ride({ demo: true })} disabled={busy} data-testid="connect-sim">
         Try the Demo Village
       </button>
       <button class="ghost" onclick={() => (showRides = true)} disabled={busy}>
@@ -256,6 +362,19 @@
           {#if !real || heart === 'sim'}
             <option value="sim">Simulated (Test Mode)</option>
           {/if}
+        </select>
+      </label>
+      <label class="row">
+        Ride With
+        <select
+          bind:value={friends}
+          onchange={() => localStorage.setItem('friends', friends)}
+          disabled={busy}
+          data-testid="friends"
+        >
+          {#each FRIENDS as f (f.value)}
+            <option value={f.value}>{f.label}</option>
+          {/each}
         </select>
       </label>
       <label class="row">
