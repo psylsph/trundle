@@ -1,6 +1,14 @@
 <script lang="ts">
   // Trundle main window: start screen, first-run setup, ride.
-  import { appInfo, connect, disconnect, graphGeojson, saveUnfinished } from './lib/bridge'
+  import {
+    appInfo,
+    connect,
+    disconnect,
+    graphGeojson,
+    listRoutes,
+    openRoute,
+    saveUnfinished,
+  } from './lib/bridge'
   import { describeRide, rideDate } from './lib/format'
   import { POWER_WINDOWS, savedPowerWindow } from './lib/power'
   import Ride from './lib/Ride.svelte'
@@ -40,6 +48,15 @@
   let powerWindow = $state(savedPowerWindow(localStorage.getItem('powerWindow')))
   let err = $state<string | null>(null)
   let saved = $state<RideSummary | null>(null)
+  /** Saved routes, newest first. */
+  let routes = $state<string[]>([])
+  /** The route last chosen for test mode: '' for none, null if never chosen. */
+  let testRoute = $state(localStorage.getItem('testRoute'))
+  /** What the ride button follows. Test mode rides a saved route if there is one. */
+  const practice = $derived.by(() => {
+    if (real || testRoute === '') return ''
+    return testRoute && routes.includes(testRoute) ? testRoute : (routes[0] ?? '')
+  })
   const unfinished = $derived(app?.unfinished[0] ?? null)
 
   async function load() {
@@ -48,24 +65,37 @@
       feel = app.feel_pct
       // First run goes straight to setup.
       settingUp = !app.setup || !app.has_area
+      routes = await listRoutes()
     } catch (e) {
       err = String(e)
     }
   }
   load()
 
-  async function ride(demo: boolean, resume: string | null = null, gpx: string | null = null) {
+  /** `along` is a route already open, or the name of a saved one. */
+  async function ride(
+    demo: boolean,
+    resume: string | null = null,
+    along: OpenRoute | string | null = null,
+  ) {
     busy = true
     err = null
     saved = null
     try {
       if (!resume) localStorage.setItem('trainer', real ? 'kickr' : 'sim')
       localStorage.setItem('heart', heart)
-      const trainer = await connect({ seed: Number(seed) || 7, demo, real, feelPct: feel, heart, resume, gpx }, (f) => {
-        frame = f
-      })
+      const open = typeof along === 'string' ? await openRoute(along) : along
+      // Kept once ridden, so that a route added later does not take its place.
+      if (typeof along === 'string') localStorage.setItem('testRoute', along)
+      const gpx = open?.gpx ?? null
+      const trainer = await connect(
+        { seed: Number(seed) || 7, demo, real, feelPct: feel, heart, resume, gpx },
+        (f) => {
+          frame = f
+        },
+      )
       geojson = await graphGeojson()
-      riding = gpx ? (route?.preview ?? null) : null
+      riding = open?.preview ?? null
       info = trainer
       route = null
       showRoutes = false
@@ -86,11 +116,21 @@
     }
   }
 
+  async function closeRoutes() {
+    showRoutes = false
+    try {
+      routes = await listRoutes()
+    } catch (e) {
+      err = String(e)
+    }
+  }
+
   async function finish() {
     try {
       saved = await disconnect()
       viewing = saved?.file ?? null
       app = await appInfo()
+      routes = await listRoutes()
     } catch (e) {
       err = String(e)
     }
@@ -131,14 +171,17 @@
       name={route.name}
       route={route.preview}
       {busy}
-      onRide={() => ride(false, null, route?.gpx)}
+      onRide={() => ride(false, null, route)}
       onCancel={() => {
         route = null
         err = null
       }}
     />
   {:else if showRoutes}
-    <Routes onClose={() => (showRoutes = false)} onOpen={(r) => (route = r)} />
+    <Routes
+      onClose={closeRoutes}
+      onOpen={(r) => (route = r)}
+    />
   {:else if showRides}
     <Rides onClose={() => (showRides = false)} onOpen={(file) => (viewing = file)} />
   {:else}
@@ -164,11 +207,15 @@
       {/if}
       <button
         class="go"
-        onclick={() => ride(false)}
+        onclick={() => ride(false, null, practice || null)}
         disabled={busy || !app?.setup || !app.has_area}
         data-testid="ride-home"
       >
-        {busy ? (real ? 'Finding Trainer…' : 'Loading…') : 'Ride from Home'}
+        {#if busy}
+          {real ? 'Finding Trainer…' : 'Loading…'}
+        {:else}
+          {practice ? 'Ride the Route' : 'Ride from Home'}
+        {/if}
       </button>
       <button
         class="ghost"
@@ -232,6 +279,25 @@
         </span>
       </label>
       <p class="muted small hint">100% is the real hill. It changes only what the trainer pushes back.</p>
+      {#if !real && routes.length}
+        <label class="row">
+          Route
+          <select
+            value={practice}
+            onchange={(e) => {
+              testRoute = e.currentTarget.value
+              localStorage.setItem('testRoute', testRoute)
+            }}
+            disabled={busy}
+            data-testid="test-route"
+          >
+            {#each routes as name (name)}
+              <option value={name}>{name}</option>
+            {/each}
+            <option value="">None, Start from Home</option>
+          </select>
+        </label>
+      {/if}
       {#if !real}
         <label class="row small muted">
           Simulator Seed

@@ -313,8 +313,9 @@
     // the source alone is not reactive.
     const on = mode !== '2d' && !!dem && !!map.getSource('dem')
     // At true scale even a steep hill looks mild from the saddle, so the
-    // picture stretches heights there by half. Gradients and resistance stay real.
-    if (on) map.setTerrain({ source: 'dem', exaggeration: mode === 'fp' ? 1.5 : 1 })
+    // picture stretches heights there by a fifth (by half was too much on a
+    // real ride). Gradients and resistance stay real.
+    if (on) map.setTerrain({ source: 'dem', exaggeration: mode === 'fp' ? 1.2 : 1 })
     else map.setTerrain(null)
     if (on && !map.getLayer('hill')) {
       // Above the roads, so a slope shades the tarmac as well as the fields.
@@ -325,7 +326,7 @@
           type: 'hillshade',
           source: 'shade',
           paint: {
-            'hillshade-exaggeration': 0.8,
+            'hillshade-exaggeration': 0.55,
             'hillshade-illumination-direction': 225,
             'hillshade-illumination-anchor': 'map',
             'hillshade-shadow-color': '#1f2a1c',

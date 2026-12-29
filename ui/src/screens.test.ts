@@ -1,6 +1,6 @@
 // What the start and setup screens say, and where their actions sit.
 import { fireEvent, render } from '@testing-library/svelte'
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import App from './App.svelte'
 
@@ -13,6 +13,10 @@ vi.mock('./lib/bridge', async (original) => ({
     feel_pct: 50,
     unfinished: [],
   }),
+  connect: async (options: { gpx: string | null }) => {
+    ridden.push(options.gpx)
+    throw 'no trainer here'
+  },
   listRides: async () => [ride],
   rideDetail: async () => detail,
   listRoutes: async () => [...saved],
@@ -21,7 +25,7 @@ vi.mock('./lib/bridge', async (original) => ({
     saved.push(name)
     return { name, gpx, preview }
   },
-  openRoute: async (name: string) => ({ name, gpx: '<gpx/>', preview }),
+  openRoute: async (name: string) => ({ name, gpx: `<gpx>${name}</gpx>`, preview }),
   deleteRoute: async (name: string) => {
     saved.splice(saved.indexOf(name), 1)
   },
@@ -57,6 +61,8 @@ const detail = vi.hoisted(() => ({
 }))
 
 const saved = vi.hoisted((): string[] => [])
+/** The route of each ride asked for. */
+const ridden = vi.hoisted((): (string | null)[] => [])
 const preview = vi.hoisted(() => ({
   distance_m: 12_345,
   climbing_m: 210,
@@ -99,6 +105,12 @@ async function setup() {
   await fireEvent.click(screen.getByText('Change Home, Weight or Area'))
   return screen
 }
+
+beforeEach(() => {
+  localStorage.clear()
+  saved.length = 0
+  ridden.length = 0
+})
 
 describe('labels', () => {
   it('spots a label that is not in title case', () => {
@@ -143,6 +155,52 @@ describe('ride summary', () => {
     expect(labels(screen.container).filter((l) => lowerCased(l).length)).toEqual([])
     await fireEvent.click(screen.getByText('Done'))
     expect(screen.getByText('View')).toBeTruthy()
+  })
+})
+
+describe('the ride button', () => {
+  const choose = (el: HTMLElement, value: string) => fireEvent.change(el, { target: { value } })
+
+  it('rides from home when there are no saved routes', async () => {
+    const screen = await start()
+    expect(screen.queryByTestId('test-route')).toBeNull()
+    await fireEvent.click(screen.getByText('Ride from Home'))
+    await screen.findByText('no trainer here')
+    expect(ridden).toEqual([null])
+  })
+
+  it('follows a saved route in test mode, and keeps to it when another is added', async () => {
+    saved.push('Hills')
+    let screen = await start()
+    await fireEvent.click(await screen.findByText('Ride the Route'))
+    await screen.findByText('no trainer here')
+    screen.unmount()
+
+    saved.unshift('Newer')
+    screen = await start()
+    await fireEvent.click(await screen.findByText('Ride the Route'))
+    await screen.findByText('no trainer here')
+    expect(ridden).toEqual(['<gpx>Hills</gpx>', '<gpx>Hills</gpx>'])
+  })
+
+  it('starts from home on the KICKR, or when no route is chosen', async () => {
+    saved.push('Hills')
+    let screen = await start()
+    await choose(await screen.findByTestId('test-route'), '')
+    expect(screen.getByText('Ride from Home')).toBeTruthy()
+    screen.unmount()
+
+    // Remembered, until another is chosen.
+    screen = await start()
+    expect(await screen.findByTestId('test-route')).toHaveProperty('value', '')
+    await choose(screen.getByTestId('test-route'), 'Hills')
+    expect(screen.getByText('Ride the Route')).toBeTruthy()
+
+    await choose(screen.getByTestId('trainer'), 'kickr')
+    expect(screen.queryByTestId('test-route')).toBeNull()
+    await fireEvent.click(screen.getByText('Ride from Home'))
+    await screen.findByText('no trainer here')
+    expect(ridden).toEqual([null])
   })
 })
 

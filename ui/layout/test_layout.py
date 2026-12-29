@@ -62,6 +62,7 @@ CONTROLS = """
     return {
       tag: e.tagName.toLowerCase(), type: e.type, id: e.dataset.testid ?? null,
       text: e.textContent.trim(), appearance: s.appearance, font: px(s.fontSize),
+      ending: s.textOverflow,
       left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width,
       room: e.clientWidth - px(s.paddingLeft) - px(s.paddingRight),
       need: Math.max(0, ...texts.map((t) => pen.measureText(t).width)),
@@ -151,7 +152,11 @@ class Layout(unittest.TestCase):
             if c['tag'] == 'select':
                 # WebKitGTK's own menu list adds padding and clips the text.
                 self.assertEqual(c['appearance'], 'none', name)
-                self.assertGreaterEqual(c['room'], c['need'], f'{name}: text cut off sideways')
+                if c['id'] == 'test-route':
+                    # Named by the rider, so any length: shortened with dots.
+                    self.assertEqual(c['ending'], 'ellipsis', name)
+                else:
+                    self.assertGreaterEqual(c['room'], c['need'], f'{name}: text cut off sideways')
                 self.assertGreaterEqual(c['tall'], c['font'] * 1.15, f'{name}: text cut off')
                 self.assertLessEqual(c['font'], 16, f'{name}: text too large')
             self.assertFalse(c['overflows'], f'{name}: label does not fit')
@@ -162,11 +167,21 @@ class Layout(unittest.TestCase):
             self.check_controls(page)
             # The settings share one column: same left edge, same width.
             selects = [c for c in page.controls() if c['tag'] == 'select']
-            self.assertEqual(len(selects), 3)
+            route = page.js("!!document.querySelector('[data-testid=test-route]')")
+            self.assertEqual(len(selects), 4 if route else 3)
             self.assertEqual(len({round(c['left']) for c in selects}), 1)
             self.assertEqual(len({round(c['width']) for c in selects}), 1)
 
         self.every_page(check)
+
+    def test_route_choice_is_for_test_mode(self):
+        for trainer, there in (('kickr', False), ('sim', True)):
+            page = Page(self.url, SIZES[0], trainer)
+            try:
+                self.assertEqual(
+                    page.js("!!document.querySelector('[data-testid=test-route]')"), there)
+            finally:
+                page.close()
 
     def test_summary_screen(self):
         def check(page):
