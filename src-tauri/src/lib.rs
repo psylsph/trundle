@@ -24,6 +24,7 @@ use ride_data::geocode::{Geocoder, Place};
 use ride_data::live::LiveSource;
 use ride_data::loader::{self, Coverage, Progress, Snap, compass};
 use ride_data::store::{HomeChoice, Setup, Store};
+use ride_record::fit;
 use ride_record::log::{Header, Ride, RideLog, Sample};
 use ride_record::recorder::Recorder;
 use ride_record::rides::{self, Summary};
@@ -60,6 +61,9 @@ const EDGE_MARGIN_M: f64 = 60.0;
 const REJOIN_M: f64 = 50.0;
 /// Rides shorter than this never got going and are not kept.
 const MIN_RIDE_M: f64 = 1.0;
+/// Left off each end of an export on request, to hide home (build plan §10).
+const TRIM_M: f64 = 200.0;
+const STRAVA_UPLOAD: &str = "https://www.strava.com/upload/select";
 
 /// One frame pushed to the UI at 20 Hz.
 #[derive(Clone, Serialize)]
@@ -186,10 +190,12 @@ pub struct AppState {
     store: Arc<Store>,
     geocoder: Arc<Geocoder>,
     data_dir: PathBuf,
+    export_dir: PathBuf,
+    last_export: Arc<Mutex<Option<PathBuf>>>,
 }
 
 impl AppState {
-    fn new(data_dir: PathBuf) -> Result<Self, String> {
+    fn new(data_dir: PathBuf, export_dir: PathBuf) -> Result<Self, String> {
         let store = Store::open(&data_dir.join("settings.sqlite")).map_err(|e| e.to_string())?;
         Ok(Self {
             session: Arc::default(),
@@ -199,6 +205,8 @@ impl AppState {
             store: Arc::new(store),
             geocoder: Arc::default(),
             data_dir,
+            export_dir,
+            last_export: Arc::default(),
         })
     }
 
@@ -530,6 +538,61 @@ fn app_info(state: State<'_, AppState>) -> Result<AppInfo, String> {
 #[tauri::command]
 fn save_unfinished(file: String, state: State<'_, AppState>) -> Result<Summary, String> {
     rides::save_unfinished(&state.rides_dir(), &file).map_err(|e| e.to_string())
+}
+
+/// Past rides, newest first.
+#[tauri::command]
+fn list_rides(state: State<'_, AppState>) -> Vec<Summary> {
+    rides::finished(&state.rides_dir())
+}
+
+/// The FIT file for a ride, less its first and last `trim_m`.
+fn fit_file(ride: &Ride, trim_m: f64) -> Result<Vec<u8>, String> {
+    let kept = fit::trimmed(&ride.samples, trim_m);
+    fit::activity(&ride.header, kept, |[e, n]| bng_to_wgs84(e, n))
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "that ride is too short to trim: untick the 200 m option".into())
+}
+
+/// Write a ride as a FIT file and return where. `label` is the ride's local
+/// date and time, for the file name.
+#[tauri::command]
+fn export_ride(
+    file: String,
+    label: String,
+    trim: bool,
+    state: State<'_, AppState>,
+) -> Result<String, String> {
+    let ride = rides::read_finished(&state.rides_dir(), &file).map_err(|e| e.to_string())?;
+    let bytes = fit_file(&ride, if trim { TRIM_M } else { 0.0 })?;
+    let label: String = label
+        .chars()
+        .filter(|c| c.is_ascii_digit() || *c == '-')
+        .collect();
+    let kind = if trim { "-trimmed" } else { "" };
+    let path = state
+        .export_dir
+        .join(format!("local-ride-{label}{kind}.fit"));
+    std::fs::create_dir_all(&state.export_dir)
+        .and_then(|()| std::fs::write(&path, bytes))
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    let shown = path.display().to_string();
+    *state.last_export.lock().unwrap() = Some(path);
+    Ok(shown)
+}
+
+/// Show the last export in the file manager.
+#[tauri::command]
+fn show_export(state: State<'_, AppState>) -> Result<(), String> {
+    let path = state.last_export.lock().unwrap().clone();
+    let path = path.ok_or("nothing exported yet")?;
+    tauri_plugin_opener::reveal_item_in_dir(path).map_err(|e| e.to_string())
+}
+
+/// Open Strava's upload page in the browser; the rider picks the file there.
+#[tauri::command]
+fn open_strava() -> Result<(), String> {
+    tauri_plugin_opener::open_url(STRAVA_UPLOAD, None::<&str>).map_err(|e| e.to_string())
 }
 
 /// Where to pick up an interrupted ride. The same road at the same place, or
@@ -947,11 +1010,11 @@ pub fn run() {
     tauri::Builder::default()
         .setup(|app| {
             // `LOCAL_RIDE_DATA` moves settings and downloads elsewhere.
-            let data_dir = match std::env::var_os("LOCAL_RIDE_DATA") {
-                Some(dir) => PathBuf::from(dir),
-                None => app.path().app_data_dir()?,
+            let (data_dir, export_dir) = match std::env::var_os("LOCAL_RIDE_DATA") {
+                Some(dir) => (PathBuf::from(&dir), PathBuf::from(dir).join("exports")),
+                None => (app.path().app_data_dir()?, app.path().download_dir()?),
             };
-            let state = AppState::new(data_dir)?;
+            let state = AppState::new(data_dir, export_dir)?;
             tauri::async_runtime::spawn(run_loop(state.clone()));
             app.manage(state);
             Ok(())
@@ -963,6 +1026,10 @@ pub fn run() {
             snap_road,
             save_setup,
             save_unfinished,
+            list_rides,
+            export_ride,
+            show_export,
+            open_strava,
             connect,
             disconnect,
             ride_command,
@@ -1029,6 +1096,25 @@ mod tests {
 
         last.position[0] += 50_000.0;
         assert!(rejoin(&area, &last).is_err());
+    }
+
+    #[test]
+    fn exports_a_ride_and_refuses_to_trim_a_short_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let header = Header {
+            started_unix_ms: 1_700_000_000_000,
+            simulated: true,
+            demo: true,
+            trainer: "sim".into(),
+            mass_kg: 85.0,
+            feel_pct: 50.0,
+        };
+        let recorder = Recorder::start(RideLog::create(dir.path(), &header).unwrap());
+        recorder.push(sample(&demo_area().unwrap(), 1, 60.0));
+        let saved = save_ride(recorder).unwrap().unwrap();
+        let ride = rides::read_finished(dir.path(), &saved.file).unwrap();
+        assert_eq!(&fit_file(&ride, 0.0).unwrap()[8..12], b".FIT");
+        assert!(fit_file(&ride, TRIM_M).unwrap_err().contains("too short"));
     }
 
     #[test]

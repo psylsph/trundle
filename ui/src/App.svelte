@@ -1,13 +1,15 @@
 <script lang="ts">
   // local-ride main window: start screen, first-run setup, ride.
   import { appInfo, connect, disconnect, graphGeojson, saveUnfinished } from './lib/bridge'
-  import { describeRide } from './lib/format'
+  import { describeRide, rideDate } from './lib/format'
   import Ride from './lib/Ride.svelte'
+  import Rides from './lib/Rides.svelte'
   import Setup from './lib/Setup.svelte'
   import type { AppInfo, Frame, RideSummary, TrainerInfo } from './lib/types'
 
   let app = $state<AppInfo | null>(null)
   let settingUp = $state(false)
+  let showRides = $state(false)
   let frame = $state.raw<Frame | null>(null)
   let info = $state<TrainerInfo | null>(null)
   let geojson = $state.raw<unknown>(null)
@@ -84,6 +86,8 @@
       onDone={load}
       onCancel={() => (settingUp = false)}
     />
+  {:else if showRides}
+    <Rides onClose={() => (showRides = false)} />
   {:else}
     <section class="start">
       <h1>local-ride</h1>
@@ -93,10 +97,7 @@
       {#if unfinished}
         <div class="note" data-testid="unfinished">
           <p>
-            Your ride on {new Date(unfinished.started_unix_ms).toLocaleString('en-GB', {
-              dateStyle: 'medium',
-              timeStyle: 'short',
-            })} was cut short: {describeRide(unfinished)}.
+            Your ride on {rideDate(unfinished.started_unix_ms)} was cut short: {describeRide(unfinished)}.
           </p>
           <button class="ghost" onclick={() => ride(false, unfinished.file)} disabled={busy}>
             Carry on ({unfinished.simulated ? 'simulated bike' : 'KICKR'})
@@ -119,6 +120,9 @@
       </button>
       <button class="ghost" onclick={() => ride(true)} disabled={busy} data-testid="connect-sim">
         Try the demo village
+      </button>
+      <button class="ghost" onclick={() => (showRides = true)} disabled={busy}>
+        Past rides
       </button>
       <label class="row">
         Trainer

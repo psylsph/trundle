@@ -3,10 +3,10 @@
 //! - [`log`] — one append-only file per ride, a checksum on every record
 //! - [`recorder`] — writes the log on its own thread, so a slow disk never
 //!   holds up the ride
-//! - [`rides`] — unfinished rides after a crash, and ride summaries
-//!
-//! Still to come: `fit` (FIT writer) and the SQLite summaries.
+//! - [`rides`] — past and unfinished rides, and ride summaries
+//! - [`fit`] — FIT export
 
+pub mod fit;
 pub mod log;
 pub mod recorder;
 pub mod rides;
@@ -23,7 +23,7 @@ pub enum RecordError {
     Header(#[from] serde_json::Error),
     #[error("the ride is already finished")]
     Finished,
-    #[error("no such unfinished ride")]
+    #[error("no such ride")]
     NoSuchRide,
     #[error("the ride recorder stopped unexpectedly")]
     Stopped,

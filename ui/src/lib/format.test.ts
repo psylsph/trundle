@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { describeRide, formatDistance, formatSpeed, mToKm, mpsToKmh } from './format'
+import { describeRide, fileLabel, formatDistance, formatSpeed, mToKm, mpsToKmh } from './format'
 
 describe('describeRide', () => {
   it('sums a ride up in one line', () => {
@@ -16,6 +16,12 @@ describe('describeRide', () => {
       average_power_w: 181.7,
     }
     expect(describeRide(ride)).toBe('12.34 km in 41:05, 120 m climbed, 182 W average')
+  })
+})
+
+describe('fileLabel', () => {
+  it('is the local start time', () => {
+    expect(fileLabel(new Date(2026, 0, 5, 9, 7).getTime())).toBe('2026-01-05-0907')
   })
 })
 

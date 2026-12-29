@@ -5,7 +5,15 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 
 use crate::RecordError;
-use crate::log::{Ride, RideLog, ends_finished};
+use crate::log::{Ride, RideLog, Sample, ends_finished};
+
+/// Every rise added up.
+pub(crate) fn climbing_m(samples: &[Sample]) -> f64 {
+    samples
+        .windows(2)
+        .map(|w| (w[1].elevation_m - w[0].elevation_m).max(0.0))
+        .sum()
+}
 
 /// The figures for one ride.
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -34,11 +42,7 @@ impl Summary {
             trainer: ride.header.trainer.clone(),
             duration_s: last.map_or(0.0, |s| s.elapsed_s),
             distance_m: last.map_or(0.0, |s| s.distance_m),
-            climbing_m: ride
-                .samples
-                .windows(2)
-                .map(|w| (w[1].elevation_m - w[0].elevation_m).max(0.0))
-                .sum(),
+            climbing_m: climbing_m(&ride.samples),
             average_power_w: ride.samples.iter().map(|s| s.power_w).sum::<f64>() / n,
         }
     }
@@ -53,13 +57,22 @@ impl Summary {
 /// Files that cannot be read are left alone, and so are rides with nothing
 /// in them.
 pub fn unfinished(dir: &Path) -> Vec<Summary> {
+    list(dir, false)
+}
+
+/// Completed rides, newest first.
+pub fn finished(dir: &Path) -> Vec<Summary> {
+    list(dir, true)
+}
+
+fn list(dir: &Path, want_finished: bool) -> Vec<Summary> {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return Vec::new();
     };
     let mut found: Vec<Summary> = entries
         .filter_map(|e| Some(e.ok()?.path()))
         .filter(|p| p.extension().is_some_and(|x| x == "ride"))
-        .filter(|p| matches!(ends_finished(p), Ok(false)))
+        .filter(|p| ends_finished(p).is_ok_and(|f| f == want_finished))
         .filter_map(|p| Summary::read(&p).ok())
         .filter(|s| s.distance_m > 0.0)
         .collect();
@@ -75,6 +88,14 @@ pub fn find_unfinished(dir: &Path, file: &str) -> Result<PathBuf, RecordError> {
         .find(|s| s.file == file)
         .map(|s| dir.join(&s.file))
         .ok_or(RecordError::NoSuchRide)
+}
+
+/// A completed ride by its file name, with the same care over names.
+pub fn read_finished(dir: &Path, file: &str) -> Result<Ride, RecordError> {
+    match finished(dir).iter().find(|s| s.file == file) {
+        Some(s) => Ride::read(&dir.join(&s.file)),
+        None => Err(RecordError::NoSuchRide),
+    }
 }
 
 /// Keep an unfinished ride as it stands.
@@ -122,6 +143,12 @@ mod tests {
         let saved = save_unfinished(dir.path(), "2.ride").unwrap();
         assert_eq!(saved.duration_s, 20.0);
         assert_eq!(unfinished(dir.path()).len(), 1);
+        assert_eq!(finished(dir.path()), [saved]);
+        assert_eq!(
+            read_finished(dir.path(), "2.ride").unwrap().samples.len(),
+            20
+        );
+        assert!(read_finished(dir.path(), "1.ride").is_err());
         assert!(save_unfinished(dir.path(), "2.ride").is_err());
         assert!(find_unfinished(dir.path(), "../1.ride").is_err());
     }

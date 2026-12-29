@@ -11,4 +11,5 @@ serde_json.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
+fitparser = "0.12.0"
 tempfile.workspace = true

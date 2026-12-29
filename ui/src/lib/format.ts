@@ -42,6 +42,21 @@ export function describeRide(r: RideSummary): string {
   )
 }
 
+/** When a ride started, e.g. "29 Dec 2026, 10:48". */
+export function rideDate(unixMs: number): string {
+  return new Date(unixMs).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })
+}
+
+/** Local start time for a file name, e.g. "2026-12-29-1048". */
+export function fileLabel(unixMs: number): string {
+  const d = new Date(unixMs)
+  const two = (n: number) => String(n).padStart(2, '0')
+  return (
+    `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}` +
+    `-${two(d.getHours())}${two(d.getMinutes())}`
+  )
+}
+
 /** A compass bearing in words. */
 export function compassName(deg: number): string {
   const names = ['north', 'north-east', 'east', 'south-east', 'south', 'south-west', 'west', 'north-west']

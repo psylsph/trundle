@@ -62,6 +62,23 @@ export async function disconnect(): Promise<RideSummary | null> {
   return invoke('disconnect')
 }
 
+export async function listRides(): Promise<RideSummary[]> {
+  return invoke('list_rides')
+}
+
+/** Write a ride as a FIT file; resolves to its path. */
+export async function exportRide(file: string, label: string, trim: boolean): Promise<string> {
+  return invoke('export_ride', { file, label, trim })
+}
+
+export async function showExport(): Promise<void> {
+  await invoke('show_export')
+}
+
+export async function openStrava(): Promise<void> {
+  await invoke('open_strava')
+}
+
 /** Keep a ride that a crash cut short as it stands. */
 export async function saveUnfinished(file: string): Promise<RideSummary> {
   return invoke('save_unfinished', { file })
