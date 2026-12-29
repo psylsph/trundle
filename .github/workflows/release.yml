@@ -307,7 +307,10 @@ jobs:
           set -euo pipefail
 
           for attempt in 1 2 3 4 5 6; do
-            release_json="$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}" 2>/dev/null || true)"
+            # The by-tag endpoint 404s on draft releases, so list everything
+            # and pick ours (same approach as home-energy-manager's pipeline).
+            release_json="$(gh api "repos/${GITHUB_REPOSITORY}/releases" --paginate --slurp 2>/dev/null \
+              | jq -c --arg tag "$TAG" '[.[][] | select(.tag_name == $tag)] | sort_by(.assets | length) | last // empty' || true)"
             if [ -z "$release_json" ]; then
               if [ "$attempt" -eq 6 ]; then
                 echo "::error::No release found for ${TAG}; nothing to publish."
