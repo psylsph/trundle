@@ -7,17 +7,14 @@ in v1. Read `README`-style orientation here before changing anything.
 
 ## Plans and precedence
 
-Two planning docs at the repo root — read the relevant section before work:
+One planning doc at the repo root — `PLAN.md` (merged from the old
+`local-ride-plan.md`, `implementation-plan.md` and `SPIKES.md`, which are
+deleted; history still has them). Read the relevant section before work:
+product shape, physics spec (§6), graph rules (§7), riding rules (§8),
+engineering conventions (§3), spike findings and live status (§11).
 
-- `local-ride-plan.md` — the **build plan**: product shape, physics spec
-  (§6), graph rules (§7), free-ride rules (§8).
-- `implementation-plan.md` — the **implementation plan**: crate layout (§2),
-  module tables (§4.1), test strategy (§10), task order (§11), deferred
-  decisions (§12).
-
-Precedence: the build plan wins on product questions; the implementation plan
-wins on engineering detail. `SPIKES.md` tracks Stage 0 spike status and the
-EA LIDAR / Overpass data routes — read it before touching map data.
+The app is named **Trundle**; code identifiers still say local-ride (name
+note at the top of PLAN.md).
 
 ## Layout
 
@@ -73,7 +70,7 @@ only.
   picture is needed (see `fixtures/dtm/hardknott-profile.svg`).
 - Commits: small and focused per milestone.
 
-## Data routes (detail in SPIKES.md)
+## Data routes (detail in PLAN.md §7/§11.1)
 
 - EA LIDAR requests are capped at **50 MB**, so download 2.5 km blocks
   (26 MB), never a whole 5 km tile.
@@ -87,7 +84,7 @@ only.
   (seen switching to 2D). Guard with `m.isMoving()`.
 - EA LIDAR DTM 1 m via GeoServer **WCS 2.0.1 GetCoverage**; axis labels are
   **E/N** (EPSG:27700), not long/lat; needs a `User-Agent` header; coverage id
-  and bbox recipe in `SPIKES.md`.
+  and bbox recipe in `PLAN.md`.
 - If overpass-api.de cannot be reached, `OverpassSource` switches to
   overpass.private.coffee (rider's choice, 2026-12-29: that operator then sees the
   area's bounding box). A busy reply does not switch.
@@ -102,7 +99,7 @@ only.
 1. ✅ Workspace, toolchain, CI, UI scaffold.
 2. ⏳ Stage 0 spikes: B done on real EA data; A (BLE) sweep ran on the real KICKR
    on 2026-12-29, rider confirmed the feel; **Wahoo app power check still open**; C
-   (Windows Tauri) not run. Tracked in `SPIKES.md`.
+   (Windows Tauri) not run. Tracked in `PLAN.md` §11.
 3. ✅ `ride-core`: physics, graph, nav, engine, area pack, settings. (`gpx`
    lands with Task 10 per §11.)
 4. ✅ `ride-trainer`: FTMS codec both directions, simulator (DirectPower +
@@ -148,7 +145,7 @@ only.
    viewer/delete screen.
 
 9. ⏳ Task 9 code done; first ride through the app on the real KICKR 2026-12-29,
-   including unplug and self-reconnect (see `SPIKES.md`): `FtmsTrainer` +
+   including unplug and self-reconnect (see `PLAN.md` §11.1): `FtmsTrainer` +
    `BtleLink`, reconnect/fade/auto-pause, power sanity filter, trainer choice
    and feel slider in the app. **Stage 3 gate open** (needs a 45-minute
    ride).
