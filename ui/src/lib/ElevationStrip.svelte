@@ -25,7 +25,11 @@
       const next = from + (to - from) * 0.15
       return Math.abs(to - next) < 0.25 ? to : next
     }
-    view = { lo: ease(view.lo, lo), span: ease(view.span, span) }
+    // Only assign on change: this effect reads `view`, so assigning a fresh
+    // object every run would re-run it forever and lock the GUI.
+    const nlo = ease(view.lo, lo)
+    const nspan = ease(view.span, span)
+    if (nlo !== view.lo || nspan !== view.span) view = { lo: nlo, span: nspan }
   })
 </script>
 
