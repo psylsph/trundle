@@ -51,6 +51,11 @@ pub enum DataError {
     /// The HTTP request itself failed (network, TLS, timeout).
     #[error("{service}: request failed: {message}")]
     Request { service: String, message: String },
+    /// None of the road map servers could be reached.
+    #[error(
+        "the road map service can't be reached: check your internet connection, or try again later"
+    )]
+    RoadsUnreachable,
     /// The service replied with a non-2xx status.
     #[error("{service}: HTTP {status}")]
     Status { service: String, status: u16 },

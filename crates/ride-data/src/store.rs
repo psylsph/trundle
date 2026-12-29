@@ -28,6 +28,18 @@ pub struct Setup {
     pub home: HomeChoice,
 }
 
+/// Setup under way: the place chosen, before its area is downloaded and the
+/// road confirmed. Kept so a failed download or a closed app loses nothing.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SetupDraft {
+    /// What the rider picked or typed.
+    pub name: String,
+    pub lat: f64,
+    pub lon: f64,
+    pub mass_kg: f64,
+    pub radius_km: f64,
+}
+
 fn err(e: impl std::fmt::Display) -> DataError {
     DataError::Catalogue {
         message: e.to_string(),
@@ -78,14 +90,59 @@ impl Store {
         }
     }
 
+    /// Save a completed setup; any draft is done with.
     pub fn save_setup(&self, setup: &Setup) -> Result<(), DataError> {
-        self.put("setup", &serde_json::to_string(setup).map_err(err)?)
+        self.put("setup", &serde_json::to_string(setup).map_err(err)?)?;
+        let db = self.db.lock().map_err(err)?;
+        db.execute("DELETE FROM kv WHERE key = 'draft'", [])
+            .map_err(err)?;
+        Ok(())
+    }
+
+    pub fn draft(&self) -> Result<Option<SetupDraft>, DataError> {
+        match self.get("draft")? {
+            Some(json) => serde_json::from_str(&json).map(Some).map_err(err),
+            None => Ok(None),
+        }
+    }
+
+    pub fn save_draft(&self, draft: &SetupDraft) -> Result<(), DataError> {
+        self.put("draft", &serde_json::to_string(draft).map_err(err)?)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_draft_survives_reopening_until_setup_is_done() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.sqlite");
+        let draft = SetupDraft {
+            name: "Hardknott Pass".into(),
+            lat: 54.4,
+            lon: -3.2,
+            mass_kg: 92.0,
+            radius_km: 10.0,
+        };
+        Store::open(&path).unwrap().save_draft(&draft).unwrap();
+        let store = Store::open(&path).unwrap();
+        assert_eq!(store.draft().unwrap(), Some(draft));
+        assert_eq!(store.setup().unwrap(), None);
+        store
+            .save_setup(&Setup {
+                mass_kg: 92.0,
+                radius_km: 10.0,
+                home: HomeChoice {
+                    lat: 54.4,
+                    lon: -3.2,
+                    bearing_deg: 90.0,
+                },
+            })
+            .unwrap();
+        assert_eq!(store.draft().unwrap(), None);
+    }
 
     #[test]
     fn setup_survives_reopening() {

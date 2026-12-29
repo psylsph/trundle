@@ -53,6 +53,16 @@
     }
   }
 
+  /** Back to the start screen, keeping a place chosen but not yet confirmed. */
+  async function cancelSetup() {
+    settingUp = false
+    try {
+      app = await appInfo()
+    } catch (e) {
+      err = String(e)
+    }
+  }
+
   async function finish() {
     try {
       saved = await disconnect()
@@ -85,8 +95,9 @@
   {:else if settingUp}
     <Setup
       previous={app?.setup ?? null}
+      draft={app?.draft ?? null}
       onDone={load}
-      onCancel={() => (settingUp = false)}
+      onCancel={cancelSetup}
     />
   {:else if showRides}
     <Rides onClose={() => (showRides = false)} />

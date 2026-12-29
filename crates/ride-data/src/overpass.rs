@@ -12,14 +12,24 @@
 //! - the bbox argument order is **south, west, north, east** (lat, lon pairs),
 //!   not lon/lat boxes.
 
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
+
 use async_trait::async_trait;
 use serde::Deserialize;
 
 use crate::source::{DataError, ElevationRaster, RoadWay, Source};
 use crate::tiles::Bbox;
 
-/// The public Overpass endpoint.
-pub const OVERPASS_URL: &str = "https://overpass-api.de/api/interpreter";
+/// The public Overpass endpoint, then a backup run by someone else, used only
+/// when the first cannot be reached. A busy reply is not a reason to switch.
+const SERVERS: [&str; 2] = [
+    "https://overpass-api.de/api/interpreter",
+    "https://overpass.private.coffee/api/interpreter",
+];
+
+/// How long to wait for a server to pick up before trying the next.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// User-Agent the server requires (406 without it).
 const USER_AGENT: &str = concat!("local-ride/", env!("CARGO_PKG_VERSION"));
@@ -82,18 +92,50 @@ pub fn parse_overpass(json: &str) -> Result<Vec<RoadWay>, DataError> {
 /// Live Overpass source. Wrap in [`crate::cache::CachedSource`] before use.
 pub struct OverpassSource {
     client: reqwest::Client,
+    servers: Vec<String>,
+    /// The server that last answered, so a download with many tiles does not
+    /// wait for a dead one each time.
+    current: AtomicUsize,
 }
 
 impl OverpassSource {
     pub fn new() -> Result<Self, DataError> {
+        Self::with_servers(SERVERS.map(String::from).into())
+    }
+
+    fn with_servers(servers: Vec<String>) -> Result<Self, DataError> {
         let client = reqwest::Client::builder()
             .user_agent(USER_AGENT)
+            .connect_timeout(CONNECT_TIMEOUT)
             .build()
             .map_err(|e| DataError::Request {
                 service: "overpass".into(),
                 message: e.to_string(),
             })?;
-        Ok(Self { client })
+        Ok(Self {
+            client,
+            servers,
+            current: AtomicUsize::new(0),
+        })
+    }
+
+    async fn ask(&self, server: &str, query: String) -> Result<String, DataError> {
+        let resp = self
+            .client
+            .post(server)
+            .header(reqwest::header::ACCEPT, "application/json")
+            .body(query)
+            .send()
+            .await
+            .map_err(|e| DataError::req("overpass", e))?;
+        let status = resp.status();
+        if !status.is_success() {
+            return Err(DataError::Status {
+                service: "overpass".into(),
+                status: status.as_u16(),
+            });
+        }
+        resp.text().await.map_err(|e| DataError::req("overpass", e))
     }
 }
 
@@ -112,26 +154,18 @@ impl Source for OverpassSource {
     async fn roads(&self, bbox: &Bbox) -> Result<Vec<RoadWay>, DataError> {
         let (min_lon, min_lat, max_lon, max_lat) = bbox.to_wgs84_latlon()?;
         let query = query_for_bbox((min_lon, min_lat, max_lon, max_lat));
-        let resp = self
-            .client
-            .post(OVERPASS_URL)
-            .header(reqwest::header::ACCEPT, "application/json")
-            .body(query)
-            .send()
-            .await
-            .map_err(|e| DataError::req("overpass", e))?;
-        let status = resp.status();
-        if !status.is_success() {
-            return Err(DataError::Status {
-                service: "overpass".into(),
-                status: status.as_u16(),
-            });
+        let first = self.current.load(Ordering::Relaxed);
+        for i in 0..self.servers.len() {
+            let at = (first + i) % self.servers.len();
+            match self.ask(&self.servers[at], query.clone()).await {
+                Err(DataError::Request { .. }) => {}
+                answer => {
+                    self.current.store(at, Ordering::Relaxed);
+                    return parse_overpass(&answer?);
+                }
+            }
         }
-        let text = resp
-            .text()
-            .await
-            .map_err(|e| DataError::req("overpass", e))?;
-        parse_overpass(&text)
+        Err(DataError::RoadsUnreachable)
     }
 
     async fn elevation(&self, _bbox: &Bbox) -> Result<ElevationRaster, DataError> {
@@ -153,6 +187,71 @@ mod tests {
         assert!(q.contains("way[\"highway\"](54.4,-3.3,54.5,-3.2)"), "{q}");
         assert!(q.starts_with("[out:json]"));
         assert!(q.contains("out geom;"));
+    }
+
+    /// A local server that gives every request the same reply and counts them.
+    async fn server(status: &'static str) -> (String, std::sync::Arc<AtomicUsize>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let hits = std::sync::Arc::new(AtomicUsize::new(0));
+        let count = hits.clone();
+        tokio::spawn(async move {
+            while let Ok((mut conn, _)) = listener.accept().await {
+                count.fetch_add(1, Ordering::Relaxed);
+                let mut request = Vec::new();
+                while !request.ends_with(b"out geom;\n") {
+                    if conn.read_buf(&mut request).await.unwrap_or(0) == 0 {
+                        break;
+                    }
+                }
+                let body = r#"{"elements":[]}"#;
+                let reply = format!(
+                    "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = conn.write_all(reply.as_bytes()).await;
+            }
+        });
+        (url, hits)
+    }
+
+    /// An address nothing listens on.
+    async fn dead() -> String {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        format!("http://{}", listener.local_addr().unwrap())
+    }
+
+    fn tile() -> Bbox {
+        crate::tiles::TileId::from_bng(321_000.0, 501_000.0).bbox()
+    }
+
+    #[tokio::test]
+    async fn an_unreachable_server_hands_over_to_the_backup_and_stays_there() {
+        let (backup, hits) = server("200 OK").await;
+        let source = OverpassSource::with_servers(vec![dead().await, backup]).unwrap();
+        assert!(source.roads(&tile()).await.unwrap().is_empty());
+        assert_eq!(source.current.load(Ordering::Relaxed), 1);
+        source.roads(&tile()).await.unwrap();
+        assert_eq!(hits.load(Ordering::Relaxed), 2);
+    }
+
+    #[tokio::test]
+    async fn the_backup_is_left_alone_while_the_main_server_answers() {
+        for (status, ok) in [("200 OK", true), ("504 Gateway Timeout", false)] {
+            let (main, _) = server(status).await;
+            let (backup, hits) = server("200 OK").await;
+            let source = OverpassSource::with_servers(vec![main, backup]).unwrap();
+            assert_eq!(source.roads(&tile()).await.is_ok(), ok);
+            assert_eq!(hits.load(Ordering::Relaxed), 0);
+        }
+    }
+
+    #[tokio::test]
+    async fn says_so_plainly_when_no_server_can_be_reached() {
+        let source = OverpassSource::with_servers(vec![dead().await, dead().await]).unwrap();
+        let err = source.roads(&tile()).await.unwrap_err();
+        assert!(err.to_string().contains("can't be reached"), "{err}");
     }
 
     #[test]

@@ -196,6 +196,7 @@ fn is_busy(e: &DataError) -> bool {
             status: 429 | 502 | 503 | 504,
             ..
         } | DataError::Request { .. }
+            | DataError::RoadsUnreachable
     )
 }
 

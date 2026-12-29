@@ -151,8 +151,19 @@ export interface Setup {
   home: HomeChoice
 }
 
+/** Setup under way: the place chosen, before the road is confirmed. */
+export interface SetupDraft {
+  name: string
+  lat: number
+  lon: number
+  mass_kg: number
+  radius_km: number
+}
+
 export interface AppInfo {
   setup: Setup | null
+  /** Setup that was started and not finished. */
+  draft: SetupDraft | null
   has_area: boolean
   /** Saved gradient-feel slider, 0–100. */
   feel_pct: number

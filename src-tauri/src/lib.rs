@@ -23,7 +23,7 @@ use ride_data::coords::{bng_to_wgs84, wgs84_to_bng};
 use ride_data::geocode::{Geocoder, Place};
 use ride_data::live::LiveSource;
 use ride_data::loader::{self, Coverage, Progress, Snap, compass};
-use ride_data::store::{HomeChoice, Setup, Store};
+use ride_data::store::{HomeChoice, Setup, SetupDraft, Store};
 use ride_record::fit;
 use ride_record::log::{Header, Note, Ride, RideLog, Sample};
 use ride_record::recorder::Recorder;
@@ -586,6 +586,8 @@ fn end_of_map(s: &Session, snap: &Snapshot) -> Option<[f64; 2]> {
 #[derive(Serialize)]
 pub struct AppInfo {
     setup: Option<Setup>,
+    /// Setup that was started and not finished.
+    draft: Option<SetupDraft>,
     has_area: bool,
     /// The saved gradient-feel slider, 0–100.
     feel_pct: f64,
@@ -597,6 +599,7 @@ pub struct AppInfo {
 fn app_info(state: State<'_, AppState>) -> Result<AppInfo, String> {
     Ok(AppInfo {
         setup: state.store.setup().map_err(|e| e.to_string())?,
+        draft: state.store.draft().map_err(|e| e.to_string())?,
         has_area: state.has_area(),
         feel_pct: state
             .store
@@ -711,9 +714,7 @@ async fn search_place(query: String, state: State<'_, AppState>) -> Result<Vec<P
 /// its roads for the rider to click their own.
 #[tauri::command]
 async fn prepare_area(
-    lat: f64,
-    lon: f64,
-    radius_km: f64,
+    place: SetupDraft,
     refresh: bool,
     progress: Channel<Progress>,
     state: State<'_, AppState>,
@@ -722,8 +723,10 @@ async fn prepare_area(
         .preparing
         .try_lock()
         .map_err(|_| "already downloading an area")?;
-    let (e, n) = wgs84_to_bng(lat, lon).map_err(|e| e.to_string())?;
-    let coverage = Coverage::around(e, n, radius_km.clamp(2.0, 25.0) * 1000.0);
+    let (e, n) = wgs84_to_bng(place.lat, place.lon).map_err(|e| e.to_string())?;
+    // Before the download, which can fail or be cut short.
+    state.store.save_draft(&place).map_err(|e| e.to_string())?;
+    let coverage = Coverage::around(e, n, place.radius_km.clamp(2.0, 25.0) * 1000.0);
     let cache = AreaCache::open(state.data_dir.join("areas")).map_err(|e| e.to_string())?;
     let source = CachedSource::new(LiveSource::new().map_err(|e| e.to_string())?, cache);
     let fetched = loader::fetch(&source, coverage, refresh, move |p| {

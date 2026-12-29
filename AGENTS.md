@@ -81,6 +81,9 @@ only.
 - EA LIDAR DTM 1 m via GeoServer **WCS 2.0.1 GetCoverage**; axis labels are
   **E/N** (EPSG:27700), not long/lat; needs a `User-Agent` header; coverage id
   and bbox recipe in `SPIKES.md`.
+- If overpass-api.de cannot be reached, `OverpassSource` switches to
+  overpass.private.coffee (rider's choice, 2026-12-29: that operator then sees the
+  area's bounding box). A busy reply does not switch.
 - OSM road geometry via Overpass, cached permanently in `fixtures/overpass/`;
   overpass-api.de returns 406 without `User-Agent` and `Accept: application/json`.
 - Validated on Hardknott Pass: DTM summit 393.4 m vs published 393 m; cleaned
@@ -157,6 +160,9 @@ stopped once from 0:16 to 0:44, cause unknown; strap events are now shown in the
 debug panel and saved as notes in the ride log to explain the next one. Optional on the start screen; `HeartMonitor` finds and reconnects the
 strap in its own task, so it never holds up a ride. Saved in the ride log (older
 logs without it still read) and FIT; the simulated bike can have a made-up heart.
+
+Setup saves the chosen place as a draft (`Store::save_draft`) before downloading, so
+a failed download or closed app does not lose it; confirming the road clears it.
 
 Never commit the rider's home location: it lives in the app data dir
 (`LOCAL_RIDE_DATA` overrides) or gitignored `cache/`.

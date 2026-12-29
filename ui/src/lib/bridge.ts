@@ -12,6 +12,7 @@ import type {
   RideCmd,
   RideSummary,
   Setup,
+  SetupDraft,
   Snap,
   TrainerInfo,
 } from './types'
@@ -25,15 +26,13 @@ export async function searchPlace(query: string): Promise<Place[]> {
 }
 
 export async function prepareArea(
-  lat: number,
-  lon: number,
-  radiusKm: number,
+  place: SetupDraft,
   refresh: boolean,
   onProgress: (p: Progress) => void,
 ): Promise<unknown> {
   const progress = new Channel<Progress>()
   progress.onmessage = onProgress
-  return invoke('prepare_area', { lat, lon, radiusKm, refresh, progress })
+  return invoke('prepare_area', { place, refresh, progress })
 }
 
 export async function snapRoad(lon: number, lat: number): Promise<Snap> {

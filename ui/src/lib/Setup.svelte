@@ -4,21 +4,28 @@
   import { prepareArea, saveSetup, searchPlace, snapRoad } from './bridge'
   import { areaDownloadGb, compassName, parseLatLon } from './format'
   import MapView from './MapView.svelte'
-  import type { Place, Progress, Setup, Snap } from './types'
+  import type { Place, Progress, Setup, SetupDraft, Snap } from './types'
 
   interface Props {
     previous: Setup | null
+    /** An earlier go at this that was not finished. */
+    draft: SetupDraft | null
     onDone: () => void
     onCancel: () => void
   }
 
-  let { previous, onDone, onCancel }: Props = $props()
+  let { previous, draft, onDone, onCancel }: Props = $props()
 
   // The form starts from the saved values and is the rider's from then on.
   // svelte-ignore state_referenced_locally
-  let mass = $state(previous?.mass_kg ?? 85)
+  let mass = $state(draft?.mass_kg ?? previous?.mass_kg ?? 85)
   // svelte-ignore state_referenced_locally
-  let radius = $state(previous?.radius_km ?? 10)
+  let radius = $state(draft?.radius_km ?? previous?.radius_km ?? 10)
+  // The place to offer again: the one under way, else the saved home.
+  // svelte-ignore state_referenced_locally
+  let known = $state<Place | null>(
+    draft ?? (previous && { name: 'your saved home', lat: previous.home.lat, lon: previous.home.lon }),
+  )
   let query = $state('')
   let places = $state<Place[]>([])
   let refresh = $state(false)
@@ -58,8 +65,11 @@
   }
 
   function download(place: Place) {
+    known = place
     attempt(async () => {
-      geojson = await prepareArea(place.lat, place.lon, radius, refresh, (p) => {
+      const { name, lat, lon } = place
+      const chosen = { name, lat, lon, mass_kg: mass, radius_km: radius }
+      geojson = await prepareArea(chosen, refresh, (p) => {
         progress = p
       })
       centre = [place.lon, place.lat]
@@ -102,6 +112,13 @@
       About {areaDownloadGb(radius).toFixed(1)} GB of 1 m elevation data, downloaded once. England
       only.
     </p>
+    {#if known}
+      {@const place = known}
+      <button disabled={busy} onclick={() => download(place)} data-testid="known-place">
+        Carry on with {place.name}
+      </button>
+      <p class="muted small">Map data already downloaded is kept. Or search for somewhere else:</p>
+    {/if}
     <form onsubmit={search}>
       <label>
         Home postcode, place, or "lat, lon"
