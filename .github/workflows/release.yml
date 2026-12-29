@@ -73,7 +73,7 @@ jobs:
           #     bundles: dmg
           - runner: ubuntu-24.04
             target: x86_64-unknown-linux-gnu
-            bundles: deb,rpm
+            bundles: deb,rpm,appimage
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -103,7 +103,8 @@ jobs:
         if: startsWith(matrix.runner, 'ubuntu')
         # btleplug talks to BlueZ over D-Bus (libdbus-1-dev); the
         # webkit/gtk/soup stack is the Tauri 2 window; rpm for the RPM
-        # bundle. Same set as the CI job.
+        # bundle. The AppImage bundle needs nothing extra: the Tauri
+        # bundler downloads linuxdeploy itself. Same set as the CI job.
         run: >-
           sudo apt-get update && sudo apt-get install -y --no-install-recommends
           libdbus-1-dev
@@ -243,13 +244,15 @@ jobs:
                   return f"Linux-Debian-{arch_label()}-{product}-{version}.deb"
               if ext == ".rpm":
                   return f"Linux-RPM-{arch_label()}-{product}-{version}.rpm"
+              if ext == ".appimage":
+                  return f"Linux-AppImage-{arch_label()}-{product}-{version}.AppImage"
               return f"{path.stem}{ext}"
 
           copied = []
           for path in bundle_dir.rglob("*"):
               if not path.is_file():
                   continue
-              if path.suffix.lower() not in {".dmg", ".deb", ".rpm", ".msi", ".msix"}:
+              if path.suffix.lower() not in {".dmg", ".deb", ".rpm", ".msi", ".msix", ".appimage"}:
                   continue
               dest = out_dir / friendly_name(path)
               if " " in dest.name:
@@ -277,6 +280,7 @@ jobs:
             | `Windows-Store-MSIX-...msix` | **Microsoft Store submission** — unsigned package, not for direct installation |
             | `Linux-Debian-x86_64-...deb` | **Linux** — Debian/Ubuntu (x86_64) |
             | `Linux-RPM-x86_64-...rpm` | **Linux** — Fedora/RHEL/openSUSE (x86_64) |
+            | `Linux-AppImage-x86_64-...AppImage` | **Linux** — any distro (x86_64), portable, no install |
 
             > **Windows security notice**: the installer is not code-signed, so Windows SmartScreen may warn that it is from an unknown publisher — *More info → Run anyway*.
 
@@ -331,7 +335,8 @@ jobs:
             for pattern in \
               "Windows-MSI-Trundle-${TAG}.msi" \
               "Linux-Debian-x86_64-Trundle-${TAG}.deb" \
-              "Linux-RPM-x86_64-Trundle-${TAG}.rpm"; do
+              "Linux-RPM-x86_64-Trundle-${TAG}.rpm" \
+              "Linux-AppImage-x86_64-Trundle-${TAG}.AppImage"; do
               matched=no
               while IFS= read -r asset; do
                 # The unquoted expansion is deliberate: pattern contains a glob.

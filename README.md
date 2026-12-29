@@ -43,6 +43,7 @@ Grab the installer for your platform from the
 | `Windows-Store-MSIX-...msix` | Microsoft Store submission — unsigned, not for direct installation |
 | `Linux-Debian-x86_64-...deb` | **Linux** — Debian/Ubuntu (x86_64) |
 | `Linux-RPM-x86_64-...rpm` | **Linux** — Fedora/RHEL/openSUSE (x86_64) |
+| `Linux-AppImage-x86_64-...AppImage` | **Linux** — any distro (x86_64), portable, no install |
 
 > **Windows:** the installers are not code-signed, so SmartScreen may warn
 > about an unknown publisher — *More info → Run anyway*.
