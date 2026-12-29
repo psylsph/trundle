@@ -168,6 +168,20 @@ elapsed_time_s = 1234
 verify = "spike-a"
 
 [[bike_data]]
+name = "real KICKR CORE, 2026-12-29: 0 % hold"
+bytes = "44 00 4A 09 96 00 3E 00"
+speed_kmh = 23.78
+cadence_rpm = 75.0
+power_w = 62
+
+[[bike_data]]
+name = "real KICKR CORE, 2026-12-29: 10 % hold, power above 255 W"
+bytes = "44 00 77 07 72 00 BB 01"
+speed_kmh = 19.11
+cadence_rpm = 57.0
+power_w = 443
+
+[[bike_data]]
 name = "flags 0x0044 but the power field is truncated"
 bytes = "44 00 B8 0B B4 00"
 expect_error = "Truncated"

@@ -184,5 +184,17 @@ then disconnect.
    fast (the 2 Hz gradient send rate assumes sub-500 ms round trips).
 7. Elapsed/Remaining Time widths if present (SIG GSS says UINT16).
 
+### Answers from the 2026-12-29 run (28 Bike Data frames)
+
+- **1, confirmed:** every frame had flags `44 00`: speed, cadence and power, with
+  only bit 0 inverted.
+- **2, 3, 4, 7, not sent:** no Total Distance, Expended Energy, Resistance Level or
+  time fields appeared, so their widths remain unverified on this trainer.
+- **5, still open:** readings were 58–443 W; no negative value was seen, so the
+  sign is unproven.
+- **6, confirmed:** all eight 0x11 writes were answered with Success, in 66–121 ms during
+  the sweep.
+- No Machine Status notifications arrived during the sweep.
+
 Findings go into `fixtures/ftms/test-vectors.toml` as new vectors and the
 codec updates to match — spec and real trainer win, per implementation-plan §3.

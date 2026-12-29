@@ -7,7 +7,7 @@ gradient.
 
 | Spike | What it proves | Status |
 |---|---|---|
-| A | KICKR CORE controllable over FTMS (resistance sweep, power readback, clean disconnect) | code done; hardware run pending |
+| A | KICKR CORE controllable over FTMS (resistance sweep, power readback, clean disconnect) | control, sweep and disconnect work on the real trainer, rider confirmed the feel; Wahoo app power check pending |
 | B | EA 1 m DTM gives gradients that match the road | pipeline + real-tile run done; home-hill ±0.5 pp check pending |
 | C | Tauri 2 + WebGL runs on the Windows bike machine | pending hardware |
 
@@ -32,6 +32,32 @@ on real hardware.
 
 Pass criteria (plan §3): resistance audibly changes across the sweep; power
 readback within ~5 % of the Wahoo app; clean disconnect at 0 %.
+
+### Hardware run, 2026-12-29 (Windows 11, Realtek Bluetooth 5.3, KICKR CORE)
+
+Default sweep with a rider pedalling; exit code 0. No pairing needed. The scan
+found the trainer in about 4 s; connecting and subscribing took about 5 s more.
+Request Control, Start and all eight simulation writes returned Success; the first
+simulation write was answered in about 121 ms, the other seven in 66–79 ms
+each. Bike Data arrived at about 1 Hz.
+
+| Gradient | Mean power (4 frames) | Cadence | Speed |
+|---|---|---|---|
+| −5 % | 90 W | 0–56 rpm (starting up) | 17.0–21.8 km/h |
+| −2.5 % | 71 W | 61–74 rpm | 23.4–23.7 km/h |
+| 0 % | 68 W | 74–75 rpm | 23.6–23.8 km/h |
+| 2.5 % | 112 W | 73–76 rpm | 22.4–24.1 km/h |
+| 5 % | 221 W | 68–72 rpm | 21.1–22.2 km/h |
+| 7.5 % | 313 W | 63–67 rpm | 19.5–20.9 km/h |
+| 10 % | 371 W | 57–62 rpm | 17.8–19.1 km/h |
+
+From 0 % up, power rose while cadence fell, so the load really increased. Within
+the 2.5–7.5 % holds power was still climbing, so 4 s is too short to read a
+settled value.
+
+- **Clean disconnect at 0 %:** pass (0 % acknowledged, then disconnected).
+- **Resistance changes:** pass (rider felt each step, and the release at the end).
+- **Power within ~5 % of the Wahoo app:** not tested.
 
 ## Spike B — one real hill, real DTM
 
@@ -109,7 +135,7 @@ optional).
 
 ## Gate
 
-Not closed yet, and cannot be without hardware: A and C need the KICKR and the
-Windows machine, B needs the home-hill sign/GPS check. Everything code-side the
+Not closed yet: A needs the Wahoo app power check, C needs its
+Windows run, B needs the home-hill sign/GPS check. Everything code-side the
 gate depends on — workspace, codec, BLE spike program, DTM pipeline, tile
 download route, UI scaffold — is built, tested and committed.

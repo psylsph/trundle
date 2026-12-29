@@ -90,8 +90,9 @@ only.
 ## Status (§11 task order)
 
 1. ✅ Workspace, toolchain, CI, UI scaffold.
-2. ⏳ Stage 0 spikes: B done on real EA data; **A (BLE) and C (Windows Tauri)
-   need hardware the dev box lacks** — closable later, tracked in `SPIKES.md`.
+2. ⏳ Stage 0 spikes: B done on real EA data; A (BLE) sweep ran on the real KICKR
+   on 2026-12-29, rider confirmed the feel; **Wahoo app power check still open**; C
+   (Windows Tauri) not run. Tracked in `SPIKES.md`.
 3. ✅ `ride-core`: physics, graph, nav, engine, area pack, settings. (`gpx`
    lands with Task 10 per §11.)
 4. ✅ `ride-trainer`: FTMS codec both directions, simulator (DirectPower +
@@ -136,10 +137,11 @@ only.
    exist in `tiles`/`cache`, nothing merges new tiles mid-ride), cached-area
    viewer/delete screen.
 
-9. ⏳ Task 9 code done, **never run against hardware**: `FtmsTrainer` +
+9. ⏳ Task 9 code done, **the app's own trainer path never run against hardware**
+   (only the separate `spike ble` program has been): `FtmsTrainer` +
    `BtleLink`, reconnect/fade/auto-pause, power sanity filter, trainer choice
-   and feel slider in the app. **Stage 3 gate open** (needs the KICKR and a
-   Bluetooth adapter; run `ride-cli spike ble` first).
+   and feel slider in the app. **Stage 3 gate open** (needs a 45-minute
+   ride and a mid-ride trainer power cut).
 
 Never commit the rider's home location: it lives in the app data dir
 (`LOCAL_RIDE_DATA` overrides) or gitignored `cache/`.
