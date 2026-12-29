@@ -54,6 +54,11 @@
   let endMarker: Marker | null = null
   let following = false
   let prevMode = ''
+  // Mirrors for the map event handlers, which cannot read props.
+  let followMir = false
+  let posMir: [number, number] | null = null
+  let bearingMir = 0
+  let modeMir: '2d' | '3d' | 'fp' = '2d'
 
   function element(className: string, html: string): HTMLDivElement {
     const el = document.createElement('div')
@@ -87,6 +92,13 @@
       ready = true
     })
     m.on('click', (e) => onPick?.(e.lngLat.lng, e.lngLat.lat))
+    // Wheel zoom aims at the cursor, so the centre drifts off the bike;
+    // once the gesture ends, put the camera back on the rider.
+    m.on('moveend', () => {
+      if (!followMir || !posMir) return
+      const pitch = modeMir === 'fp' ? 85 : modeMir === '3d' ? 55 : 0
+      m.easeTo({ center: posMir, pitch, bearing: bearingMir, duration: 150 })
+    })
     map = m
   })
 
@@ -206,6 +218,10 @@
       })
       rider.setLngLat(position).setRotation(bearing).addTo(map)
     }
+    followMir = follow
+    posMir = position
+    bearingMir = bearing
+    modeMir = mode
     if (follow) {
       // Direction of travel up the screen in every view.
       const pitch = mode === 'fp' ? 85 : mode === '3d' ? 55 : 0
@@ -234,6 +250,13 @@
     }
     endMarker ??= new Marker({ element: element('map-end', 'End of map') })
     endMarker.setLngLat(end).addTo(map)
+  })
+
+  // While following, the camera is the rider: no dragging the map around.
+  $effect(() => {
+    if (!map) return
+    if (follow) map.dragPan.disable()
+    else map.dragPan.enable()
   })
 
   function zoomBy(delta: number) {

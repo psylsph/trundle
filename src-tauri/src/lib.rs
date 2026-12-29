@@ -130,7 +130,9 @@ pub enum RideCmd {
     Brake { held: bool },
     /// Junction choice: absolute index into the ranked exits (`←`/`→`).
     SelectExit { index: usize },
-    /// `U`.
+    /// `U`. serde's camelCase would call this "uTurn"; the UI sends
+    /// "uturn" (ui/src/lib/types.ts), so pin the wire name.
+    #[serde(rename = "uturn")]
     UTurn,
     /// `P`: pause or resume.
     PauseToggle,
@@ -1374,5 +1376,36 @@ mod tests {
         let moved = Recorder::start(RideLog::create(dir.path(), &header).unwrap());
         moved.push(sample(&demo_area().unwrap(), 1, 60.0));
         assert_eq!(save_ride(moved).unwrap().unwrap().distance_m, 400.0);
+    }
+
+    /// Every payload the UI sends (ui/src/lib/types.ts) must deserialize.
+    /// serde's camelCase rename silently diverged from the UI for `UTurn`
+    /// ("uTurn" vs "uturn") and broke the U-turn button.
+    #[test]
+    fn ride_cmd_wire_names_match_the_ui() {
+        for json in [
+            r#"{"kind":"powerDelta","watts":10}"#,
+            r#"{"kind":"preset","index":1}"#,
+            r#"{"kind":"stop"}"#,
+            r#"{"kind":"coast","held":false}"#,
+            r#"{"kind":"sprint"}"#,
+            r#"{"kind":"gear","delta":1}"#,
+            r#"{"kind":"cadenceDelta","rpm":5}"#,
+            r#"{"kind":"modeToggle"}"#,
+            r#"{"kind":"timeScaleStep","step":1}"#,
+            r#"{"kind":"brake","held":true}"#,
+            r#"{"kind":"selectExit","index":0}"#,
+            r#"{"kind":"uturn"}"#,
+            r#"{"kind":"pauseToggle"}"#,
+            r#"{"kind":"camera"}"#,
+            r#"{"kind":"goHome"}"#,
+            r#"{"kind":"fault","name":"x"}"#,
+            r#"{"kind":"override","pct":null}"#,
+        ] {
+            assert!(
+                serde_json::from_str::<RideCmd>(json).is_ok(),
+                "bad wire name: {json}"
+            );
+        }
     }
 }
