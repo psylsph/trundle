@@ -638,6 +638,11 @@ the UI lint/tests/build. No CI step calls a live map service.
   runs out, offer to auto-finish or spin a cool-down first — the trainer
   eases toward flat over the last stretch, then the summary. Builds on the
   GPX "carry on or finish" ending (§8).
+- **Skip along route** (planned): while following a planned route (generated
+  or GPX), skip ahead — jump to the next junction segment or pick a point
+  further along; the route re-plans from the current position on the same
+  Dijkstra as "take me home", and the skipped part greys out on the map. The
+  in-route counterpart to leaving the route and "Return to route" (§8).
 - **Mark FIT exports as indoor** (planned): trainer rides should read as
   indoor to Strava and the like. The writer already tags the session and
   device with `sub_sport = 58` (virtual activity) and includes GPS positions
