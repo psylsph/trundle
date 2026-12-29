@@ -289,3 +289,185 @@ async fn send_command(
         return Ok(resp);
     }
 }
+
+// ---- the radio behind the Stage 3 trainer -----------------------------------
+
+use crate::TrainerError;
+use crate::driver::{Link, LinkEvent, LinkInfo};
+use btleplug::api::CentralState;
+use tokio::sync::mpsc;
+
+/// Supported Inclination Range characteristic.
+const INCLINE_RANGE: u16 = 0x2AD5;
+
+fn radio(e: btleplug::Error) -> TrainerError {
+    TrainerError::Ble(e.to_string())
+}
+
+/// A KICKR CORE (or any FTMS bike) over Bluetooth.
+#[derive(Default)]
+pub struct BtleLink {
+    device: Option<Peripheral>,
+    control: Option<Characteristic>,
+    pump: Option<tokio::task::JoinHandle<()>>,
+}
+
+impl BtleLink {
+    async fn find() -> Result<Peripheral, TrainerError> {
+        let manager = Manager::new().await.map_err(radio)?;
+        let adapter = manager
+            .adapters()
+            .await
+            .map_err(radio)?
+            .into_iter()
+            .next()
+            .ok_or(TrainerError::NoAdapter)?;
+        if matches!(adapter.adapter_state().await, Ok(CentralState::PoweredOff)) {
+            return Err(TrainerError::BluetoothOff);
+        }
+        let service = uuid_from_u16(uuid16::FITNESS_MACHINE_SERVICE);
+        adapter
+            .start_scan(ScanFilter {
+                services: vec![service],
+            })
+            .await
+            .map_err(radio)?;
+        let mut found = None;
+        for _ in 0..16 {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            for p in adapter.peripherals().await.map_err(radio)? {
+                let Ok(Some(props)) = p.properties().await else {
+                    continue;
+                };
+                // Some systems ignore the scan filter.
+                let kickr = props.local_name.is_some_and(|n| n.contains("KICKR"));
+                if kickr || props.services.contains(&service) {
+                    found = Some(p);
+                    if kickr {
+                        break;
+                    }
+                }
+            }
+            if found.is_some() {
+                break;
+            }
+        }
+        let _ = adapter.stop_scan().await;
+        found.ok_or(TrainerError::NoDevice)
+    }
+}
+
+impl Link for BtleLink {
+    async fn open(&mut self) -> Result<(LinkInfo, mpsc::Receiver<LinkEvent>), TrainerError> {
+        let device = Self::find().await?;
+        self.device = Some(device.clone());
+        device.connect().await.map_err(radio)?;
+        device.discover_services().await.map_err(radio)?;
+        let find = |id: u16| {
+            device
+                .characteristics()
+                .into_iter()
+                .find(|c| c.uuid == uuid_from_u16(id))
+        };
+        let need = |id: u16| {
+            find(id)
+                .ok_or_else(|| TrainerError::Ble(format!("trainer lacks characteristic {id:#06x}")))
+        };
+        let data = need(uuid16::INDOOR_BIKE_DATA)?;
+        let control = need(uuid16::CONTROL_POINT)?;
+        let mut notifications = device.notifications().await.map_err(radio)?;
+        device.subscribe(&data).await.map_err(radio)?;
+        device.subscribe(&control).await.map_err(radio)?;
+        if let Some(status) = find(uuid16::MACHINE_STATUS) {
+            device.subscribe(&status).await.map_err(radio)?;
+        }
+        let incline_pct = match find(INCLINE_RANGE) {
+            Some(c) => device.read(&c).await.ok().and_then(|b| incline_range(&b)),
+            None => None,
+        };
+        let name = device
+            .properties()
+            .await
+            .ok()
+            .flatten()
+            .and_then(|p| p.local_name)
+            .unwrap_or_else(|| "FTMS trainer".into());
+        let (tx, rx) = mpsc::channel(64);
+        let watched = device.clone();
+        self.pump = Some(tokio::spawn(async move {
+            let mut alive = tokio::time::interval(Duration::from_millis(500));
+            loop {
+                let event = tokio::select! {
+                    n = notifications.next() => match n {
+                        Some(n) if n.uuid == uuid_from_u16(uuid16::INDOOR_BIKE_DATA) => {
+                            LinkEvent::BikeData(n.value)
+                        }
+                        Some(n) if n.uuid == uuid_from_u16(uuid16::CONTROL_POINT) => {
+                            LinkEvent::Response(n.value)
+                        }
+                        Some(n) if n.uuid == uuid_from_u16(uuid16::MACHINE_STATUS) => {
+                            LinkEvent::Status(n.value)
+                        }
+                        Some(_) => continue,
+                        None => LinkEvent::Gone,
+                    },
+                    _ = alive.tick() => match watched.is_connected().await {
+                        Ok(true) => continue,
+                        _ => LinkEvent::Gone,
+                    },
+                };
+                let gone = event == LinkEvent::Gone;
+                if tx.send(event).await.is_err() || gone {
+                    break;
+                }
+            }
+        }));
+        self.control = Some(control);
+        Ok((LinkInfo { name, incline_pct }, rx))
+    }
+
+    async fn write(&mut self, bytes: &[u8]) -> Result<(), TrainerError> {
+        let (Some(device), Some(control)) = (&self.device, &self.control) else {
+            return Err(TrainerError::NotConnected);
+        };
+        device
+            .write(control, bytes, WriteType::WithResponse)
+            .await
+            .map_err(radio)
+    }
+
+    async fn close(&mut self) {
+        if let Some(pump) = self.pump.take() {
+            pump.abort();
+        }
+        self.control = None;
+        if let Some(device) = self.device.take() {
+            let _ = device.disconnect().await;
+        }
+    }
+}
+
+/// Min and max inclination from two little-endian `i16` in 0.1 %.
+fn incline_range(bytes: &[u8]) -> Option<(f64, f64)> {
+    let at = |i: usize| {
+        let pair = bytes.get(i..i + 2)?;
+        Some(f64::from(i16::from_le_bytes([pair[0], pair[1]])) / 10.0)
+    };
+    let (min, max) = (at(0)?, at(2)?);
+    (min < max).then_some((min, max))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn inclination_range_is_tenths_of_a_percent() {
+        // −10 % to 20 %, increment 0.5 %.
+        assert_eq!(
+            incline_range(&[0x9C, 0xFF, 0xC8, 0x00, 0x05, 0x00]),
+            Some((-10.0, 20.0))
+        );
+        assert_eq!(incline_range(&[0x00]), None);
+    }
+}

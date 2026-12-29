@@ -5,10 +5,12 @@
 //!
 //! - `ftms` — pure codec: encode control commands, decode Bike Data,
 //!   responses and Machine Status (Stage 0 prep, Stage 1)
-//! - `ble` — Spike A control program, then the Stage 3 `BleTrainer`
+//! - `ble` — Spike A control program and the radio [`driver::Link`]
+//! - `driver` — the Stage 3 trainer: state machine over a `Link`, no radio
 //! - `sim` — the simulated bike: DirectPower + RiderModel, faults (Stage 1)
 
 pub mod ble;
+pub mod driver;
 pub mod ftms;
 pub mod sim;
 
@@ -42,6 +44,14 @@ pub enum TrainerError {
     Ftms(#[from] crate::ftms::FtmsError),
     #[error("control is held by another controller — close Zwift or the Wahoo app")]
     ControlNotPermitted,
+    #[error("this computer has no Bluetooth adapter")]
+    NoAdapter,
+    #[error("Bluetooth is switched off")]
+    BluetoothOff,
+    #[error("no trainer found: wake it by turning the pedals, and close other cycling apps")]
+    NoDevice,
+    #[error("the trainer did not answer: switch it off and on, then try again")]
+    NoAnswer,
     #[error("bluetooth: {0}")]
     Ble(String),
 }

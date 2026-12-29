@@ -12,11 +12,14 @@
   let geojson = $state.raw<unknown>(null)
   let seed = $state(7)
   let busy = $state(false)
+  let real = $state(localStorage.getItem('trainer') === 'kickr')
+  let feel = $state(50)
   let err = $state<string | null>(null)
 
   async function load() {
     try {
       app = await appInfo()
+      feel = app.feel_pct
       // First run goes straight to setup.
       settingUp = !app.setup || !app.has_area
     } catch (e) {
@@ -29,7 +32,8 @@
     busy = true
     err = null
     try {
-      const trainer = await connect(Number(seed) || 7, demo, (f) => {
+      localStorage.setItem('trainer', real ? 'kickr' : 'sim')
+      const trainer = await connect(Number(seed) || 7, demo, real, feel, (f) => {
         frame = f
       })
       geojson = await graphGeojson()
@@ -71,7 +75,7 @@
         disabled={busy || !app?.setup || !app.has_area}
         data-testid="ride-home"
       >
-        {busy ? 'Loading…' : 'Ride from home'}
+        {busy ? (real ? 'Finding trainer…' : 'Loading…') : 'Ride from home'}
       </button>
       <button class="ghost" onclick={() => (settingUp = true)} disabled={busy}>
         {app?.setup ? 'Change home, weight or area' : 'Set up home'}
@@ -79,13 +83,29 @@
       <button class="ghost" onclick={() => ride(true)} disabled={busy} data-testid="connect-sim">
         Try the demo village
       </button>
-      <p class="muted small">
-        Both use the simulated bike (test mode). The KICKR CORE over Bluetooth is not built yet.
-      </p>
-      <label class="row small muted">
-        Simulator seed
-        <input type="number" bind:value={seed} data-testid="seed" />
+      <label class="row">
+        Trainer
+        <select
+          value={real ? 'kickr' : 'sim'}
+          onchange={(e) => (real = e.currentTarget.value === 'kickr')}
+          disabled={busy}
+          data-testid="trainer"
+        >
+          <option value="sim">Simulated bike (test mode)</option>
+          <option value="kickr">KICKR CORE (Bluetooth)</option>
+        </select>
       </label>
+      <label class="row">
+        Gradient feel {feel}%
+        <input type="range" min="0" max="100" step="5" bind:value={feel} disabled={busy} />
+      </label>
+      <p class="muted small">100% is the real hill. It changes only what the trainer pushes back.</p>
+      {#if !real}
+        <label class="row small muted">
+          Simulator seed
+          <input type="number" bind:value={seed} data-testid="seed" />
+        </label>
+      {/if}
       {#if err}<p class="err" data-testid="connect-error">{err}</p>{/if}
     </section>
   {/if}

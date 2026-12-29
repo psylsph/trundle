@@ -24,10 +24,14 @@ use ride_data::geocode::{Geocoder, Place};
 use ride_data::live::LiveSource;
 use ride_data::loader::{self, Coverage, Progress, Snap, compass};
 use ride_data::store::{HomeChoice, Setup, Store};
+use ride_trainer::ble::BtleLink;
+use ride_trainer::driver::Wire;
+use ride_trainer::driver::{FtmsTrainer, faded_power, plausible_power};
 use ride_trainer::ftms::{
     BikeData, ControlCommand, ResultCode, SimParams, decode_bike_data, decode_control_response,
+    decode_machine_status,
 };
-use ride_trainer::sim::{Fault, SimBike, SimulationMode};
+use ride_trainer::sim::{Fault, SimBike, SimulationMode, Telemetry};
 use ride_trainer::{Trainer, TrainerInfo};
 
 /// The 20 Hz loop period (§4.4).
@@ -66,6 +70,8 @@ pub struct Frame {
     pub end_of_map: Option<[f64; 2]>,
     pub debug: DebugInfo,
     pub tel: ride_trainer::sim::Telemetry,
+    /// What the rider should do about the trainer, if anything.
+    pub trainer_problem: Option<String>,
     pub simulated: bool,
     pub time_scale: f64,
 }
@@ -120,9 +126,21 @@ pub enum RideCmd {
     Override { pct: Option<f64> },
 }
 
+/// What is being pedalled.
+enum Bike {
+    Sim(Box<SimBike>),
+    Real(Box<FtmsTrainer<BtleLink>>),
+}
+
 struct Session {
     engine: Engine,
-    sim: SimBike,
+    bike: Bike,
+    /// Last believable power, for the sanity filter.
+    power_w: f64,
+    /// When the simulated radio went quiet, and the power then.
+    lost: Option<(f64, f64)>,
+    /// Paused by us because the trainer went away.
+    auto_paused: bool,
     channel: Channel<Frame>,
     /// The area being ridden, so the map and the engine can never disagree.
     area: AreaPack,
@@ -276,49 +294,31 @@ async fn run_loop(state: AppState) {
                 continue;
             };
             let dt = 0.05 * TIME_SCALES[s.time_scale_idx];
-
-            // Sprint expiry (S key: 5 s at 700 W — §5).
-            if s.sprint_until_s > 0.0 && s.sim.elapsed_s() >= s.sprint_until_s {
-                s.sprint_until_s = 0.0;
-                s.direct_w = PRESETS_W[2];
-                s.sim.set_direct_power(s.direct_w);
-            }
-
-            // Take control on connect, and again whenever it is lost.
-            if !s.sim.connected() {
-                s.controlled = false;
-            } else if !s.controlled && s.sim.elapsed_s() >= s.retry_control_s {
-                s.controlled = true;
-                s.last_grade = None;
-                s.retry_control_s = s.sim.elapsed_s() + 1.0;
-                send(&state, s, ControlCommand::RequestControl);
-                send(&state, s, ControlCommand::Start);
-            }
-            // Gradient out as FTMS bytes: the sim speaks the radio's codec,
-            // so test mode exercises the real message path (§5).
             let grade_pct = s.engine.debug().sent_grade_pct;
-            if s.controlled && s.last_grade != Some(grade_pct) {
-                s.last_grade = Some(grade_pct);
-                let params = SimParams {
-                    grade_pct,
-                    ..SimParams::default()
-                };
-                send(&state, s, ControlCommand::SetSimulation(params));
-            }
-            for resp in s.sim.poll_responses() {
-                receive(&state, s, &resp);
-            }
-            if let Some(frame_bytes) = s.sim.tick(dt) {
-                let decoded = match decode_bike_data(&frame_bytes) {
-                    Ok(b) => describe_bike(&b),
-                    Err(e) => format!("malformed: {e}"),
-                };
-                state.log(s.sim.elapsed_s(), false, &frame_bytes, decoded);
-            }
-
-            let mut tel = s.sim.latest();
-            tel.connected = s.sim.connected();
+            let (tel, trainer_problem) = match &mut s.bike {
+                Bike::Sim(_) => (drive_sim(&state, s, dt, grade_pct), None),
+                Bike::Real(trainer) => {
+                    trainer.want(SimParams {
+                        grade_pct,
+                        ..SimParams::default()
+                    });
+                    let at_s = s.elapsed_s;
+                    for wire in trainer.drain_wire() {
+                        state.log(at_s, wire.to, &wire.bytes, describe(&wire));
+                    }
+                    (trainer.latest(), trainer.problem())
+                }
+            };
             let snap = s.engine.step(dt, tel.power_w, RideAction::Camera);
+            // Lost trainer: once the bike has rolled to a stop, pause; carry
+            // on by ourselves when it is back (§6.3).
+            if !tel.connected && !s.auto_paused && snap.speed < 0.1 && !s.engine.debug().paused {
+                s.auto_paused = true;
+                s.engine.press(RideAction::Pause);
+            } else if tel.connected && s.auto_paused {
+                s.auto_paused = false;
+                s.engine.press(RideAction::Resume);
+            }
             let debug = s.engine.debug();
             if !debug.paused {
                 s.elapsed_s += dt;
@@ -332,7 +332,8 @@ async fn run_loop(state: AppState) {
                 snap,
                 debug,
                 tel,
-                simulated: true,
+                simulated: matches!(s.bike, Bike::Sim(_)),
+                trainer_problem,
                 time_scale: TIME_SCALES[s.time_scale_idx],
             };
             // `Channel::send` only queues onto the webview bridge.
@@ -341,24 +342,110 @@ async fn run_loop(state: AppState) {
     }
 }
 
+/// Advance the simulated bike one step, speaking FTMS bytes to it.
+fn drive_sim(state: &AppState, s: &mut Session, dt: f64, grade_pct: f64) -> Telemetry {
+    let Bike::Sim(sim) = &mut s.bike else {
+        return Telemetry::default();
+    };
+    // Sprint expiry (S key: 5 s at 700 W — §5).
+    if s.sprint_until_s > 0.0 && sim.elapsed_s() >= s.sprint_until_s {
+        s.sprint_until_s = 0.0;
+        s.direct_w = PRESETS_W[2];
+        sim.set_direct_power(s.direct_w);
+    }
+    // Take control on connect, and again whenever it is lost.
+    if !sim.connected() {
+        s.controlled = false;
+    } else if !s.controlled && sim.elapsed_s() >= s.retry_control_s {
+        s.controlled = true;
+        s.last_grade = None;
+        s.retry_control_s = sim.elapsed_s() + 1.0;
+        send(
+            state,
+            sim,
+            &mut s.controlled,
+            ControlCommand::RequestControl,
+        );
+        send(state, sim, &mut s.controlled, ControlCommand::Start);
+    }
+    // Gradient out as FTMS bytes: the sim speaks the radio's codec, so test
+    // mode exercises the real message path (§5).
+    if s.controlled && s.last_grade != Some(grade_pct) {
+        s.last_grade = Some(grade_pct);
+        let params = SimParams {
+            grade_pct,
+            ..SimParams::default()
+        };
+        send(
+            state,
+            sim,
+            &mut s.controlled,
+            ControlCommand::SetSimulation(params),
+        );
+    }
+    for resp in sim.poll_responses() {
+        receive(state, sim, &mut s.controlled, &resp);
+    }
+    if let Some(bytes) = sim.tick(dt) {
+        let wire = Wire {
+            to: false,
+            status: false,
+            bytes,
+        };
+        state.log(sim.elapsed_s(), false, &wire.bytes, describe(&wire));
+    }
+    let mut tel = sim.latest();
+    tel.connected = sim.connected();
+    if tel.connected {
+        s.lost = None;
+        s.power_w = plausible_power(tel.power_w, s.power_w);
+        tel.power_w = s.power_w;
+    } else {
+        // Hold, then fade, as with a real trainer (§6.3).
+        let (at, watts) = *s.lost.get_or_insert((sim.elapsed_s(), s.power_w));
+        tel.power_w = faded_power(watts, sim.elapsed_s() - at);
+        tel.cadence_rpm = 0.0;
+    }
+    tel
+}
+
+fn describe(wire: &Wire) -> String {
+    if wire.to {
+        return describe_command(&wire.bytes);
+    }
+    if wire.status {
+        return match decode_machine_status(&wire.bytes) {
+            Ok(status) => format!("status {status:?}"),
+            Err(e) => format!("malformed status: {e}"),
+        };
+    }
+    match wire.bytes.first() {
+        Some(0x80) => describe_response(&wire.bytes),
+        _ => match decode_bike_data(&wire.bytes) {
+            Ok(b) => describe_bike(&b),
+            Err(e) => format!("malformed: {e}"),
+        },
+    }
+}
+
 /// One command to the trainer, logged both ways.
-fn send(state: &AppState, s: &mut Session, command: ControlCommand) {
+fn send(state: &AppState, sim: &mut SimBike, controlled: &mut bool, command: ControlCommand) {
     let Ok(bytes) = command.encode() else {
         return;
     };
-    state.log(s.sim.elapsed_s(), true, &bytes, describe_command(&bytes));
-    match s.sim.control_response(&bytes) {
-        Ok(Some(resp)) => receive(state, s, &resp),
+    state.log(sim.elapsed_s(), true, &bytes, describe_command(&bytes));
+    match sim.control_response(&bytes) {
+        Ok(Some(resp)) => receive(state, sim, controlled, &resp),
         Ok(None) => {}
-        Err(e) => state.log(s.sim.elapsed_s(), false, &[], format!("control error: {e}")),
+        Err(e) => state.log(sim.elapsed_s(), false, &[], format!("control error: {e}")),
     }
 }
 
 /// A Control Point reply. A refusal means asking for control again.
-fn receive(state: &AppState, s: &mut Session, resp: &[u8]) {
-    state.log(s.sim.elapsed_s(), false, resp, describe_response(resp));
+fn receive(state: &AppState, sim: &SimBike, controlled: &mut bool, resp: &[u8]) {
+    state.log(sim.elapsed_s(), false, resp, describe_response(resp));
     if decode_control_response(resp).is_ok_and(|r| r.result == ResultCode::ControlNotPermitted) {
-        s.controlled = false;
+        *controlled = false;
     }
 }
 
@@ -382,6 +469,8 @@ fn end_of_map(s: &Session, snap: &Snapshot) -> Option<[f64; 2]> {
 pub struct AppInfo {
     setup: Option<Setup>,
     has_area: bool,
+    /// The saved gradient-feel slider, 0–100.
+    feel_pct: f64,
 }
 
 #[tauri::command]
@@ -389,6 +478,12 @@ fn app_info(state: State<'_, AppState>) -> Result<AppInfo, String> {
     Ok(AppInfo {
         setup: state.store.setup().map_err(|e| e.to_string())?,
         has_area: state.has_area(),
+        feel_pct: state
+            .store
+            .get("feel")
+            .map_err(|e| e.to_string())?
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(RideConfig::default().feel.slider_pct),
     })
 }
 
@@ -462,16 +557,25 @@ async fn save_setup(setup: Setup, state: State<'_, AppState>) -> Result<(), Stri
     Ok(())
 }
 
-/// Connect the simulated bike and start riding, from home or round the demo
+/// Connect the chosen bike and start riding, from home or round the demo
 /// village. `seed` fixes the noise stream so two runs are byte-identical (§5).
 #[tauri::command]
 async fn connect(
     seed: u64,
     demo: bool,
+    real: bool,
+    feel_pct: f64,
     channel: Channel<Frame>,
     state: State<'_, AppState>,
 ) -> Result<TrainerInfo, String> {
     let mut config = RideConfig::default();
+    config.feel.slider_pct = feel_pct.clamp(0.0, 100.0);
+    state
+        .store
+        .put("feel", &config.feel.slider_pct.to_string())
+        .map_err(|e| e.to_string())?;
+    // Let go of any earlier ride's trainer first.
+    end_session(&state).await?;
     let (area, coverage, start) = if demo {
         let start = Start {
             segment: 0,
@@ -497,12 +601,25 @@ async fn connect(
         };
         (area, Some(coverage), start)
     };
-    let mut sim = SimBike::new(seed);
-    let info = sim.connect().await.map_err(|e| e.to_string())?;
-    sim.set_direct_power(180.0);
+    let (bike, info) = if real {
+        let mut trainer = FtmsTrainer::new(BtleLink::default());
+        let info = trainer.connect().await.map_err(|e| e.to_string())?;
+        if let Some(range) = trainer.incline_pct() {
+            config.trainer_range_pct = range;
+        }
+        (Bike::Real(Box::new(trainer)), info)
+    } else {
+        let mut sim = SimBike::new(seed);
+        let info = sim.connect().await.map_err(|e| e.to_string())?;
+        sim.set_direct_power(180.0);
+        (Bike::Sim(Box::new(sim)), info)
+    };
     let session = Session {
         engine: Engine::new(config, area.clone(), start),
-        sim,
+        bike,
+        power_w: 0.0,
+        auto_paused: false,
+        lost: None,
         channel,
         area,
         coverage,
@@ -527,48 +644,59 @@ async fn ride_command(cmd: RideCmd, state: State<'_, AppState>) -> Result<(), St
     let Some(s) = guard.as_mut() else {
         return Err("not connected".into());
     };
-    match cmd {
-        RideCmd::PowerDelta { watts } => {
-            s.direct_w = (s.direct_w + watts).clamp(0.0, 1000.0);
-            s.sim.set_direct_power(s.direct_w);
-        }
-        RideCmd::Preset { index } => {
-            s.direct_w = PRESETS_W.get(index as usize).copied().unwrap_or(180.0);
-            s.sim.set_direct_power(s.direct_w);
-        }
-        RideCmd::Stop => {
-            s.direct_w = 0.0;
-            s.sim.set_direct_power(0.0);
-        }
-        RideCmd::Coast { held } => {
-            if held && !s.coasting {
-                s.coasting = true;
-                s.sim.set_direct_power(0.0);
-            } else if !held && s.coasting {
-                s.coasting = false;
-                s.sim.set_direct_power(s.direct_w);
+    // Simulator keys and faults mean nothing to a real trainer.
+    if let Bike::Sim(sim) = &mut s.bike {
+        match &cmd {
+            RideCmd::PowerDelta { watts } => {
+                s.direct_w = (s.direct_w + watts).clamp(0.0, 1000.0);
+                sim.set_direct_power(s.direct_w);
             }
+            RideCmd::Preset { index } => {
+                s.direct_w = PRESETS_W.get(*index as usize).copied().unwrap_or(180.0);
+                sim.set_direct_power(s.direct_w);
+            }
+            RideCmd::Stop => {
+                s.direct_w = 0.0;
+                sim.set_direct_power(0.0);
+            }
+            RideCmd::Coast { held } => {
+                if *held && !s.coasting {
+                    s.coasting = true;
+                    sim.set_direct_power(0.0);
+                } else if !*held && s.coasting {
+                    s.coasting = false;
+                    sim.set_direct_power(s.direct_w);
+                }
+            }
+            RideCmd::Sprint => {
+                s.sprint_until_s = sim.elapsed_s() + SPRINT_S;
+                sim.set_direct_power(SPRINT_W);
+            }
+            RideCmd::Gear { delta } => sim.shift_gear(*delta),
+            RideCmd::CadenceDelta { rpm } => {
+                let target = (sim.cadence_rpm() + f64::from(*rpm)).clamp(40.0, 130.0);
+                sim.set_cadence(target);
+            }
+            RideCmd::ModeToggle => {
+                let mode = match sim.mode() {
+                    SimulationMode::DirectPower => SimulationMode::RiderModel,
+                    SimulationMode::RiderModel => SimulationMode::DirectPower,
+                };
+                sim.set_mode(mode);
+            }
+            RideCmd::TimeScaleStep { step } => {
+                let idx = (s.time_scale_idx as i64 + i64::from(*step)).clamp(0, 4) as usize;
+                s.time_scale_idx = idx;
+            }
+            RideCmd::Fault { name } => {
+                let fault =
+                    Fault::from_name(name).ok_or_else(|| format!("unknown fault {name}"))?;
+                sim.apply_fault(fault);
+            }
+            _ => {}
         }
-        RideCmd::Sprint => {
-            s.sprint_until_s = s.sim.elapsed_s() + SPRINT_S;
-            s.sim.set_direct_power(SPRINT_W);
-        }
-        RideCmd::Gear { delta } => s.sim.shift_gear(delta),
-        RideCmd::CadenceDelta { rpm } => {
-            let target = (s.sim.cadence_rpm() + f64::from(rpm)).clamp(40.0, 130.0);
-            s.sim.set_cadence(target);
-        }
-        RideCmd::ModeToggle => {
-            let mode = match s.sim.mode() {
-                SimulationMode::DirectPower => SimulationMode::RiderModel,
-                SimulationMode::RiderModel => SimulationMode::DirectPower,
-            };
-            s.sim.set_mode(mode);
-        }
-        RideCmd::TimeScaleStep { step } => {
-            let idx = (s.time_scale_idx as i64 + i64::from(step)).clamp(0, 4) as usize;
-            s.time_scale_idx = idx;
-        }
+    }
+    match cmd {
         RideCmd::Brake { held } => {
             s.engine.press(RideAction::Brake(held));
         }
@@ -592,24 +720,27 @@ async fn ride_command(cmd: RideCmd, state: State<'_, AppState>) -> Result<(), St
         RideCmd::GoHome => {
             s.engine.press(RideAction::GoHome);
         }
-        RideCmd::Fault { name } => {
-            let fault = Fault::from_name(&name).ok_or_else(|| format!("unknown fault {name}"))?;
-            s.sim.apply_fault(fault);
-        }
         RideCmd::Override { pct } => s.engine.set_gradient_override(pct),
+        // Handled above, for the simulator only.
+        _ => {}
     };
     Ok(())
 }
 
-/// Clean disconnect (§3 Spike A pass criterion).
+/// End the ride, leaving a real trainer flat (§3 Spike A pass criterion).
+async fn end_session(state: &AppState) -> Result<(), String> {
+    let session = state.session.lock().await.take();
+    match session.map(|s| s.bike) {
+        Some(Bike::Sim(mut sim)) => sim.disconnect().await,
+        Some(Bike::Real(mut trainer)) => trainer.disconnect().await,
+        None => Ok(()),
+    }
+    .map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 async fn disconnect(state: State<'_, AppState>) -> Result<(), String> {
-    let mut guard = state.session.lock().await;
-    if let Some(s) = guard.as_mut() {
-        s.sim.disconnect().await.map_err(|e| e.to_string())?;
-    }
-    *guard = None;
-    Ok(())
+    end_session(&state).await
 }
 
 /// The graph as WGS84 GeoJSON for the map (BNG stays internal, §1).
@@ -688,6 +819,13 @@ pub fn run() {
             teleport_at,
             messages
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|app, event| {
+            // Closing the window must not leave the trainer holding a hill.
+            if let tauri::RunEvent::Exit = event {
+                let state = app.state::<AppState>().inner().clone();
+                let _ = tauri::async_runtime::block_on(end_session(&state));
+            }
+        });
 }

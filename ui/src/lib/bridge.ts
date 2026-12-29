@@ -45,11 +45,13 @@ export async function saveSetup(setup: Setup): Promise<void> {
 export async function connect(
   seed: number,
   demo: boolean,
+  real: boolean,
+  feelPct: number,
   onFrame: (frame: Frame) => void,
 ): Promise<TrainerInfo> {
   const channel = new Channel<Frame>()
   channel.onmessage = onFrame
-  return invoke('connect', { seed, demo, channel })
+  return invoke('connect', { seed, demo, real, feelPct, channel })
 }
 
 export async function disconnect(): Promise<void> {

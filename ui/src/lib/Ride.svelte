@@ -92,14 +92,15 @@
   {#if (frame?.time_scale ?? 1) !== 1}<span>×{frame?.time_scale}</span>{/if}
   {#if frame?.debug.paused}<span class="warn">PAUSED</span>{/if}
   {#if frame?.debug.braking}<span class="warn">BRAKE</span>{/if}
+  {#if !info.simulated}<span class="muted">{info.name}</span>{/if}
   <span class="spacer"></span>
   <button class="ghost" onclick={() => (debugOpen = !debugOpen)}>F1 debug</button>
   <button class="ghost" onclick={onFinish} data-testid="disconnect">Finish</button>
 </header>
 
-{#if frame && !frame.tel.connected}
+{#if frame?.trainer_problem || (frame && !frame.tel.connected)}
   <div class="banner" data-testid="disconnect-banner">
-    Trainer connection lost. Gradient will be restored on reconnect.
+    {frame.trainer_problem ?? 'Trainer connection lost.'} Reconnecting by itself.
   </div>
 {/if}
 {#if frame?.end_of_map}

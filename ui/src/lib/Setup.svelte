@@ -95,12 +95,6 @@
       <input type="number" min="30" max="250" bind:value={mass} disabled={busy} />
     </label>
     <label>
-      Trainer
-      <select disabled>
-        <option>Simulated bike (KICKR CORE support is not built yet)</option>
-      </select>
-    </label>
-    <label>
       Area radius: {radius} km
       <input type="range" min="5" max="25" bind:value={radius} disabled={busy} />
     </label>

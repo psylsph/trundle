@@ -79,6 +79,7 @@ export interface Frame {
   end_of_map: [number, number] | null
   debug: DebugInfo
   tel: Telemetry
+  trainer_problem: string | null
   simulated: boolean
   time_scale: number
 }
@@ -139,6 +140,8 @@ export interface Setup {
 export interface AppInfo {
   setup: Setup | null
   has_area: boolean
+  /** Saved gradient-feel slider, 0–100. */
+  feel_pct: number
 }
 
 export interface Place {
