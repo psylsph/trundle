@@ -53,6 +53,7 @@
   let rider: Marker | null = null
   let endMarker: Marker | null = null
   let following = false
+  let prevMode = ''
 
   function element(className: string, html: string): HTMLDivElement {
     const el = document.createElement('div')
@@ -209,11 +210,13 @@
       // Direction of travel up the screen in every view.
       const pitch = mode === 'fp' ? 85 : mode === '3d' ? 55 : 0
       const zoom = mode === 'fp' ? 20 : 16
-      if (!following) map.jumpTo({ center: position, zoom, pitch, bearing })
-      else
+      if (!following || prevMode !== mode) {
+        map.jumpTo({ center: position, zoom, pitch, bearing })
+        prevMode = mode
+      } else
+        // No zoom here: the 20 Hz follow ease must not undo wheel/button zoom.
         map.easeTo({
           center: position,
-          zoom,
           pitch,
           bearing,
           duration: 60,
