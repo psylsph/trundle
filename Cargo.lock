@@ -3149,12 +3149,14 @@ dependencies = [
  "georaster",
  "lonlat_bng",
  "reqwest 0.12.28",
+ "ride-core",
  "rusqlite",
  "serde",
  "serde_json",
  "tempfile",
  "thiserror 2.0.27",
  "tokio",
+ "tracing",
 ]
 
 [[package]]

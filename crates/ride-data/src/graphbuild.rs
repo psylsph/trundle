@@ -28,6 +28,7 @@
 
 use std::collections::BTreeMap;
 
+use ride_core::area::{AreaPack, Home, SegmentProfile};
 use ride_core::graph::{Graph, Segment, SegmentTags};
 
 use crate::coords;
@@ -495,8 +496,604 @@ pub fn build_graph(roads: &[RoadWay], filter: &RoadFilter) -> Result<Graph, Grap
         }
     }
 
-    graph.finish();
+    let graph = simplify_short_segments(graph);
     Ok(graph)
+}
+
+// ---------------------------------------------------------------------------
+// §5.3 step 4 — merge tiny segments into single decision points
+// ---------------------------------------------------------------------------
+
+/// Segments shorter than this, sitting at a degree-2 pass-through node, are
+/// merged into their neighbour (§5.3 step 4), collapsing fragmented junctions
+/// into one decision point.
+const MERGE_M: f64 = 10.0;
+
+/// Merge tiny segments into single decision points until none is left. `Graph`
+/// has no removal, so each merge rebuilds it (segment count drops by one, so
+/// this terminates). Only two-way, at-grade, name-compatible segments merge —
+/// one-way connectors, roundabouts and bridges/tunnels are left untouched.
+fn simplify_short_segments(graph: Graph) -> Graph {
+    let mut graph = graph;
+    loop {
+        let mut degree = vec![0usize; graph.node_count()];
+        for id in 0..graph.segment_count() {
+            let s = graph.segment(id as u32).unwrap();
+            degree[s.from as usize] += 1;
+            degree[s.to as usize] += 1;
+        }
+        // The first tiny, mergeable segment sitting at a degree-2 node.
+        let mut found: Option<(usize, usize, u32)> = None; // (s, t, node)
+        'outer: for sid in 0..graph.segment_count() {
+            let s = graph.segment(sid as u32).unwrap();
+            if s.length_m() >= MERGE_M || !mergeable(s) {
+                continue;
+            }
+            for &b in &[s.from, s.to] {
+                if degree[b as usize] != 2 {
+                    continue;
+                }
+                // The one other segment at b.
+                let other = (0..graph.segment_count())
+                    .filter(|&tid| tid != sid)
+                    .find(|&tid| {
+                        let t = graph.segment(tid as u32).unwrap();
+                        t.from == b || t.to == b
+                    });
+                let Some(tid) = other else { continue };
+                let t = graph.segment(tid as u32).unwrap();
+                if mergeable(t) && name_compatible(s, t) && shared_endpoints(s, t) == 1 {
+                    found = Some((sid, tid, b));
+                    break 'outer;
+                }
+            }
+        }
+        let Some((sid, tid, b)) = found else { break };
+        graph = apply_merge(&graph, sid, tid, b);
+    }
+    graph.finish();
+    graph
+}
+
+/// A segment that may be merged away: two-way, at grade, not a roundabout, and
+/// not a self-loop.
+fn mergeable(seg: &Segment) -> bool {
+    !seg.tags.one_way
+        && !seg.tags.roundabout
+        && !seg.tags.bridge
+        && !seg.tags.tunnel
+        && seg.tags.layer == 0
+        && seg.from != seg.to
+}
+
+/// Two segments may merge only if their names do not contradict (both absent,
+/// equal, or one absent).
+fn name_compatible(a: &Segment, b: &Segment) -> bool {
+    match (&a.tags.name, &b.tags.name) {
+        (Some(x), Some(y)) => x == y,
+        _ => true,
+    }
+}
+
+/// How many endpoints `a` and `b` share: 1 to merge through, 0 (disjoint) or 2
+/// (parallel) to leave alone.
+fn shared_endpoints(a: &Segment, b: &Segment) -> usize {
+    [
+        a.from == b.from,
+        a.from == b.to,
+        a.to == b.from,
+        a.to == b.to,
+    ]
+    .iter()
+    .filter(|&&x| x)
+    .count()
+}
+
+/// Merge segments `sid` and `tid`, which share node `b`, into one continuous
+/// segment, rebuilding the graph. Node `b` becomes isolated but is kept, so
+/// every other node id stays valid.
+fn apply_merge(graph: &Graph, sid: usize, tid: usize, b: u32) -> Graph {
+    let s = graph.segment(sid as u32).unwrap().clone();
+    let t = graph.segment(tid as u32).unwrap().clone();
+    // First half: s oriented to end at b. Second half: t oriented to start at b.
+    let first: Vec<[f64; 2]> = if s.to == b {
+        s.points.clone()
+    } else {
+        s.points.iter().rev().copied().collect()
+    };
+    let second: Vec<[f64; 2]> = if t.from == b {
+        t.points.clone()
+    } else {
+        t.points.iter().rev().copied().collect()
+    };
+    let mut points = first;
+    // Drop the duplicate point at b so the polyline stays continuous.
+    let drop_dup = points
+        .last()
+        .zip(second.first())
+        .map(|(a, b)| dist(*a, *b) < SNAP_M)
+        .unwrap_or(false);
+    points.extend_from_slice(if drop_dup { &second[1..] } else { &second });
+    let points = resample(&points, RESAMPLE_M);
+    let from = if s.to == b { s.from } else { s.to };
+    let to = if t.from == b { t.to } else { t.from };
+    // Keep the longer segment's tags; borrow the shorter one's name if needed.
+    let (long, short) = if s.length_m() >= t.length_m() {
+        (&s, &t)
+    } else {
+        (&t, &s)
+    };
+    let mut tags = long.tags.clone();
+    if tags.name.is_none() {
+        tags.name = short.tags.name.clone();
+    }
+    let mut out = Graph::new();
+    for i in 0..graph.node_count() {
+        out.add_node(graph.node(i as u32).unwrap().pos);
+    }
+    let mut new_id = 0;
+    for id in 0..graph.segment_count() {
+        if id == sid || id == tid {
+            continue;
+        }
+        let mut seg = graph.segment(id as u32).unwrap().clone();
+        seg.id = new_id;
+        out.add_segment(seg);
+        new_id += 1;
+    }
+    out.add_segment(Segment {
+        id: new_id,
+        from,
+        to,
+        points,
+        tags,
+    });
+    out
+}
+
+// ---------------------------------------------------------------------------
+// §5.4 Elevation and gradient
+// ---------------------------------------------------------------------------
+
+/// Lateral offset (metres) for the median elevation samples (§5.4 step 2).
+const OFFSET_M: f64 = 1.5;
+/// A single sample this far from *both* neighbours, while those neighbours
+/// agree with each other, is an isolated spike and gets replaced (§5.4 step 4).
+const SPIKE_M: f64 = 4.0;
+/// Moving-average window along the continuous road (§5.4 step 5).
+const SMOOTH_M: f64 = 30.0;
+/// Gradient is computed over this span (§5.4 step 7).
+const GRADE_WINDOW_M: f64 = 20.0;
+/// Grades steeper than this are implausible for a road: clamp and flag them
+/// for inspection (§5.4 step 7).
+const MAX_GRADE_PCT: f64 = 25.0;
+
+/// Attach an elevation profile to every segment of `graph`, sampling ground
+/// height through `source` (§5.4). Returns one [`SegmentProfile`] per segment,
+/// indexed by segment id, ready for [`ride_core::area::AreaPack::new`].
+///
+/// The pipeline, in order: median-sample the centre ±[`OFFSET_M`]; interpolate
+/// bridges and tunnels between their ends; drop isolated spikes; smooth along
+/// each *continuous road* with a [`SMOOTH_M`] window (never per segment, or
+/// junctions jump); equalise the heights of all roads meeting at a junction
+/// node; then compute the gradient over [`GRADE_WINDOW_M`], clamping and flagging
+/// anything above [`MAX_GRADE_PCT`].
+pub fn attach_elevation(graph: &Graph, source: &mut dyn ElevationSource) -> Vec<SegmentProfile> {
+    let n = graph.segment_count();
+
+    // §5.4 steps 2–3: raw elevation at every point.
+    let mut seg_elev: Vec<Vec<f64>> = Vec::with_capacity(n);
+    for id in 0..n {
+        let seg = segment(graph, id);
+        seg_elev.push(sample_segment(seg, source));
+    }
+
+    // §5.4 steps 4–5: spike removal + smoothing along each continuous road.
+    for chain in build_chains(graph) {
+        smooth_chain(graph, &mut seg_elev, &chain);
+    }
+
+    // §5.4 step 6: equalise heights where roads meet.
+    equalise_junctions(graph, &mut seg_elev);
+
+    // §5.4 step 7: gradient over ~20 m, clamp + flag implausible grades.
+    (0..n)
+        .map(|id| {
+            let seg = segment(graph, id);
+            SegmentProfile {
+                elev_m: seg_elev[id].clone(),
+                grade_pct: grade_profile(seg, &seg_elev[id]),
+            }
+        })
+        .collect()
+}
+
+/// Everything that can fail while assembling a complete [`AreaPack`].
+#[derive(Debug, thiserror::Error)]
+pub enum AreaBuildError {
+    #[error(transparent)]
+    Graph(#[from] GraphError),
+    #[error("graph has {0} segments but {1} profiles")]
+    ProfileCountMismatch(usize, usize),
+}
+
+/// Assemble a complete [`AreaPack`]: build the road topology (§5.3), attach
+/// elevation and gradient (§5.4), and anchor `home`.
+///
+/// This is the single entry point for area building — the first-run flow and
+/// the background tile builder both call it, then [`AreaPack::save`]. It is
+/// pure (no IO, no clock): roads and elevation are passed in, so tests run the
+/// whole pipeline against fixtures and a synthetic [`ElevationSource`].
+pub fn build_area(
+    roads: &[RoadWay],
+    filter: &RoadFilter,
+    source: &mut dyn ElevationSource,
+    home: Option<Home>,
+) -> Result<AreaPack, AreaBuildError> {
+    let graph = build_graph(roads, filter)?;
+    let profiles = attach_elevation(&graph, source);
+    if profiles.len() != graph.segment_count() {
+        return Err(AreaBuildError::ProfileCountMismatch(
+            graph.segment_count(),
+            profiles.len(),
+        ));
+    }
+    Ok(AreaPack {
+        graph,
+        profiles,
+        home,
+    })
+}
+
+fn segment(graph: &Graph, id: usize) -> &Segment {
+    graph
+        .segment(id as u32)
+        .expect("build_graph assigns contiguous segment ids")
+}
+
+/// Median-sample ground elevation along one segment. Bridges and tunnels are
+/// interpolated between their ends instead, because the DTM there is the ground
+/// below/above rather than the road surface (§5.4 step 3).
+fn sample_segment(seg: &Segment, source: &mut dyn ElevationSource) -> Vec<f64> {
+    let pts = &seg.points;
+    if pts.is_empty() {
+        return Vec::new();
+    }
+    let last = pts.len() - 1;
+    if seg.tags.bridge || seg.tags.tunnel {
+        let e0 = sample_median(source, pts[0], dir_at(pts, 0), 0.0);
+        let e1 = sample_median(source, pts[last], dir_at(pts, last), 0.0);
+        let cum = cumulative(pts);
+        let total = *cum.last().unwrap_or(&0.0);
+        return pts
+            .iter()
+            .enumerate()
+            .map(|(i, _)| {
+                let t = if total > 1e-9 { cum[i] / total } else { 0.0 };
+                e0 + (e1 - e0) * t
+            })
+            .collect();
+    }
+    pts.iter()
+        .enumerate()
+        .map(|(i, &p)| sample_median(source, p, dir_at(pts, i), OFFSET_M))
+        .collect()
+}
+
+/// Unit direction of the polyline at point `i`, from its neighbours.
+fn dir_at(pts: &[[f64; 2]], i: usize) -> [f64; 2] {
+    let (a, b) = if i == 0 {
+        (pts[0], pts[1.min(pts.len() - 1)])
+    } else if i == pts.len() - 1 {
+        (pts[pts.len() - 2], pts[i])
+    } else {
+        (pts[i - 1], pts[i + 1])
+    };
+    let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+    let len = dx.hypot(dy);
+    if len > 1e-9 {
+        [dx / len, dy / len]
+    } else {
+        [1.0, 0.0]
+    }
+}
+
+/// Median of the centre and the two points ±`offset` metres perpendicular to
+/// `dir` (§5.4 step 2). `offset` of 0 samples the centre alone. Falls back to
+/// whatever samples are available; 0.0 if none are.
+fn sample_median(source: &mut dyn ElevationSource, p: [f64; 2], dir: [f64; 2], offset: f64) -> f64 {
+    if offset < 1e-9 {
+        return source.sample(p[0], p[1]).unwrap_or(0.0);
+    }
+    let perp = [-dir[1], dir[0]];
+    let mut samples = Vec::with_capacity(3);
+    for k in [-offset, 0.0, offset] {
+        if let Some(e) = source.sample(p[0] + perp[0] * k, p[1] + perp[1] * k) {
+            samples.push(e);
+        }
+    }
+    if samples.is_empty() {
+        return 0.0;
+    }
+    samples.sort_by(|a, b| a.total_cmp(b));
+    samples[samples.len() / 2]
+}
+
+/// Group segments into continuous roads — maximal chains through degree-2
+/// nodes — so smoothing runs along a road rather than per segment (§5.4 step
+/// 5). Each segment belongs to exactly one chain; roundabouts come back as a
+/// single cyclic chain.
+fn build_chains(graph: &Graph) -> Vec<Vec<usize>> {
+    let n = graph.segment_count();
+    let mut incident: Vec<Vec<usize>> = vec![Vec::new(); graph.node_count()];
+    for id in 0..n {
+        let seg = segment(graph, id);
+        incident[seg.from as usize].push(id);
+        if seg.to != seg.from {
+            incident[seg.to as usize].push(id);
+        }
+    }
+    let mut visited = vec![false; n];
+    let mut chains = Vec::new();
+    for start in 0..n {
+        if visited[start] {
+            continue;
+        }
+        visited[start] = true;
+        let seg0 = segment(graph, start);
+        let mut chain = vec![start];
+        // Extend past seg0's `to` end (entering it from `from`).
+        walk(graph, &incident, &mut visited, start, seg0.from, &mut chain);
+        // Extend past seg0's `from` end (entering it from `to`), then prepend.
+        let mut back = Vec::new();
+        walk(graph, &incident, &mut visited, start, seg0.to, &mut back);
+        back.reverse();
+        back.extend(chain);
+        chains.push(back);
+    }
+    chains
+}
+
+/// From `start`, walking out through the endpoint opposite `entry`, append each
+/// degree-2 continuation to `out` until a junction, dead end or revisit.
+fn walk(
+    graph: &Graph,
+    incident: &[Vec<usize>],
+    visited: &mut [bool],
+    start: usize,
+    entry: u32,
+    out: &mut Vec<usize>,
+) {
+    let mut cur = start;
+    let mut entry_node = entry;
+    loop {
+        let seg = segment(graph, cur);
+        if seg.from == seg.to && seg.from == entry_node {
+            break; // self-loop
+        }
+        let exit = if seg.from == entry_node {
+            seg.to
+        } else {
+            seg.from
+        };
+        let next = incident[exit as usize]
+            .iter()
+            .copied()
+            .filter(|&s| s != cur && !visited[s])
+            .collect::<Vec<usize>>();
+        if next.len() != 1 {
+            break; // junction, dead end, or the chain closes
+        }
+        let next = next[0];
+        visited[next] = true;
+        out.push(next);
+        entry_node = exit;
+        cur = next;
+    }
+}
+
+/// Spike removal (§5.4 step 4) then a centred moving average (§5.4 step 5) over
+/// the chain's concatenated points, split back into per-segment elevations.
+fn smooth_chain(graph: &Graph, seg_elev: &mut [Vec<f64>], chain: &[usize]) {
+    if chain.is_empty() {
+        return;
+    }
+    let mut pts: Vec<[f64; 2]> = Vec::new();
+    let mut elev: Vec<f64> = Vec::new();
+    let mut spans: Vec<(usize, usize)> = Vec::with_capacity(chain.len());
+    for &sid in chain {
+        let seg = segment(graph, sid);
+        spans.push((pts.len(), seg.points.len()));
+        pts.extend_from_slice(&seg.points);
+        elev.extend_from_slice(&seg_elev[sid]);
+    }
+    if elev.len() < 3 {
+        return;
+    }
+    remove_spikes(&mut elev);
+    let cum = cumulative(&pts);
+    let n = elev.len();
+    let half = SMOOTH_M / 2.0;
+
+    // Ghost extension: extrapolate linearly `half` metres past each end using
+    // the end gradients, so the centred window at the ends stays symmetric and
+    // unbiased. A truncated window would shift the smoothed elevations and
+    // compress the apparent grade at the ends of every road.
+    let g0 = end_gradient(&cum, &elev, true);
+    let g1 = end_gradient(&cum, &elev, false);
+    let n_ghost = (half / RESAMPLE_M).ceil() as usize + 1;
+    let mut ext_cum: Vec<f64> = Vec::with_capacity(n + 2 * n_ghost);
+    let mut ext_elev: Vec<f64> = Vec::with_capacity(n + 2 * n_ghost);
+    for k in (1..=n_ghost).rev() {
+        let d = -(k as f64) * RESAMPLE_M;
+        ext_cum.push(d);
+        ext_elev.push(elev[0] + g0 * d);
+    }
+    let real_start = ext_cum.len();
+    ext_cum.extend_from_slice(&cum);
+    ext_elev.extend_from_slice(&elev);
+    let last = n - 1;
+    for k in 1..=n_ghost {
+        let d = cum[last] + (k as f64) * RESAMPLE_M;
+        ext_cum.push(d);
+        ext_elev.push(elev[last] + g1 * (d - cum[last]));
+    }
+
+    // Sliding centred window over the extended array: both bounds move
+    // monotonically with `i`.
+    let total = ext_cum.len();
+    let mut smoothed = vec![0.0; total];
+    let (mut lo, mut hi) = (0usize, 0usize);
+    let (mut sum, mut count) = (0.0, 0usize);
+    for i in 0..total {
+        while hi < total && ext_cum[hi] <= ext_cum[i] + half {
+            sum += ext_elev[hi];
+            count += 1;
+            hi += 1;
+        }
+        while lo < hi && ext_cum[lo] < ext_cum[i] - half {
+            sum -= ext_elev[lo];
+            count -= 1;
+            lo += 1;
+        }
+        smoothed[i] = if count > 0 {
+            sum / count as f64
+        } else {
+            ext_elev[i]
+        };
+    }
+
+    // Drop the ghosts and split the real points back into segments.
+    for (k, &sid) in chain.iter().enumerate() {
+        let (start, len) = spans[k];
+        seg_elev[sid] = smoothed[real_start + start..real_start + start + len].to_vec();
+    }
+}
+
+/// Gradient (rise per metre) at one end of the polyline, estimated over about
+/// [`GRADE_WINDOW_M`]. Feeds the ghost extrapolation that keeps end smoothing
+/// unbiased.
+fn end_gradient(cum: &[f64], elev: &[f64], forward: bool) -> f64 {
+    let n = cum.len();
+    if n < 2 {
+        return 0.0;
+    }
+    if forward {
+        let mut hi = 0;
+        while hi + 1 < n && cum[hi + 1] - cum[0] <= GRADE_WINDOW_M {
+            hi += 1;
+        }
+        let span = cum[hi] - cum[0];
+        if span > 1e-6 {
+            (elev[hi] - elev[0]) / span
+        } else {
+            0.0
+        }
+    } else {
+        let mut lo = n - 1;
+        while lo > 0 && cum[n - 1] - cum[lo - 1] <= GRADE_WINDOW_M {
+            lo -= 1;
+        }
+        let span = cum[n - 1] - cum[lo];
+        if span > 1e-6 {
+            (elev[n - 1] - elev[lo]) / span
+        } else {
+            0.0
+        }
+    }
+}
+
+/// Replace isolated spikes: a sample far from both neighbours while those
+/// neighbours agree with each other (§5.4 step 4).
+fn remove_spikes(elev: &mut [f64]) {
+    if elev.len() < 3 {
+        return;
+    }
+    let mut spikes = Vec::new();
+    for i in 1..elev.len() - 1 {
+        let (prev, cur, next) = (elev[i - 1], elev[i], elev[i + 1]);
+        if (cur - prev).abs() > SPIKE_M
+            && (cur - next).abs() > SPIKE_M
+            && (prev - next).abs() < SPIKE_M
+        {
+            spikes.push(i);
+        }
+    }
+    for &i in &spikes {
+        let (prev, next) = (elev[i - 1], elev[i + 1]);
+        elev[i] = (prev + next) / 2.0;
+    }
+}
+
+/// Set every road meeting at a junction node to the same height there, so the
+/// surface is continuous across the junction (§5.4 step 6).
+fn equalise_junctions(graph: &Graph, seg_elev: &mut [Vec<f64>]) {
+    let mut node_points: Vec<Vec<(usize, usize)>> = vec![Vec::new(); graph.node_count()];
+    for id in 0..graph.segment_count() {
+        let seg = segment(graph, id);
+        node_points[seg.from as usize].push((id, 0));
+        if seg.to != seg.from {
+            node_points[seg.to as usize].push((id, seg.points.len() - 1));
+        }
+    }
+    for pts in node_points {
+        if pts.len() < 2 {
+            continue;
+        }
+        let mean: f64 =
+            pts.iter().map(|&(sid, pi)| seg_elev[sid][pi]).sum::<f64>() / pts.len() as f64;
+        for &(sid, pi) in &pts {
+            seg_elev[sid][pi] = mean;
+        }
+    }
+}
+
+/// Gradient (%) at each point over a ~[`GRADE_WINDOW_M`] span, centred on the
+/// point (§5.4 step 7). Values above [`MAX_GRADE_PCT`] are clamped and flagged.
+/// The final entry repeats the one before it, per the [`SegmentProfile`
+/// contract](ride_core::area::SegmentProfile).
+fn grade_profile(seg: &Segment, elev: &[f64]) -> Vec<f64> {
+    let pts = &seg.points;
+    let n = pts.len();
+    if n < 2 || elev.len() != n {
+        return vec![0.0; n];
+    }
+    let cum = cumulative(pts);
+    let half = GRADE_WINDOW_M / 2.0;
+    let mut out = vec![0.0; n];
+    for i in 0..n {
+        let mut lo = i;
+        while lo > 0 && cum[i] - cum[lo - 1] <= half {
+            lo -= 1;
+        }
+        let mut hi = i;
+        while hi + 1 < n && cum[hi + 1] - cum[i] <= half {
+            hi += 1;
+        }
+        let span = cum[hi] - cum[lo];
+        out[i] = if span > 1e-6 {
+            (elev[hi] - elev[lo]) / span * 100.0
+        } else {
+            0.0
+        };
+    }
+    for (i, g) in out.iter_mut().enumerate() {
+        if g.abs() > MAX_GRADE_PCT {
+            tracing::warn!(
+                segment = seg.id,
+                at_m = cum[i],
+                grade_pct = %g,
+                "grade above {}% clamped for inspection",
+                MAX_GRADE_PCT
+            );
+            *g = g.signum() * MAX_GRADE_PCT;
+        }
+    }
+    if n >= 2 {
+        let last = out[n - 2];
+        out[n - 1] = last;
+    }
+    out
 }
 
 /// Tiny union-find with path halving, for snapping.
@@ -723,5 +1320,276 @@ mod tests {
             g.node(b.from).unwrap().pos[0] > g.node(b.to).unwrap().pos[0],
             "B travels west (reversed)"
         );
+    }
+
+    // --- §5.4 elevation pipeline -------------------------------------------
+
+    /// Synthetic plane: `elev = c + a*easting + b*northing`. Stands in for a
+    /// DTM tile so the whole pipeline runs without one on disk.
+    struct Plane {
+        a: f64,
+        b: f64,
+        c: f64,
+    }
+    impl ElevationSource for Plane {
+        fn sample(&mut self, e: f64, n: f64) -> Option<f64> {
+            Some(self.c + self.a * e + self.b * n)
+        }
+    }
+
+    /// Non-linear source (`elev = e²/100`) so bridge interpolation is
+    /// distinguishable from sampling the middle.
+    struct Squared;
+    impl ElevationSource for Squared {
+        fn sample(&mut self, e: f64, _n: f64) -> Option<f64> {
+            Some(e * e / 100.0)
+        }
+    }
+
+    #[test]
+    fn flat_plane_gives_zero_grade() {
+        let roads = vec![way(
+            1,
+            &[[0.0, 0.0], [500.0, 0.0]],
+            &[("highway", "residential")],
+        )];
+        let g = build_graph(&roads, &default_filter()).unwrap();
+        let mut plane = Plane {
+            a: 0.0,
+            b: 0.0,
+            c: 100.0,
+        };
+        let profiles = attach_elevation(&g, &mut plane);
+        assert_eq!(profiles.len(), g.segment_count());
+        for prof in &profiles {
+            for &e in &prof.elev_m {
+                assert!((e - 100.0).abs() < 1e-6, "elev {e} not 100");
+            }
+            for &gr in &prof.grade_pct {
+                assert!(gr.abs() < 1e-6, "grade {gr} not 0");
+            }
+        }
+    }
+
+    #[test]
+    fn graded_road_gets_correct_grade() {
+        // Straight east–west road; the plane rises 0.1 m per metre of easting,
+        // so the grade along the road is 10%.
+        let roads = vec![way(
+            1,
+            &[[0.0, 0.0], [1000.0, 0.0]],
+            &[("highway", "residential")],
+        )];
+        let g = build_graph(&roads, &default_filter()).unwrap();
+        let mut plane = Plane {
+            a: 0.1,
+            b: 0.0,
+            c: 0.0,
+        };
+        let profiles = attach_elevation(&g, &mut plane);
+        assert_eq!(profiles.len(), g.segment_count());
+        for (id, prof) in profiles.iter().enumerate() {
+            let seg = g.segment(id as u32).unwrap();
+            assert_eq!(prof.elev_m.len(), seg.points.len());
+            assert_eq!(prof.grade_pct.len(), seg.points.len());
+            for &gr in &prof.grade_pct {
+                assert!((gr - 10.0).abs() < 0.5, "grade {gr} not ~10%");
+            }
+        }
+    }
+
+    #[test]
+    fn build_area_assembles_a_complete_pack() {
+        // A graded 10% road with a home anchor. `build_area` must produce a
+        // pack whose profiles line up with the graph, whose elevation/grade
+        // queries answer, and which keeps the home anchor.
+        let roads = vec![way(
+            1,
+            &[[0.0, 0.0], [1000.0, 0.0]],
+            &[("highway", "residential")],
+        )];
+        // Rises 0.1 m per metre of easting; `c` offsets the absolute BNG
+        // easting so elevations near BASE_E stay near zero.
+        let mut plane = Plane {
+            a: 0.1,
+            b: 0.0,
+            c: -35000.0,
+        };
+        let home = Home {
+            position: [BASE_E + 50.0, BASE_N],
+            segment: 0,
+            at_m: 50.0,
+        };
+        let pack = build_area(&roads, &default_filter(), &mut plane, Some(home)).unwrap();
+        assert_eq!(pack.profiles.len(), pack.graph.segment_count());
+        assert_eq!(pack.home.as_ref().unwrap().segment, 0);
+        // 10% grade: 5 m of climb over the first 50 m.
+        let elev = pack.elev_at(0, 50.0).unwrap();
+        assert!((elev - 5.0).abs() < 0.5, "elev {elev} not ~5");
+        let grade = pack.grade_pct_at(0, 50.0).unwrap();
+        assert!((grade - 10.0).abs() < 0.5, "grade {grade} not ~10%");
+    }
+
+    #[test]
+    fn tiny_segment_is_merged_into_its_neighbour() {
+        // A 100 m road drawn as three ways, the middle one a 4 m fragment
+        // between two degree-2 pass-through nodes. §5.3 step 4 merges the
+        // fragment away without losing any road.
+        let roads = vec![
+            way(
+                1,
+                &[[0.0, 0.0], [50.0, 0.0]],
+                &[("highway", "residential"), ("name", "Main")],
+            ),
+            way(
+                2,
+                &[[50.0, 0.0], [54.0, 0.0]],
+                &[("highway", "residential"), ("name", "Main")],
+            ),
+            way(
+                3,
+                &[[54.0, 0.0], [100.0, 0.0]],
+                &[("highway", "residential"), ("name", "Main")],
+            ),
+        ];
+        let g = build_graph(&roads, &default_filter()).unwrap();
+        assert_eq!(g.segment_count(), 2, "the 4 m fragment is merged away");
+        let mut total = 0.0;
+        for id in 0..g.segment_count() {
+            let s = g.segment(id as u32).unwrap();
+            assert!(
+                s.length_m() >= MERGE_M,
+                "segment {} is only {} m",
+                id,
+                s.length_m()
+            );
+            total += s.length_m();
+        }
+        assert!((total - 100.0).abs() < 2.0, "total length {total} not ~100");
+    }
+
+    #[test]
+    fn tiny_one_way_is_not_merged() {
+        // A short one-way connector is left alone even though it is tiny:
+        // merging it would change which directions are usable.
+        let roads = vec![
+            way(1, &[[0.0, 0.0], [50.0, 0.0]], &[("highway", "residential")]),
+            way(
+                2,
+                &[[50.0, 0.0], [54.0, 0.0]],
+                &[("highway", "residential"), ("oneway", "yes")],
+            ),
+            way(
+                3,
+                &[[54.0, 0.0], [100.0, 0.0]],
+                &[("highway", "residential")],
+            ),
+        ];
+        let g = build_graph(&roads, &default_filter()).unwrap();
+        assert_eq!(g.segment_count(), 3, "the one-way fragment is kept");
+    }
+
+    #[test]
+    fn isolated_spike_is_removed() {
+        let mut elev = vec![0.0, 0.0, 50.0, 0.0, 0.0];
+        remove_spikes(&mut elev);
+        assert!((elev[2]).abs() < 1e-9, "spike not removed: {elev:?}");
+        // A gentle rise is not a spike and must survive.
+        let mut gentle = vec![0.0, 1.0, 2.0, 3.0, 4.0];
+        remove_spikes(&mut gentle);
+        assert_eq!(gentle, vec![0.0, 1.0, 2.0, 3.0, 4.0]);
+    }
+
+    #[test]
+    fn junction_heights_are_equalised() {
+        let mut g = Graph::new();
+        let a = g.add_node([0.0, 0.0]);
+        let b = g.add_node([100.0, 0.0]);
+        let c = g.add_node([200.0, 0.0]);
+        let d = g.add_node([100.0, 100.0]);
+        let tags = SegmentTags::default();
+        g.add_segment(Segment {
+            id: 0,
+            from: a,
+            to: b,
+            points: vec![[0.0, 0.0], [100.0, 0.0]],
+            tags: tags.clone(),
+        });
+        g.add_segment(Segment {
+            id: 1,
+            from: b,
+            to: c,
+            points: vec![[100.0, 0.0], [200.0, 0.0]],
+            tags: tags.clone(),
+        });
+        g.add_segment(Segment {
+            id: 2,
+            from: d,
+            to: b,
+            points: vec![[100.0, 100.0], [100.0, 0.0]],
+            tags,
+        });
+        g.finish();
+        let mut seg_elev = vec![
+            vec![0.0, 10.0], // seg 0 meets B at 10 m
+            vec![20.0, 0.0], // seg 1 meets B at 20 m
+            vec![0.0, 30.0], // seg 2 meets B at 30 m
+        ];
+        equalise_junctions(&g, &mut seg_elev);
+        // All three meet at B, equalised to mean(10, 20, 30) = 20.
+        assert!((seg_elev[0][1] - 20.0).abs() < 1e-9);
+        assert!((seg_elev[1][0] - 20.0).abs() < 1e-9);
+        assert!((seg_elev[2][1] - 20.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn bridge_interpolates_between_its_ends() {
+        let seg = Segment {
+            id: 0,
+            from: 0,
+            to: 1,
+            points: vec![[0.0, 0.0], [50.0, 0.0], [100.0, 0.0]],
+            tags: SegmentTags {
+                bridge: true,
+                ..Default::default()
+            },
+        };
+        let mut src = Squared;
+        let elev = sample_segment(&seg, &mut src);
+        // Ends sample the source (0 and 100); the middle interpolates to 50,
+        // not the 25 it would get by sampling.
+        assert!(elev[0].abs() < 1e-9);
+        assert!(
+            (elev[1] - 50.0).abs() < 1e-9,
+            "bridge middle {} not 50",
+            elev[1]
+        );
+        assert!((elev[2] - 100.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn steep_grade_is_clamped() {
+        // A plane rising 0.4 m/m is a 40% grade; above MAX_GRADE_PCT it must be
+        // clamped.
+        let roads = vec![way(
+            1,
+            &[[0.0, 0.0], [500.0, 0.0]],
+            &[("highway", "residential")],
+        )];
+        let g = build_graph(&roads, &default_filter()).unwrap();
+        let mut plane = Plane {
+            a: 0.4,
+            b: 0.0,
+            c: 0.0,
+        };
+        let profiles = attach_elevation(&g, &mut plane);
+        for prof in &profiles {
+            for &gr in &prof.grade_pct {
+                assert!(
+                    gr.abs() <= MAX_GRADE_PCT + 1e-9,
+                    "grade {gr} not clamped to {MAX_GRADE_PCT}"
+                );
+            }
+        }
     }
 }
