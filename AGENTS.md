@@ -195,4 +195,4 @@ a failed download or closed app does not lose it; confirming the road clears it.
 Never commit the rider's home location: it lives in the app data dir
 (`TRUNDLE_DATA` overrides) or gitignored `cache/`.
 
-Git: private repo `psylsph/trundle` on GitHub (`origin`, branch `main`).
+Git: public repo `psylsph/trundle` on GitHub (`origin`, branch `main`).
