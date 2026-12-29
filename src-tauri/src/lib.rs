@@ -1273,8 +1273,12 @@ async fn dem_tiles(state: State<'_, AppState>) -> Result<DemInfo, String> {
     let cache = AreaCache::open(state.data_dir.join("areas")).map_err(|e| e.to_string())?;
     let max_zoom = ride_data::dem::max_zoom_for(bbox.width().max(bbox.height()));
     let key = format!(
-        "{:.0}_{:.0}_{:.0}_{:.0}_z{max_zoom}",
-        bbox.min_e, bbox.min_n, bbox.max_e, bbox.max_n
+        "{:.0}_{:.0}_{:.0}_{:.0}_z{max_zoom}_r{}",
+        bbox.min_e,
+        bbox.min_n,
+        bbox.max_e,
+        bbox.max_n,
+        ride_data::dem::REVISION
     );
     let dir = state.data_dir.join("dem").join(key);
     let done = dir.join("_done");

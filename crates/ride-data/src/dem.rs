@@ -6,11 +6,11 @@
 //! same EA LIDAR blocks the road elevations come from.
 //!
 //! Tiles are 256 px squares. A tile's elevation grid is sampled from whichever
-//! cached DTM blocks cover it; gaps (outside LIDAR coverage) are filled with
-//! the tile's mean, and a tile with no data at all is left out — MapLibre
-//! renders missing tiles as flat ground.
+//! cached DTM blocks cover it; gaps (outside LIDAR coverage) take the height of
+//! the nearest ground that is known, and a tile with no data at all is left
+//! out — MapLibre renders missing tiles as flat ground.
 
-use std::collections::HashMap;
+use std::collections::VecDeque;
 use std::path::PathBuf;
 
 use image::{ImageBuffer, ImageEncoder, codecs::png::PngEncoder};
@@ -63,16 +63,23 @@ pub fn from_terrarium(rgb: [u8; 3]) -> f64 {
     f64::from(rgb[0]) * 256.0 + f64::from(rgb[1]) + f64::from(rgb[2]) / 256.0 - 32_768.0
 }
 
+/// How tiles are drawn. Goes up whenever that changes, so that a set drawn by
+/// an earlier version is not used again.
+pub const REVISION: u32 = 2;
+
+/// Latitude of a (fractional) Web Mercator tile row, degrees.
+fn row_to_lat(row: f64, zoom: u8) -> f64 {
+    let lambda = std::f64::consts::PI * (1.0 - 2.0 * row / f64::from(1u32 << zoom));
+    lambda.sinh().atan().to_degrees()
+}
+
 /// WGS84 bounds of one Web Mercator tile, degrees.
 fn tile_bounds(zoom: u8, x: u32, y: u32) -> (f64, f64, f64, f64) {
     let n = (1u32 << zoom) as f64;
     let west = f64::from(x) / n * 360.0 - 180.0;
     let east = f64::from(x + 1) / n * 360.0 - 180.0;
-    let lat = |row: f64| {
-        let lambda = std::f64::consts::PI - 2.0 * std::f64::consts::PI * row / n;
-        lambda.sinh().atan().to_degrees()
-    };
-    (west, lat(y as f64 + 1.0), east, lat(y as f64))
+    let lat = |row: u32| row_to_lat(f64::from(row), zoom);
+    (west, lat(y + 1), east, lat(y))
 }
 
 fn lng_to_x(lon: f64, zoom: u8) -> u32 {
@@ -87,19 +94,34 @@ fn lat_to_y(lat: f64, zoom: u8) -> u32 {
     y.floor().clamp(0.0, n - 1.0) as u32
 }
 
-fn png_of(grid: &[f64]) -> Vec<u8> {
-    // `grid` is 256 × 256 (elevation metres, NaN for no data), row 0 north.
-    let mean = {
-        let vals: Vec<f64> = grid.iter().copied().filter(|v| v.is_finite()).collect();
-        if vals.is_empty() {
-            0.0
-        } else {
-            vals.iter().sum::<f64>() / vals.len() as f64
+/// Give every gap (NaN) the height of the nearest known cell, working outwards,
+/// so that no gap ends in a cliff. `grid` is 256 × 256.
+fn fill_gaps(grid: &mut [f64]) {
+    let mut edge: VecDeque<usize> = (0..grid.len()).filter(|&i| grid[i].is_finite()).collect();
+    if edge.len() == grid.len() {
+        return;
+    }
+    while let Some(i) = edge.pop_front() {
+        let (x, y) = (i % 256, i / 256);
+        let next = [
+            (x > 0).then(|| i - 1),
+            (x < 255).then(|| i + 1),
+            (y > 0).then(|| i - 256),
+            (y < 255).then(|| i + 256),
+        ];
+        for n in next.into_iter().flatten() {
+            if !grid[n].is_finite() {
+                grid[n] = grid[i];
+                edge.push_back(n);
+            }
         }
-    };
+    }
+}
+
+/// `grid` is 256 × 256 elevations in metres, row 0 north, with no gaps.
+fn png_of(grid: &[f64]) -> Vec<u8> {
     let img = ImageBuffer::from_fn(256, 256, |x, y| {
-        let elev = grid[y as usize * 256 + x as usize].max(mean);
-        let [r, g, b] = terrarium(elev);
+        let [r, g, b] = terrarium(grid[y as usize * 256 + x as usize]);
         image::Rgba([r, g, b, 255])
     });
     let mut out = Vec::new();
@@ -118,6 +140,21 @@ fn dtm_file(cache: &AreaCache, entry: &crate::cache::CatalogEntry) -> PathBuf {
         entry.bbox.width()
     );
     cache.root().join(entry.tile.to_string()).join(name)
+}
+
+/// The raster closest to a place outside all of them, and the place just
+/// inside it that is nearest. `None` where a raster covers the place.
+fn nearest_edge(rasters: &[(PathBuf, Bbox)], e: f64, n: f64) -> Option<(usize, [f64; 2])> {
+    let inside = |v: f64, lo: f64, hi: f64| v.clamp(lo + 1.0, hi - 1.0);
+    let (d, i, place) = rasters
+        .iter()
+        .enumerate()
+        .map(|(i, (_, b))| {
+            let place = [inside(e, b.min_e, b.max_e), inside(n, b.min_n, b.max_n)];
+            ((place[0] - e).hypot(place[1] - n), i, place)
+        })
+        .min_by(|a, b| a.0.total_cmp(&b.0))?;
+    (d > 0.0).then_some((i, place))
 }
 
 /// Render `bbox` into a terrarium tile pyramid from the cached DTM blocks.
@@ -164,7 +201,8 @@ pub fn render(cache: &AreaCache, bbox: &Bbox, max_zoom: u8) -> Result<DemTileset
         area_b.total_cmp(&area_a)
     });
 
-    let mut grids: HashMap<PathBuf, Option<DtmGrid>> = HashMap::new();
+    // Opened when first needed; `None` inside for one that cannot be read.
+    let mut grids: Vec<Option<Option<DtmGrid>>> = rasters.iter().map(|_| None).collect();
     let mut tiles = Vec::new();
     for zoom in min_zoom..=max_zoom {
         // Tile indices shrink by two per zoom level down from the top.
@@ -191,29 +229,53 @@ pub fn render(cache: &AreaCache, bbox: &Bbox, max_zoom: u8) -> Result<DemTileset
                     .fold((f64::NEG_INFINITY, f64::NEG_INFINITY), |a, p| {
                         (a.0.max(p.0), a.1.max(p.1))
                     });
-                let step_e = (max_e - min_e) / 256.0;
-                let step_n = (max_n - min_n) / 256.0;
-
+                let tile_box = Bbox::new(min_e, min_n, max_e, max_n);
+                let here: Vec<usize> = (0..rasters.len())
+                    .filter(|&i| rasters[i].1.intersects(&tile_box))
+                    .collect();
                 let mut grid = vec![f64::NAN; 256 * 256];
                 for (py, row) in grid.chunks_mut(256).enumerate() {
-                    let northing = max_n - (py as f64 + 0.5) * step_n;
+                    let lat = row_to_lat(f64::from(y) + (py as f64 + 0.5) / 256.0, zoom);
                     for (px, cell) in row.iter_mut().enumerate() {
-                        let easting = min_e + (px as f64 + 0.5) * step_e;
-                        for (path, _) in &rasters {
-                            let grid_opt = grids
-                                .entry(path.clone())
-                                .or_insert_with(|| DtmGrid::open(path).ok());
-                            let Some(dtm) = grid_opt else { continue };
+                        // Each pixel by itself: tiles lie at an angle to the
+                        // National Grid, so stepping along it misplaces them.
+                        let lon = west + (px as f64 + 0.5) / 256.0 * (east - west);
+                        let Ok((easting, northing)) = wgs84_to_bng(lat, lon) else {
+                            continue;
+                        };
+                        for &i in &here {
+                            let (path, bbox) = &rasters[i];
+                            if !bbox.contains(easting, northing) {
+                                continue;
+                            }
+                            let grid = grids[i].get_or_insert_with(|| DtmGrid::open(path).ok());
+                            let Some(dtm) = grid else { continue };
                             if let Ok(Some(elev)) = dtm.sample_bng(easting, northing) {
                                 *cell = elev;
                                 break;
                             }
+                        }
+                        if cell.is_finite() {
+                            continue;
+                        }
+                        // Off the map: carry its edge outwards. Going by place,
+                        // not by tile, makes neighbouring tiles agree.
+                        let Some((i, [e, n])) = nearest_edge(&rasters, easting, northing) else {
+                            continue;
+                        };
+                        let grid =
+                            grids[i].get_or_insert_with(|| DtmGrid::open(&rasters[i].0).ok());
+                        if let Some(dtm) = grid
+                            && let Ok(Some(elev)) = dtm.sample_bng(e, n)
+                        {
+                            *cell = elev;
                         }
                     }
                 }
                 if grid.iter().all(|v| !v.is_finite()) {
                     continue; // No DTM here at all; MapLibre keeps it flat.
                 }
+                fill_gaps(&mut grid);
                 let png = png_of(&grid);
                 tiles.push(DemTile { zoom, x, y, png });
             }
@@ -251,12 +313,16 @@ mod tests {
         assert!(n > 84.0 && s < -84.0);
     }
 
-    /// A 4 m GeoTIFF of `bbox` (512 px covers 2048 m), rising 5 m per 100 m
-    /// eastward from 500 m.
-    fn slope_tiff(bbox: &Bbox) -> Vec<u8> {
+    /// A 4 m GeoTIFF of `bbox` (512 px covers 2048 m).
+    fn tiff(bbox: &Bbox, height: impl Fn(f64, f64) -> f64) -> Vec<u8> {
         let side = 512u32;
         let data: Vec<f32> = (0..side * side)
-            .map(|i| (500.0 + f64::from(i % side) * 0.2) as f32)
+            .map(|i| {
+                let (col, row) = (f64::from(i % side), f64::from(i / side));
+                let e = bbox.min_e + (col + 0.5) * 4.0;
+                let n = bbox.max_n - (row + 0.5) * 4.0;
+                height(e, n) as f32
+            })
             .collect();
         let mut out = Cursor::new(Vec::new());
         {
@@ -276,64 +342,99 @@ mod tests {
         out.into_inner()
     }
 
+    fn heights(tile: &DemTile) -> Vec<f64> {
+        image::load(Cursor::new(&tile.png), image::ImageFormat::Png)
+            .unwrap()
+            .to_rgba8()
+            .pixels()
+            .map(|p| from_terrarium([p[0], p[1], p[2]]))
+            .collect()
+    }
+
+    /// A hillside: 5 m of climb per 100 m east, falling to the north.
+    fn ground(e: f64, n: f64) -> f64 {
+        500.0 + (e - 320_000.0) * 0.05 - (n - 500_000.0) * 0.08
+    }
+
     #[test]
-    fn renders_terrarium_tiles_from_a_cached_raster() {
+    fn every_pixel_has_the_height_of_its_own_place() {
         let tmp = tempfile::tempdir().unwrap();
         let cache = AreaCache::open(tmp.path()).unwrap();
-        let bbox = Bbox::new(320_000.0, 500_500.0, 322_000.0, 502_000.0);
-        cache
-            .put_dtm(
-                &ElevationRaster {
-                    bbox,
-                    tiff: slope_tiff(&bbox),
-                },
-                "test",
-            )
-            .unwrap();
+        let bbox = Bbox::new(320_000.0, 500_000.0, 322_048.0, 502_048.0);
+        let raster = ElevationRaster {
+            bbox,
+            tiff: tiff(&bbox, ground),
+        };
+        cache.put_dtm(&raster, "test").unwrap();
 
-        let set = render(&cache, &bbox, 13).unwrap();
-        assert!(!set.tiles.is_empty(), "expected tiles over the DTM");
+        let set = render(&cache, &bbox, 15).unwrap();
+        let mut checked = 0;
         for t in &set.tiles {
-            assert_eq!(&t.png[0..4], b"\x89PNG", "tile must be a PNG");
+            let (west, _, east, _) = tile_bounds(t.zoom, t.x, t.y);
+            for (i, height) in heights(t).into_iter().enumerate() {
+                let (px, py) = ((i % 256) as f64 + 0.5, (i / 256) as f64 + 0.5);
+                let lat = row_to_lat(f64::from(t.y) + py / 256.0, t.zoom);
+                let (e, n) = wgs84_to_bng(lat, west + px / 256.0 * (east - west)).unwrap();
+                // High and low ground alike: valleys used to be filled in up
+                // to the tile's average, leaving steps between tiles.
+                if bbox.contains(e, n) {
+                    checked += 1;
+                    let want = ground(e, n);
+                    assert!((height - want).abs() < 0.5, "{height} for {want}");
+                }
+            }
         }
+        assert!(checked > 100_000, "{checked}");
+    }
 
-        // The tile holding the bbox centre must read close to the synthetic
-        // slope: 500 m rising 0.05 m per metre east. Sample the pixel that
-        // corresponds to the bbox centre — the tile can be wider than the
-        // DTM block, and the rest is mean-filled.
-        let (lat, lon) = bng_to_wgs84(321_000.0, 501_250.0).unwrap();
-        let x = lng_to_x(lon, 13);
-        let y = lat_to_y(lat, 13);
-        let tile = set
-            .tiles
-            .iter()
-            .find(|t| t.zoom == 13 && t.x == x && t.y == y)
-            .expect("a tile over the centre");
-        let (tw, ts, te, tn) = tile_bounds(13, x, y);
-        let corners = [
-            wgs84_to_bng(ts, tw),
-            wgs84_to_bng(tn, tw),
-            wgs84_to_bng(ts, te),
-            wgs84_to_bng(tn, te),
-        ]
-        .into_iter()
-        .collect::<Result<Vec<_>, _>>()
-        .unwrap();
-        let (min_e, min_n) = corners.iter().fold((f64::INFINITY, f64::INFINITY), |a, p| {
-            (a.0.min(p.0), a.1.min(p.1))
-        });
-        let (max_e, max_n) = corners
-            .iter()
-            .fold((f64::NEG_INFINITY, f64::NEG_INFINITY), |a, p| {
-                (a.0.max(p.0), a.1.max(p.1))
-            });
-        let px = ((321_000.0 - min_e) / (max_e - min_e) * 256.0).clamp(0.0, 255.0) as u32;
-        let py = ((max_n - 501_250.0) / (max_n - min_n) * 256.0).clamp(0.0, 255.0) as u32;
-        let img = image::load(Cursor::new(&tile.png), image::ImageFormat::Png)
-            .unwrap()
-            .to_rgba8();
-        let pxel = img.get_pixel(px, py);
-        let elev = from_terrarium([pxel[0], pxel[1], pxel[2]]);
-        assert!((elev - 550.0).abs() < 12.0, "centre read {elev} m");
+    #[test]
+    fn tiles_agree_where_they_meet_even_off_the_map() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cache = AreaCache::open(tmp.path()).unwrap();
+        let bbox = Bbox::new(320_000.0, 500_000.0, 322_048.0, 502_048.0);
+        let raster = ElevationRaster {
+            bbox,
+            tiff: tiff(&bbox, ground),
+        };
+        cache.put_dtm(&raster, "test").unwrap();
+
+        // Asked for more than there is.
+        let wide = Bbox::new(318_500.0, 498_500.0, 323_500.0, 503_500.0);
+        let set = render(&cache, &wide, 15).unwrap();
+        let of = |x, y| set.tiles.iter().find(|t| (t.zoom, t.x, t.y) == (15, x, y));
+        let mut joins = 0;
+        for t in set.tiles.iter().filter(|t| t.zoom == 15) {
+            let Some(beside) = of(t.x + 1, t.y) else {
+                continue;
+            };
+            joins += 1;
+            let (left, right) = (heights(t), heights(beside));
+            for row in 0..256 {
+                let step = (left[row * 256 + 255] - right[row * 256]).abs();
+                assert!(step < 1.0, "{step} m step");
+            }
+        }
+        assert!(joins > 20, "{joins}");
+    }
+
+    #[test]
+    fn a_gap_takes_the_height_beside_it() {
+        // Known on the left half only: low at the top, high at the bottom.
+        let mut grid: Vec<f64> = (0..256 * 256)
+            .map(|i| {
+                if i % 256 < 128 {
+                    (i / 256) as f64
+                } else {
+                    f64::NAN
+                }
+            })
+            .collect();
+        fill_gaps(&mut grid);
+        for y in [0, 100, 255] {
+            assert_eq!(grid[y * 256 + 127], y as f64);
+            assert!((grid[y * 256 + 255] - y as f64).abs() <= 128.0);
+            assert!((grid[y * 256 + 128] - y as f64).abs() < 1.5);
+        }
+        assert!(grid.iter().all(|v| v.is_finite()));
     }
 }
