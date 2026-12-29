@@ -2,7 +2,7 @@
 name = "ride-desktop"
 version.workspace = true
 edition.workspace = true
-description = "local-ride desktop shell: the only crate that knows Tauri exists"
+description = "Trundle desktop shell: the only crate that knows Tauri exists"
 
 [lib]
 name = "ride_desktop_lib"

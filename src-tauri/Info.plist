@@ -3,6 +3,6 @@
 <plist version="1.0">
 <dict>
   <key>NSBluetoothAlwaysUsageDescription</key>
-  <string>local-ride connects to your bike trainer over Bluetooth.</string>
+  <string>Trundle connects to your bike trainer over Bluetooth.</string>
 </dict>
 </plist>

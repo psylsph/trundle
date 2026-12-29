@@ -2,7 +2,7 @@
 name = "ride-data"
 version.workspace = true
 edition.workspace = true
-description = "Map and elevation download, area building and cache for local-ride"
+description = "Map and elevation download, area building and cache for Trundle"
 
 [dependencies]
 ride-core.workspace = true

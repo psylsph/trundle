@@ -24,7 +24,7 @@ pub const COVERAGE_ID: &str =
     "13787b9a-26a4-4775-8523-806d13af58fc__Lidar_Composite_Elevation_DTM_1m";
 
 /// User-Agent the server requires.
-const USER_AGENT: &str = concat!("local-ride/", env!("CARGO_PKG_VERSION"));
+const USER_AGENT: &str = concat!("Trundle/", env!("CARGO_PKG_VERSION"));
 
 /// Build the WCS GetCoverage URL for a BNG box.
 ///

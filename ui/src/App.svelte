@@ -1,5 +1,5 @@
 <script lang="ts">
-  // local-ride main window: start screen, first-run setup, ride.
+  // Trundle main window: start screen, first-run setup, ride.
   import { appInfo, connect, disconnect, graphGeojson, saveUnfinished } from './lib/bridge'
   import { describeRide, rideDate } from './lib/format'
   import { POWER_WINDOWS, savedPowerWindow } from './lib/power'
@@ -106,7 +106,7 @@
   {:else}
     <section class="start">
       <div class="column">
-        <h1>local-ride</h1>
+        <h1>Trundle</h1>
         <p class="lede">The roads round home, on the turbo.</p>
       {#if saved}
         <p class="note" data-testid="ride-saved">Ride saved: {describeRide(saved)}.</p>

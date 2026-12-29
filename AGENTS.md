@@ -1,4 +1,4 @@
-# AGENTS.md — local-ride
+# AGENTS.md — Trundle
 
 Desktop cycling app: a Tauri 2 + Svelte window that drives a Wahoo KICKR CORE
 over FTMS so trainer resistance follows real road gradient. Windows first,
@@ -13,8 +13,9 @@ deleted; history still has them). Read the relevant section before work:
 product shape, physics spec (§6), graph rules (§7), riding rules (§8),
 engineering conventions (§3), spike findings and live status (§11).
 
-The app is named **Trundle**; code identifiers still say local-ride (name
-note at the top of PLAN.md).
+The app is **Trundle** (formerly local-ride). The Tauri identifier and so the
+app data dir are still `dev.psylsph.local-ride`: changing it would orphan the
+rider's home, rides, map data and screen settings. Crates are `ride-*`.
 
 ## Layout
 
@@ -154,7 +155,7 @@ only.
    data dir (synced each second, no samples while paused); after a crash the start
    screen offers to carry on or save. Checked on Windows by killing the app
    mid-ride: under 1 s lost. Past rides screen exports FIT to Downloads (`exports/`
-   under `LOCAL_RIDE_DATA`), by default without the first and last 200 m; tests read
+   under `TRUNDLE_DATA`), by default without the first and last 200 m; tests read
    it back with `fitparser`. Strava accepted an upload on 2026-12-29. Not built: SQLite
    summaries (figures are worked out from the log), summary screen, GPX, take me home.
 
@@ -179,6 +180,6 @@ Setup saves the chosen place as a draft (`Store::save_draft`) before downloading
 a failed download or closed app does not lose it; confirming the road clears it.
 
 Never commit the rider's home location: it lives in the app data dir
-(`LOCAL_RIDE_DATA` overrides) or gitignored `cache/`.
+(`TRUNDLE_DATA` overrides) or gitignored `cache/`.
 
-Git: private repo `psylsph/local-ride` on GitHub (`origin`, branch `main`).
+Git: private repo `psylsph/trundle` on GitHub (`origin`, branch `main`).

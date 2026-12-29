@@ -32,7 +32,7 @@ const SERVERS: [&str; 2] = [
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// User-Agent the server requires (406 without it).
-const USER_AGENT: &str = concat!("local-ride/", env!("CARGO_PKG_VERSION"));
+const USER_AGENT: &str = concat!("Trundle/", env!("CARGO_PKG_VERSION"));
 
 /// Build the Overpass QL query for a WGS84 box `(min_lon, min_lat, max_lon,
 /// max_lat)`. Overpass orders its bbox arguments south, west, north, east.

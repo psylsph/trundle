@@ -1,4 +1,4 @@
-# local-ride: the plan
+# Trundle: the plan
 
 One document replacing `local-ride-plan.md`, `implementation-plan.md` and
 `SPIKES.md` (consolidated 29 December 2026). Where this document's product
@@ -9,13 +9,10 @@ by the implementation plan; both are folded in here as one plan.
 Status is as of the working tree on 29 December 2026; §11 carries the live
 task order and what is left.
 
-**The app is named Trundle** (decided 29 December 2026), after the iOS app
-[LocalRide](https://apps.apple.com/app/id6756280821) conflict. The code
-rename is pending: repo, crates, Tauri identifier
-(`dev.psylsph.local-ride`) and data dir keep the old names for now so saved
-homes and rides aren't orphaned; when renaming the code, move the visible
-identity (window title, binary, desktop entry, FIT product, User-Agent) to
-Trundle and keep the data-dir fallback pointed at the old identifier.
+**The app is named Trundle** (renamed 29 December 2026), after the iOS app
+[LocalRide](https://apps.apple.com/app/id6756280821) conflict. One old name
+stays on purpose: the Tauri identifier `dev.psylsph.local-ride`, which names
+the data dir, so saved homes, rides and settings are not orphaned.
 
 ## 1. What it is
 
@@ -88,7 +85,7 @@ kept.
 ### Repository layout
 
 ```text
-local-ride/
+trundle/
   crates/
     ride-core/      physics, road graph, navigation, GPX, engine, area types
     ride-trainer/   Trainer trait, FTMS codec, simulator, BLE
@@ -100,7 +97,7 @@ local-ride/
   ui/               Svelte screens, MapLibre, Three.js (Stage C)
   fixtures/         village area pack, GPX files, FTMS vectors, ride scripts
   cache/            gitignored; areas, DTM tiles; ride logs live in the app data
-                    dir (LOCAL_RIDE_DATA overrides), never in the repo
+                    dir (TRUNDLE_DATA overrides), never in the repo
 ```
 
 Crate rules:
@@ -212,7 +209,7 @@ connection three times.
 
 Built **before** Bluetooth; everything else is developed against it. Chosen on
 the connection screen or `--sim`; a permanent **TEST MODE** badge; simulated
-rides stored separately, FIT device "local-ride simulator", Strava upload
+rides stored separately, FIT device "Trundle simulator", Strava upload
 always disabled for them.
 
 Two behaviours: **Direct power** (default — you set watts, best for maps and

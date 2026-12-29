@@ -237,7 +237,7 @@ mod tests {
     fn save_load_roundtrip() {
         let p = hill_pack();
         let path = std::env::temp_dir().join(format!(
-            "local-ride-area-{}-{}.bin",
+            "trundle-area-{}-{}.bin",
             std::process::id(),
             line!()
         ));

@@ -2,7 +2,7 @@
 name = "ride-cli"
 version.workspace = true
 edition.workspace = true
-description = "Headless rides, area tools and FTMS spikes for local-ride"
+description = "Headless rides, area tools and FTMS spikes for Trundle"
 
 [dependencies]
 clap.workspace = true

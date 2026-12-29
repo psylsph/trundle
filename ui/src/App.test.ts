@@ -6,7 +6,7 @@ import App from './App.svelte'
 describe('App', () => {
   it('renders the connection screen', () => {
     const { getByRole, getByTestId } = render(App)
-    expect(getByRole('heading', { name: 'local-ride' })).toBeTruthy()
+    expect(getByRole('heading', { name: 'Trundle' })).toBeTruthy()
     expect(getByTestId('connect-sim')).toBeTruthy()
   })
 

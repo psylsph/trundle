@@ -1,6 +1,6 @@
-# local-ride UI
+# Trundle UI
 
-Svelte 5 + Vite + TypeScript frontend for local-ride (implementation-plan §2).
+Svelte 5 + Vite + TypeScript frontend for Trundle (implementation-plan §2).
 The Tauri shell (`src-tauri/`, §11 task 5) loads this build.
 
 ```sh

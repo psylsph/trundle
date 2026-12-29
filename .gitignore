@@ -4,7 +4,7 @@
 # Node
 node_modules/
 
-# local-ride runtime data: areas, DTM tiles, ride logs (implementation-plan §2)
+# Trundle runtime data: areas, DTM tiles, ride logs (implementation-plan §2)
 /cache
 
 # UI build output

@@ -12,7 +12,7 @@ use crate::source::DataError;
 use crate::store::Store;
 
 const URL: &str = "https://nominatim.openstreetmap.org/search";
-const USER_AGENT: &str = concat!("local-ride/", env!("CARGO_PKG_VERSION"));
+const USER_AGENT: &str = concat!("Trundle/", env!("CARGO_PKG_VERSION"));
 const MIN_GAP: Duration = Duration::from_secs(1);
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

@@ -147,9 +147,9 @@ pub fn activity<E>(
     let stamp = |s: &Sample| (origin + s.elapsed_s as i64) as u32;
     let (start, end) = (stamp(first), stamp(last));
     let product = if header.simulated {
-        "local-ride simulator"
+        "Trundle simulator"
     } else {
-        "local-ride"
+        "Trundle"
     };
 
     let mut w = Writer::default();
@@ -328,7 +328,7 @@ mod tests {
 
         let id = of(&all, MesgNum::FileId)[0];
         assert_eq!(text(id, "type"), "activity");
-        assert_eq!(text(id, "product_name"), "local-ride simulator");
+        assert_eq!(text(id, "product_name"), "Trundle simulator");
 
         let records = of(&all, MesgNum::Record);
         assert_eq!(records.len(), 101);
@@ -390,7 +390,7 @@ mod tests {
         };
         let all = write(&real, &[sample(1), sample(2)]);
         let id = of(&all, MesgNum::FileId)[0];
-        assert_eq!(text(id, "product_name"), "local-ride");
+        assert_eq!(text(id, "product_name"), "Trundle");
     }
 
     #[test]

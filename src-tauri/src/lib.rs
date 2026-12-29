@@ -318,9 +318,9 @@ fn hex(bytes: &[u8]) -> String {
 }
 
 /// The hand-built village, for trying test mode before setting home.
-/// `LOCAL_RIDE_AREA` points at another pack.
+/// `TRUNDLE_AREA` points at another pack.
 fn demo_area() -> Result<AreaPack, String> {
-    let bytes = match std::env::var_os("LOCAL_RIDE_AREA") {
+    let bytes = match std::env::var_os("TRUNDLE_AREA") {
         Some(p) => std::fs::read(&p).map_err(|e| format!("{}: {e}", p.display()))?,
         None => include_bytes!("../../fixtures/village/pack.bin").to_vec(),
     };
@@ -650,9 +650,7 @@ fn export_ride(
         .filter(|c| c.is_ascii_digit() || *c == '-')
         .collect();
     let kind = if trim { "-trimmed" } else { "" };
-    let path = state
-        .export_dir
-        .join(format!("local-ride-{label}{kind}.fit"));
+    let path = state.export_dir.join(format!("trundle-{label}{kind}.fit"));
     std::fs::create_dir_all(&state.export_dir)
         .and_then(|()| std::fs::write(&path, bytes))
         .map_err(|e| format!("{}: {e}", path.display()))?;
@@ -1253,8 +1251,8 @@ fn messages(state: State<'_, AppState>) -> Vec<MsgLog> {
 pub fn run() {
     tauri::Builder::default()
         .setup(|app| {
-            // `LOCAL_RIDE_DATA` moves settings and downloads elsewhere.
-            let (data_dir, export_dir) = match std::env::var_os("LOCAL_RIDE_DATA") {
+            // `TRUNDLE_DATA` moves settings and downloads elsewhere.
+            let (data_dir, export_dir) = match std::env::var_os("TRUNDLE_DATA") {
                 Some(dir) => (PathBuf::from(&dir), PathBuf::from(dir).join("exports")),
                 None => (app.path().app_data_dir()?, app.path().download_dir()?),
             };

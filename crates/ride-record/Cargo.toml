@@ -2,7 +2,7 @@
 name = "ride-record"
 version.workspace = true
 edition.workspace = true
-description = "Ride log, crash recovery and FIT export for local-ride"
+description = "Ride log, crash recovery and FIT export for Trundle"
 
 [dependencies]
 crc32fast.workspace = true

@@ -2,7 +2,7 @@
 name = "ride-trainer"
 version.workspace = true
 edition.workspace = true
-description = "Trainer trait, FTMS codec, simulated bike and Bluetooth for local-ride"
+description = "Trainer trait, FTMS codec, simulated bike and Bluetooth for Trundle"
 
 [dependencies]
 btleplug.workspace = true

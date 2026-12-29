@@ -87,7 +87,7 @@ impl Trainer for sim::SimBike {
         // Reconnect clears the radio-off flag and any fault-imposed outage.
         self.begin_connect();
         Ok(TrainerInfo {
-            name: "local-ride simulator".to_string(),
+            name: "Trundle simulator".to_string(),
             simulated: true,
         })
     }
