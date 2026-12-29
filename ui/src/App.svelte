@@ -107,11 +107,13 @@
     resume?: string
     /** A saved route to follow. */
     route?: string
+    /** Begin with the way from home to its start. */
+    fromHome?: boolean
     /** A finished ride to race. */
     ghost?: string
   }
 
-  async function ride({ demo = false, resume, route: along, ghost }: Ride = {}) {
+  async function ride({ demo = false, resume, route: along, fromHome, ghost }: Ride = {}) {
     busy = true
     err = null
     saved = null
@@ -130,6 +132,7 @@
           maxHeartBpm: heart === 'off' ? null : readMaxHeart(maxHeart),
           resume: resume ?? null,
           route: along,
+          fromHome,
           ghost,
           friends: pacesOf(friends),
         },
@@ -278,7 +281,7 @@
       name={route.name}
       route={route.preview}
       {busy}
-      onRide={() => ride({ route: route?.name })}
+      onRide={(fromHome) => ride({ route: route?.name, fromHome })}
       onCancel={() => {
         route = null
         err = null

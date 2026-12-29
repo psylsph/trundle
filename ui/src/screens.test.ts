@@ -88,6 +88,9 @@ const preview = vi.hoisted(() => ({
   matched_pct: 91.4,
   line: detail.line,
   profile: detail.profile,
+  own_m: 0,
+  own: [],
+  to_start_m: null as number | null,
 }))
 
 /** Words that stay in lower case unless they start a label, and units. */
@@ -292,6 +295,30 @@ describe('routes', () => {
     await fireEvent.click(screen.getByText('Delete for Good'))
     await screen.findByText(/No saved routes yet/)
     expect(saved).toEqual([])
+  })
+
+  it('away from home can be ridden to first, or started there', async () => {
+    saved.push('Far')
+    preview.to_start_m = 8400
+    try {
+      const screen = await start()
+      const open = async () => {
+        await fireEvent.click(screen.getByText('Saved Routes'))
+        await fireEvent.click(await screen.findByText('Open'))
+      }
+      await open()
+      await screen.findByText(/8\.40? km from your home/)
+      await fireEvent.click(screen.getByText('Start There'))
+      await fireEvent.click(await screen.findByText('Ride to the Start'))
+      await screen.findByTestId('connect-error')
+      expect(asked.slice(-2)).toMatchObject([
+        { route: 'Far', fromHome: false },
+        { route: 'Far', fromHome: true },
+      ])
+    } finally {
+      preview.to_start_m = null
+      saved.length = 0
+    }
   })
 
   it('are generated to order, looked through, and saved or ridden', async () => {

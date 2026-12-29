@@ -12,6 +12,14 @@ describe('outline', () => {
     ).toBe('M50.00 100.00L50.00 0.00')
   })
 
+  it('draws a part where it lies in the whole', () => {
+    const line: [number, number][] = [
+      [0, 0],
+      [0, 1],
+    ]
+    expect(outline(line, [[0, 0.5]])).toBe('M50.00 50.00')
+  })
+
   it('copes with nothing', () => {
     expect(outline([])).toBe('')
     expect(profilePath([])).toBe('')

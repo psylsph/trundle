@@ -29,7 +29,7 @@ vi.mock('./lib/bridge', () => ({
   },
 }))
 
-const route = { distance_m: 5000, climbing_m: 0, matched_pct: 100, line: [], profile: [] }
+const route = { distance_m: 5000, climbing_m: 0, matched_pct: 100, line: [], profile: [], own_m: 0, own: [], to_start_m: null }
 
 const riding: RouteStatus = { on_route: true, done: false, remaining_m: 4000 }
 const ended: RouteStatus = { on_route: true, done: true, remaining_m: 0 }

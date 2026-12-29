@@ -8,7 +8,8 @@
     name: string
     route: RoutePreview
     busy: boolean
-    onRide: () => void
+    /** From home, or from where the route starts. */
+    onRide: (fromHome: boolean) => void
     onCancel: () => void
     /** For routes just made up: keep it without riding, or see the next. */
     onSave?: () => void
@@ -26,13 +27,25 @@
   </p>
   {#if route.matched_pct < 98}
     <p class="warning" data-testid="unmatched">
-      Only {Math.floor(route.matched_pct)}% of the file is on roads of your map. Check the outline
-      before you ride.
+      Only {Math.floor(route.matched_pct)}% of the file is on your map. Check the outline before you
+      ride.
     </p>
   {/if}
-  <RouteShape line={route.line} profile={route.profile} />
+  {#if route.own_m >= 50}
+    <p class="muted" data-testid="own">
+      {formatDistance(route.own_m)} has no road on your map, shown in white. You ride the file's own
+      line there, as a track.
+    </p>
+  {/if}
+  <RouteShape line={route.line} profile={route.profile} own={route.own} />
   <p class="muted small">
-    You start where the route starts. Your turns are picked for you; choose another to leave it.
+    {#if route.to_start_m}
+      The route starts {formatDistance(route.to_start_m)} from your home by road. Ride there first,
+      or start there.
+    {:else}
+      You start where the route starts.
+    {/if}
+    Your turns are picked for you; choose another to leave it.
   </p>
   <div class="actions">
     <button class="ghost" onclick={onCancel} disabled={busy}>Cancel</button>
@@ -42,7 +55,16 @@
     {#if onSave}
       <button class="ghost" onclick={onSave} disabled={busy}>Save for Later</button>
     {/if}
-    <button onclick={onRide} disabled={busy}>{busy ? 'Loading…' : 'Ride This Route'}</button>
+    {#if route.to_start_m && !onSave}
+      <button class="ghost" onclick={() => onRide(true)} disabled={busy}>Ride to the Start</button>
+      <button onclick={() => onRide(false)} disabled={busy}>
+        {busy ? 'Loading…' : 'Start There'}
+      </button>
+    {:else}
+      <button onclick={() => onRide(false)} disabled={busy}>
+        {busy ? 'Loading…' : 'Ride This Route'}
+      </button>
+    {/if}
   </div>
 </section>
 

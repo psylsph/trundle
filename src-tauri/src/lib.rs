@@ -27,7 +27,9 @@ use ride_core::graph::Dir;
 use ride_core::surface::Surface;
 use ride_data::cache::{AreaCache, CachedSource};
 use ride_data::coords::{bng_to_wgs84, wgs84_to_bng};
+use ride_data::dem::Ground;
 use ride_data::geocode::{Geocoder, Place};
+use ride_data::graphbuild::ElevationSource;
 use ride_data::live::LiveSource;
 use ride_data::loader::{self, Coverage, Progress, Snap, compass};
 use ride_data::overpass::OverpassSource;
@@ -214,6 +216,9 @@ struct RideOptions {
     /// The name of a saved GPX route to follow.
     #[serde(default)]
     route: Option<String>,
+    /// Begin with the way from home to where that route starts.
+    #[serde(default)]
+    from_home: bool,
     /// A finished ride to race, by file name.
     #[serde(default)]
     ghost: Option<String>,
@@ -228,11 +233,16 @@ struct Line {
     points: Vec<[f64; 2]>,
     /// The earlier ride, when it is a race: its time at each point.
     times: Option<Vec<f64>>,
+    /// Begin with the way there from home.
+    from_home: bool,
 }
 
 /// A [`Line`] laid on the roads of a map.
 struct Laid {
     line: Line,
+    /// That map, with paths where the line has no road. Only for this ride:
+    /// it is never saved.
+    area: AreaPack,
     path: Matched,
     preview: routes::RoutePreview,
     ghost: Option<Ghost>,
@@ -243,6 +253,7 @@ impl Line {
     fn read(
         state: &AppState,
         route: Option<&String>,
+        from_home: bool,
         ghost: Option<&String>,
     ) -> Result<Option<Self>, String> {
         if let Some(file) = ghost {
@@ -250,6 +261,7 @@ impl Line {
             return Ok(Some(Self {
                 points: ride.samples.iter().map(|s| s.position).collect(),
                 times: Some(ride.samples.iter().map(|s| s.elapsed_s).collect()),
+                from_home: false,
             }));
         }
         let Some(name) = route else {
@@ -259,17 +271,28 @@ impl Line {
         Ok(Some(Self {
             points,
             times: None,
+            from_home,
         }))
     }
 
-    fn lay(self, area: &AreaPack) -> Result<Laid, String> {
-        let (path, preview) = routes::fit(area, &self.points)?;
+    /// No `ground`, no paths of its own.
+    fn lay(
+        self,
+        area: &AreaPack,
+        ground: Option<&mut dyn ElevationSource>,
+    ) -> Result<Laid, String> {
+        let mut area = area.clone();
+        let (mut path, mut preview) = routes::fit(&mut area, &self.points, ground)?;
+        if self.from_home {
+            (path, preview) = routes::from_home(&area, &path)?;
+        }
         let ghost = self.times.as_ref().and_then(|times| {
             let ride: Vec<_> = std::iter::zip(times.clone(), self.points.clone()).collect();
             Ghost::new(&area.graph, &path, &ride)
         });
         Ok(Laid {
             line: self,
+            area,
             path,
             preview,
             ghost,
@@ -378,6 +401,13 @@ impl Session {
     }
 }
 
+/// The heights kept under `areas`.
+fn open_ground(areas: &Path) -> Result<Ground, String> {
+    AreaCache::open(areas)
+        .and_then(|cache| Ground::open(&cache))
+        .map_err(|e| e.to_string())
+}
+
 /// The map of `wanted`, downloading only what is not kept already, and `line`
 /// laid on it.
 async fn rebuild(
@@ -391,6 +421,7 @@ async fn rebuild(
         .await
         .map_err(|e| e.to_string())?;
     let home = state.store.setup().map_err(|e| e.to_string())?;
+    let areas = state.data_dir.join("areas");
     tauri::async_runtime::spawn_blocking(move || {
         let (mut area, coverage) =
             loader::build(fetched, &Default::default()).map_err(|e| e.to_string())?;
@@ -398,7 +429,11 @@ async fn rebuild(
             loader::place_home(&mut area, h.lat, h.lon, h.bearing_deg)
                 .map_err(|e| e.to_string())?;
         }
-        let laid = line.map(|line| line.lay(&area)).transpose()?;
+        let lay = |line: Line| {
+            let mut ground = open_ground(&areas)?;
+            line.lay(&area, Some(&mut ground))
+        };
+        let laid = line.map(lay).transpose()?;
         Ok((area, coverage, laid))
     })
     .await
@@ -427,7 +462,8 @@ async fn update_saved_map(state: &AppState) -> Result<(), String> {
 /// that under the ride in progress. Ending the ride cancels this.
 async fn grow_map(state: &AppState, wanted: Coverage, line: Option<Line>) -> Result<(), String> {
     let _one_at_a_time = state.preparing.lock().await;
-    let (area, coverage, laid) = rebuild(state, wanted, line).await?;
+    let (plain, coverage, laid) = rebuild(state, wanted, line).await?;
+    let area = laid.as_ref().map_or(&plain, |l| &l.area).clone();
     // A turn already picked is a place in the old map: let it be taken first.
     let mut session = loop {
         let guard = state.session.lock().await;
@@ -453,7 +489,7 @@ async fn grow_map(state: &AppState, wanted: Coverage, line: Option<Line>) -> Res
         .map(|l| Route::resume(&l.path, &area.graph, (segment, dir), at_m, gone_m));
     // While the ride is held still, and before the screens ask for it.
     drop_old_overlays(&state.area_dir(), &coverage);
-    loader::save(&state.area_dir(), &area, &coverage).map_err(|e| e.to_string())?;
+    loader::save(&state.area_dir(), &plain, &coverage).map_err(|e| e.to_string())?;
     let at = Start { segment, dir, at_m };
     s.engine.change_area(area.clone(), at, follow);
     if let Some(laid) = laid {
@@ -1046,12 +1082,13 @@ fn list_rides(state: State<'_, AppState>) -> Vec<Summary> {
 
 /// Fit a GPX to the saved map.
 fn fit_route(state: &AppState, track: &[[f64; 2]]) -> Result<routes::RoutePreview, String> {
-    let (area, _) = loader::load(&state.area_dir()).map_err(|_| "set your home first")?;
-    Ok(routes::fit(&area, track)?.1)
+    let (mut area, _) = loader::load(&state.area_dir()).map_err(|_| "set your home first")?;
+    let mut ground = open_ground(&state.data_dir.join("areas"))?;
+    Ok(routes::fit(&mut area, track, Some(&mut ground))?.1)
 }
 
 /// Take in a GPX file: fit it to the map, and keep it for later if it fits.
-#[tauri::command]
+#[tauri::command(async)]
 fn add_route(
     file: String,
     gpx: String,
@@ -1101,7 +1138,7 @@ fn list_routes(state: State<'_, AppState>) -> Vec<String> {
     routes::saved(&state.routes_dir())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn open_route(name: String, state: State<'_, AppState>) -> Result<routes::OpenRoute, String> {
     let preview = fit_route(&state, &routes::read(&state.routes_dir(), &name)?)?;
     Ok(routes::OpenRoute { name, preview })
@@ -1516,6 +1553,7 @@ async fn connect(
         max_heart_bpm,
         resume,
         route,
+        from_home,
         ghost,
         friends,
     } = options;
@@ -1538,16 +1576,19 @@ async fn connect(
         }
         None => None,
     };
-    let (route, ghost) = match &interrupted {
-        Some((_, ride)) => (ride.header.route.clone(), ride.header.ghost.clone()),
-        None => (route, ghost),
+    let (route, from_home, ghost) = match &interrupted {
+        Some((_, ride)) => {
+            let h = &ride.header;
+            (h.route.clone(), h.from_home, h.ghost.clone())
+        }
+        None => (route, from_home, ghost),
     };
     // A ride carried on with keeps its zones.
     let max_heart_bpm = match &interrupted {
         Some((_, ride)) => ride.header.max_heart_bpm,
         None => max_heart_bpm,
     };
-    let line = match Line::read(&state, route.as_ref(), ghost.as_ref()) {
+    let line = match Line::read(&state, route.as_ref(), from_home, ghost.as_ref()) {
         // A route deleted since is no reason to lose the ride.
         Err(_) if interrupted.is_some() => None,
         line => line?,
@@ -1562,7 +1603,7 @@ async fn connect(
         }
         (None, None) => (demo, real),
     };
-    let (area, coverage, mut start) = if demo {
+    let (mut area, coverage, mut start) = if demo {
         let start = Start {
             segment: 0,
             dir: Dir::Forward,
@@ -1587,10 +1628,24 @@ async fn connect(
         };
         (area, Some(coverage), start)
     };
-    let laid = match line.map(|line| line.lay(&area)) {
+    let lay = |line: Line| {
+        // There are no heights for the village.
+        let mut ground = match demo {
+            true => None,
+            false => Some(open_ground(&state.data_dir.join("areas"))?),
+        };
+        line.lay(
+            &area,
+            ground.as_mut().map(|g| g as &mut dyn ElevationSource),
+        )
+    };
+    let laid = match line.map(lay) {
         Some(Err(_)) if interrupted.is_some() => None,
         laid => laid.transpose()?,
     };
+    if let Some(laid) = &laid {
+        area = laid.area.clone();
+    }
     let follow = match (&interrupted, &laid) {
         (Some((_, ride)), laid) => {
             start = rejoin(&area, &ride.samples)?;
@@ -1640,6 +1695,7 @@ async fn connect(
                 mass_kg,
                 feel_pct,
                 route,
+                from_home,
                 ghost,
                 max_heart_bpm,
             },
@@ -2223,6 +2279,7 @@ mod tests {
             mass_kg: 85.0,
             feel_pct: 50.0,
             route: None,
+            from_home: false,
             ghost: None,
             max_heart_bpm: None,
         };
@@ -2252,6 +2309,7 @@ mod tests {
             mass_kg: 85.0,
             feel_pct: 50.0,
             route: None,
+            from_home: false,
             ghost: None,
             max_heart_bpm: None,
         };

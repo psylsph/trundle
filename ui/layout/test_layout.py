@@ -39,7 +39,7 @@ const ride = { file: 'a', started_unix_ms: 0, simulated: false, demo: false, tra
   average_cadence_rpm: 85, max_heart_rate_bpm: 175,
   line: [[-1, 51], [-1.02, 51.01], [-1.01, 51.03]], profile: [[0, 90], [900, 150], [2000, 110]] };
 const route = { distance_m: 42000, climbing_m: 500, matched_pct: 90, line: ride.line,
-  profile: ride.profile };
+  profile: ride.profile, own_m: 2300, own: [ride.line.slice(1)], to_start_m: 8400 };
 window.__TAURI_INTERNALS__ = {
   transformCallback: () => 1,
   invoke: async (cmd) => cmd === 'app_info'
@@ -232,7 +232,7 @@ class Layout(unittest.TestCase):
 
     def assert_shape(self, page):
         # The route and its profile are drawn, not collapsed to nothing.
-        sizes = page.js("[...document.querySelectorAll('svg path')].map((p) =>"
+        sizes = page.js("[...document.querySelectorAll('svg path:not(.own)')].map((p) =>"
                         " p.getBoundingClientRect().width)")
         self.assertEqual(len(sizes), 2)
         self.assertGreater(min(sizes), 50)

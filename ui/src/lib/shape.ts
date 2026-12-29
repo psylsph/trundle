@@ -3,8 +3,9 @@
 const path = (points: [number, number][]) =>
   points.map(([x, y], i) => `${i ? 'L' : 'M'}${x.toFixed(2)} ${y.toFixed(2)}`).join('')
 
-/** A `[lon, lat]` line fitted into a 100 × 100 box, north up, true to shape. */
-export function outline(line: [number, number][]): string {
+/** A `[lon, lat]` line fitted into a 100 × 100 box, north up, true to shape.
+ * `part` of it is drawn alone, but where it lies in the whole. */
+export function outline(line: [number, number][], part = line): string {
   if (line.length === 0) return ''
   // A degree of longitude is shorter than one of latitude.
   const k = Math.cos((line[0][1] * Math.PI) / 180)
@@ -15,7 +16,7 @@ export function outline(line: [number, number][]): string {
   const scale = 100 / (Math.max(maxX - minX, maxY - minY) || 1)
   const left = (100 - (maxX - minX) * scale) / 2
   const top = (100 - (maxY - minY) * scale) / 2
-  return path(xs.map((x, i) => [left + (x - minX) * scale, top + (maxY - ys[i]) * scale]))
+  return path(part.map(([x, y]) => [left + (x * k - minX) * scale, top + (maxY - y) * scale]))
 }
 
 /** `[distance, height]` in a 100 × 30 box. A flat road stays looking flat. */

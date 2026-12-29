@@ -426,9 +426,15 @@ match, preview, saved routes (`routes/` in the data dir), turns preselected,
 out-and-back turns made in the road, rejoining by riding back onto the route,
 and the route ahead drawn in purple in every view. The ride log names the
 route and how far along it was, so a ride cut short carries on along it.
-**Not built:** "Ride to the start" (it always starts at the route's start)
-and polyline roads for unmatched parts (the preview gives the matched share) —
-see ROADMAP.md.
+Where the map has no road within 30 m of the file's line, the ride gets a path
+of its own along that line (`ride-data::paths`), with heights from the DTM and
+eased onto the roads it joins. These paths belong to a copy of the area made for
+that ride: the saved map never has them, and they are laid again when the map
+grows or a cut-short ride carries on. The preview draws them in white and says
+how far they run. Parts with no heights are off the map and stay unmatched.
+A route starting more than 100 m from home by road offers "Ride to the Start",
+the shortest way there and then the route as one, or "Start There"; the ride
+log says which.
 
 ## 9. Screens and visuals
 

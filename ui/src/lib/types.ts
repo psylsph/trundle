@@ -251,6 +251,12 @@ export interface RoutePreview {
   matched_pct: number
   line: [number, number][]
   profile: [number, number][]
+  /** Metres with no road on the map, ridden on the file's own line. */
+  own_m: number
+  /** Those parts of `line`. */
+  own: [number, number][][]
+  /** Metres by road from home to its start, if that is any way off. */
+  to_start_m: number | null
 }
 
 /** What the ride screen draws. */

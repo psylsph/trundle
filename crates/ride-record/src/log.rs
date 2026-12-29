@@ -42,6 +42,9 @@ pub struct Header {
     /// The saved GPX route being followed, by name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub route: Option<String>,
+    /// Whether it began with the way from home to that route's start.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub from_home: bool,
     /// The earlier ride being raced, by file name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ghost: Option<String>,
@@ -329,6 +332,7 @@ pub(crate) mod tests {
             mass_kg: 85.0,
             feel_pct: 50.0,
             route: None,
+            from_home: false,
             ghost: None,
             max_heart_bpm: None,
         }
@@ -430,6 +434,7 @@ pub(crate) mod tests {
         let dir = tempfile::tempdir().unwrap();
         let header = Header {
             route: Some("Sunday Loop".into()),
+            from_home: true,
             ..header()
         };
         let mut log = RideLog::create(dir.path(), &header).unwrap();

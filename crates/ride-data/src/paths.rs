@@ -14,6 +14,13 @@ const JUNCTION_M: f64 = 5.0;
 /// The climb to the road's own height at each end is spread over this much.
 const EASE_M: f64 = 30.0;
 
+const NAME: &str = "Your Route's Own Path";
+
+/// Whether a road is one of these.
+pub fn is_path(road: &Segment) -> bool {
+    road.tags.name.as_deref() == Some(NAME)
+}
+
 /// Add a path for every part of `track` with no road near it, joined to the
 /// roads at each end. Parts without heights are left out: they are off the
 /// map, and the roads there are only not downloaded yet.
@@ -76,7 +83,7 @@ fn path(
         to,
         points: graphbuild::resample(&line, graphbuild::RESAMPLE_M),
         tags: SegmentTags {
-            name: Some("Your Route's Own Path".into()),
+            name: Some(NAME.into()),
             highway: Some("track".into()),
             // Nobody knows: a good track is a fair guess.
             surface: Some("compacted".into()),

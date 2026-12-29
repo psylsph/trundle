@@ -97,6 +97,8 @@ export interface RideOptions {
   resume: string | null
   /** The name of a saved GPX route to follow. */
   route?: string | null
+  /** Begin with the way from home to where that route starts. */
+  fromHome?: boolean
   /** A finished ride to race, by file name; it decides `demo`. */
   ghost?: string | null
   /** Friends to ride with, by pace. */
