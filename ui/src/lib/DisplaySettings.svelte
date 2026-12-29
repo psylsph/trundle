@@ -1,6 +1,6 @@
 <script lang="ts">
   // The display settings, one row each: on the start screen and during a ride.
-  import { DETAILS, display, fillScreen, keepDisplay } from './display.svelte'
+  import { DETAILS, display, fillScreen, keepDisplay, TIMES } from './display.svelte'
   import { POWER_WINDOWS } from './power'
 
   let { disabled = false }: { disabled?: boolean } = $props()
@@ -45,6 +45,14 @@
     Scenery Detail
     <select bind:value={display.detail} onchange={chooseDetail} {disabled} data-testid="detail">
       {#each DETAILS as [value, label] (value)}
+        <option {value}>{label}</option>
+      {/each}
+    </select>
+  </label>
+  <label class="row">
+    Time of Day
+    <select bind:value={display.time} onchange={keepDisplay} {disabled} data-testid="time-of-day">
+      {#each TIMES as [value, label] (value)}
         <option {value}>{label}</option>
       {/each}
     </select>

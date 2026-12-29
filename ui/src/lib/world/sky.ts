@@ -1,36 +1,27 @@
 // The sky, and the light it gives everything.
 import * as THREE from 'three'
 import { wind } from './draw'
+import { LIGHTS, type Hour } from './hour'
 
-/** A summer afternoon, the sun in the south-west. Colours are linear. */
-const LIGHT = {
-  azimuth: 235,
-  elevation: 34,
-  sun: new THREE.Color(1, 0.9, 0.74),
-  power: 4.2,
-  zenith: new THREE.Color(0.1, 0.27, 0.68),
-  rim: new THREE.Color(0.66, 0.76, 0.86),
-  sky: new THREE.Color(0.76, 0.82, 0.96),
-  soil: new THREE.Color(0.36, 0.32, 0.2),
-  ambient: 2.5,
-  haze: 0.00016,
-}
+export const SUN_DIR = new THREE.Vector3(0, 1, 0)
 
-const [a, e] = [LIGHT.azimuth, LIGHT.elevation].map(THREE.MathUtils.degToRad)
-export const SUN_DIR = new THREE.Vector3(
-  Math.sin(a) * Math.cos(e),
-  Math.sin(e),
-  -Math.cos(a) * Math.cos(e),
-)
-
-/** For things that light themselves: the trees drawn as pictures. */
+/** The light of the hour, for things that light themselves: the dome, the
+ * trees drawn as pictures. `setHour` below changes it. */
 export const LIT = {
   sunDir: { value: SUN_DIR },
-  sunCol: { value: LIGHT.sun.clone().multiplyScalar(LIGHT.power) },
-  skyCol: { value: LIGHT.sky.clone().multiplyScalar(LIGHT.ambient) },
-  soilCol: { value: LIGHT.soil.clone().multiplyScalar(LIGHT.ambient) },
-  fogCol: { value: LIGHT.rim },
-  haze: { value: LIGHT.haze },
+  sunCol: { value: new THREE.Color() },
+  skyCol: { value: new THREE.Color() },
+  soilCol: { value: new THREE.Color() },
+  fogCol: { value: new THREE.Color() },
+  haze: { value: 0 },
+}
+const DOME = {
+  sunDir: LIT.sunDir,
+  zenith: { value: new THREE.Color() },
+  rim: LIT.fogCol,
+  sunCol: { value: new THREE.Color() },
+  night: { value: 0 },
+  uTime: wind,
 }
 
 function dome(): THREE.Mesh {
@@ -40,16 +31,10 @@ function dome(): THREE.Mesh {
       transparent: true,
       side: THREE.BackSide,
       depthWrite: false,
-      uniforms: {
-          sunDir: { value: SUN_DIR },
-          zenith: { value: LIGHT.zenith },
-          rim: { value: LIGHT.rim },
-          sunCol: { value: LIGHT.sun },
-          uTime: wind,
-        },
+      uniforms: DOME,
       vertexShader: 'varying vec3 vDir; void main(){ vDir = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }',
       fragmentShader: `
-        varying vec3 vDir; uniform vec3 sunDir, zenith, rim, sunCol; uniform float uTime;
+        varying vec3 vDir; uniform vec3 sunDir, zenith, rim, sunCol; uniform float uTime, night;
         float h(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
         float n(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.-2.*f); return mix(mix(h(i), h(i+vec2(1,0)), f.x), mix(h(i+vec2(0,1)), h(i+vec2(1,1)), f.x), f.y); }
         float fbm(vec2 p){ float a = .5, s = 0.; for (int i = 0; i < 4; i++){ s += a * n(p); p = p * 2.03 + 17.; a *= .5; } return s; }
@@ -58,13 +43,14 @@ function dome(): THREE.Mesh {
           float up = max(d.y, 0.);
           vec3 c = mix(rim, zenith, pow(smoothstep(0., .75, up), .55));
           float s = max(dot(d, sunDir), 0.);
-          c += sunCol * (pow(s, 8.) * .16 + pow(s, 90.) * .5 + smoothstep(.99965, .9998, s) * 14.);
+          // At dusk only a glow is left where the sun went down.
+          c += sunCol * (pow(s, 8.) * .16 + pow(s, 90.) * .5 * (1. - night) + smoothstep(.99965, .9998, s) * 14. * (1. - night));
           if (d.y > .015) {
             vec2 p = d.xz / (d.y + .09) * 1.15 + uTime * .0025;
             float body = fbm(p), cover = smoothstep(.47, .74, body);
             // Thicker towards the sun means darker: a cheap way to give clouds a lit side.
             float lit = clamp(.62 + (body - fbm(p + normalize(sunDir.xz + 1e-4) * .17)) * 3.2, 0., 1.);
-            vec3 cloud = mix(mix(zenith, rim, .55) * .8, vec3(1.02) * mix(sunCol, vec3(1.), .55) * 1.15, lit);
+            vec3 cloud = mix(mix(zenith, rim, .55) * .8, vec3(1.02) * mix(sunCol, vec3(1.), .55) * 1.15 * mix(1., .13, night), lit);
             c = mix(c, cloud, cover * smoothstep(.015, .16, d.y) * .92);
           }
           gl_FragColor = vec4(c, 1.);
@@ -80,22 +66,64 @@ function dome(): THREE.Mesh {
 }
 
 const UP = new THREE.Vector3(0, 1, 0)
-const right = new THREE.Vector3().crossVectors(UP, SUN_DIR).normalize()
-const top = new THREE.Vector3().crossVectors(SUN_DIR, right)
 
-export function createSky(scene: THREE.Scene) {
-  const sun = new THREE.DirectionalLight(LIGHT.sun, LIGHT.power)
+export function createSky(scene: THREE.Scene, renderer: THREE.WebGLRenderer) {
+  const sun = new THREE.DirectionalLight()
   sun.castShadow = true
   sun.shadow.bias = -0.0004
   sun.shadow.normalBias = 0.06
-  scene.add(sun, sun.target, new THREE.HemisphereLight(LIGHT.sky, LIGHT.soil, LIGHT.ambient))
-  scene.fog = new THREE.FogExp2(LIGHT.rim, LIGHT.haze)
+  const all = new THREE.HemisphereLight()
+  const fog = new THREE.FogExp2(0)
+  scene.add(sun, sun.target, all)
+  scene.fog = fog
   const sky = dome()
   scene.add(sky)
   let reach = 0
+  let mirror: THREE.WebGLRenderTarget | null = null
+  const [right, top] = [new THREE.Vector3(), new THREE.Vector3()]
+
+  /** The sky as shiny things reflect it. */
+  function reflect() {
+    const alone = new THREE.Scene()
+    const copy = new THREE.Mesh(sky.geometry, sky.material)
+    copy.scale.setScalar(0.01)
+    alone.add(copy)
+    const maker = new THREE.PMREMGenerator(renderer)
+    const next = maker.fromScene(alone, 0.01)
+    maker.dispose()
+    mirror?.dispose()
+    mirror = next
+    return next.texture
+  }
+
   return {
+    /** Light everything for an hour, and give back the sky to reflect. */
+    setHour(hour: Hour): THREE.Texture {
+      const l = LIGHTS[hour]
+      const [a, e] = [l.azimuth, l.elevation].map(THREE.MathUtils.degToRad)
+      SUN_DIR.set(Math.sin(a) * Math.cos(e), Math.sin(e), -Math.cos(a) * Math.cos(e))
+      right.crossVectors(UP, SUN_DIR).normalize()
+      top.crossVectors(SUN_DIR, right)
+      sun.color.setRGB(...l.sun)
+      sun.intensity = l.power
+      all.color.setRGB(...l.sky)
+      all.groundColor.setRGB(...l.soil)
+      all.intensity = l.ambient
+      fog.color.setRGB(...l.rim)
+      fog.density = LIT.haze.value = l.haze
+      LIT.sunCol.value.copy(sun.color).multiplyScalar(l.power)
+      LIT.skyCol.value.copy(all.color).multiplyScalar(l.ambient)
+      LIT.soilCol.value.copy(all.groundColor).multiplyScalar(l.ambient)
+      LIT.fogCol.value.copy(fog.color)
+      DOME.zenith.value.setRGB(...l.zenith)
+      DOME.sunCol.value.copy(sun.color)
+      DOME.night.value = hour === 'dusk' ? 1 : 0
+      renderer.toneMappingExposure = l.exposure
+      return reflect()
+    },
     /** Shadows this sharp, this far round the rider. */
-    shadows(pixels: number, metres: number) {
+    shadows(pixels: number, metres: number, soft: number) {
+      sun.shadow.radius = soft
       reach = metres
       sun.shadow.mapSize.set(pixels, pixels)
       sun.shadow.map?.dispose()
@@ -118,6 +146,9 @@ export function createSky(scene: THREE.Scene) {
         .addScaledVector(SUN_DIR, Math.round(spot.dot(SUN_DIR)))
       sun.position.copy(sun.target.position).addScaledVector(SUN_DIR, 350)
       sun.target.updateMatrixWorld()
+    },
+    dispose() {
+      mirror?.dispose()
     },
   }
 }

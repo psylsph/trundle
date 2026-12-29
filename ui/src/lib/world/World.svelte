@@ -8,6 +8,7 @@
   import { display } from '../display.svelte'
   import type { Frame } from '../types'
   import { eyeOf, fromView, nextLevel, toView } from './eye'
+  import { hourAt, type Hour } from './hour'
   import { LEVELS, World, type Level } from './world'
 
   interface Props {
@@ -51,11 +52,33 @@
     setLevel(levelNow())
   })
 
+  function hourNow(): Hour {
+    if (display.time !== 'now') return display.time
+    const [lon, lat] = frame?.position_wgs84 ?? [-1.5, 52]
+    return hourAt(new Date(), lat, lon)
+  }
+  let hour: Hour | null = null
+  $effect(() => {
+    const [w, chosen] = [world, display.time]
+    if (!w) return
+    const set = () => {
+      const now = untrack(hourNow)
+      if (now === hour) return
+      hour = now
+      w.setHour(now)
+    }
+    set()
+    // The sun goes on moving outside.
+    if (chosen !== 'now') return
+    const again = setInterval(set, 60_000)
+    return () => clearInterval(again)
+  })
+
   onMount(() => {
     let made: World
     try {
       const supply = { square: sceneSquare, hills: sceneHills }
-      made = new World(host, supply, onProblem, level)
+      made = new World(host, supply, onProblem, level, hourNow())
     } catch (e) {
       onProblem(String(e))
       return

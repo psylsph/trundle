@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest'
 import { boxes, buildHouses, stepped } from './houses'
 import { fromView, heightAhead, nextLevel, toView } from './eye'
 import { patch } from './hills'
+import { hourAt, sunAt } from './hour'
+import { buildLamps, lampsAlong } from './lamps'
 import { levelled, parse, skinOf, type Road } from './square'
 import { Mesher } from './util'
 import { distanceTo, squaresNear } from './near'
@@ -218,5 +220,48 @@ describe('the eye', () => {
     expect(nextLevel('high', 60)).toBe('high')
     expect(nextLevel('high', 25)).toBe('medium')
     expect(nextLevel('low', 10)).toBe('low')
+  })
+})
+
+describe('the time of day', () => {
+  it('follows the sun', () => {
+    const at = (when: string) => sunAt(new Date(when), 52, -1.5)
+    // Midsummer and midwinter noon, give or take the clock.
+    expect(at('2026-06-21T12:08:00Z').elevation).toBeCloseTo(61.4, 0)
+    expect(at('2026-12-21T12:04:00Z').elevation).toBeCloseTo(14.6, 0)
+    expect(at('2026-06-21T08:00:00Z').climbing).toBe(true)
+    expect(at('2026-06-21T18:00:00Z').climbing).toBe(false)
+  })
+
+  it('picks the light that fits', () => {
+    const at = (when: string) => hourAt(new Date(when), 52, -1.5)
+    expect(at('2026-12-21T12:00:00Z')).toBe('day')
+    expect(at('2026-12-21T09:15:00Z')).toBe('morning')
+    expect(at('2026-12-21T15:30:00Z')).toBe('evening')
+    expect(at('2026-12-21T19:00:00Z')).toBe('dusk')
+  })
+})
+
+describe('street lamps', () => {
+  it('stand evenly along a road and clear of its ends', () => {
+    expect(lampsAlong(20)).toEqual([])
+    expect(lampsAlong(50)).toEqual([25])
+    const many = lampsAlong(400)
+    expect(many.length).toBe(11)
+    expect(many[0]).toBeGreaterThan(9)
+    expect(many.at(-1)).toBeLessThan(391)
+  })
+
+  it('light the road whichever way it bends or climbs', () => {
+    const parts: Record<string, Mesher> = {}
+    const pts = [[0, 0, 10], [30, 0, 13], [30, 60, 13]]
+    buildLamps(pts, () => 3, () => true, () => 12, (name) => (parts[name] ??= new Mesher()))
+    const { pool, lamp } = parts
+    // Nowhere under the road, nor far above it.
+    for (let i = 1; i < pool.p.length; i += 3) {
+      expect(pool.p[i]).toBeGreaterThan(10.1)
+      expect(pool.p[i]).toBeLessThan(13.3)
+    }
+    expect(Math.min(...lamp.p.filter((_, i) => i % 3 === 1))).toBeGreaterThan(15)
   })
 })

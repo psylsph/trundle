@@ -1,6 +1,7 @@
 // How the ride looks, chosen before it or during it, and kept.
 import { fullScreen } from './bridge'
 import { savedPowerWindow } from './power'
+import type { Hour } from './world/hour'
 
 /** How much scenery to draw: by itself as fast as this computer allows, or fixed. */
 export type Detail = 'auto' | 'low' | 'medium' | 'high'
@@ -11,6 +12,17 @@ export const DETAILS: [Detail, string][] = [
   ['high', 'High'],
 ]
 
+/** The light in the detailed scenery: chosen, or as it is outside just now. */
+export type TimeOfDay = Hour | 'now'
+export const TIMES: [TimeOfDay, string][] = [
+  ['day', 'Afternoon'],
+  ['morning', 'Morning'],
+  ['evening', 'Evening'],
+  ['dusk', 'Dusk'],
+  ['now', 'As It Is Outside'],
+]
+
+const time = localStorage.getItem('timeOfDay')
 const detail = localStorage.getItem('sceneryDetail')
 
 export const display = $state({
@@ -19,6 +31,7 @@ export const display = $state({
   /** What the first-person view is drawn with. */
   scenery: localStorage.getItem('scenery') === 'detailed' ? 'detailed' : 'simple',
   detail: DETAILS.find(([d]) => d === detail)?.[0] ?? 'auto',
+  time: TIMES.find(([t]) => t === time)?.[0] ?? 'day',
   full: localStorage.getItem('fullScreen') === 'true',
 })
 
@@ -26,6 +39,7 @@ export function keepDisplay() {
   localStorage.setItem('powerWindow', String(display.powerWindow))
   localStorage.setItem('scenery', display.scenery)
   localStorage.setItem('sceneryDetail', display.detail)
+  localStorage.setItem('timeOfDay', display.time)
 }
 
 /** Fill the screen or not; with no choice, the other of the two. */

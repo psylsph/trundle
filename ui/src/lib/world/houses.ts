@@ -110,6 +110,9 @@ export function buildHouses(
     const big = whole > 240
     const shed = whole < 34
     const look = Math.floor(r() * LOOKS)
+    // Its own shade, which also tells its lit windows from next door's.
+    const own = 0.86 + 0.2 * r()
+    const shade = [own, own * (0.97 + 0.05 * r()), own * (0.94 + 0.08 * r())]
     const land = (x: number, y: number) => {
       const [e, no] = out(x, y)
       return height(e, no)
@@ -148,10 +151,10 @@ export function buildHouses(
             : [Math.max(1, Math.round(l / 3.3)), Math.max(1, Math.round(eaves / 2.6))]
         const strip = (of: Mesher, z0: number, z1: number, u: number, v: number) =>
           of.quad(
-            of.vert(P(a[0], a[1], z0), f, [0, 0]),
-            of.vert(P(b[0], b[1], z0), f, [u, 0]),
-            of.vert(P(b[0], b[1], z1), f, [u, v]),
-            of.vert(P(a[0], a[1], z1), f, [0, v]),
+            of.vert(P(a[0], a[1], z0), f, [0, 0], shade),
+            of.vert(P(b[0], b[1], z0), f, [u, 0], shade),
+            of.vert(P(b[0], b[1], z1), f, [u, v], shade),
+            of.vert(P(a[0], a[1], z1), f, [0, v], shade),
           )
         strip(m, floor, hi, us, vs)
         // Down to the lowest ground: the same wall, with no windows in it.
@@ -178,18 +181,18 @@ export function buildHouses(
         const flat = F(0, dir)
         const f = [(flat[0] * rise) / pitch, span / 2 / pitch, (flat[2] * rise) / pitch]
         roof.quad(
-          roof.vert(Q(l0 - over, edge, hi - drop), f, [0, 0]),
-          roof.vert(Q(l1 + over, edge, hi - drop), f, [long / 3, 0]),
-          roof.vert(Q(l1 + over, mid, hi + rise), f, [long / 3, slope / 3]),
-          roof.vert(Q(l0 - over, mid, hi + rise), f, [0, slope / 3]),
+          roof.vert(Q(l0 - over, edge, hi - drop), f, [0, 0], shade),
+          roof.vert(Q(l1 + over, edge, hi - drop), f, [long / 3, 0], shade),
+          roof.vert(Q(l1 + over, mid, hi + rise), f, [long / 3, slope / 3], shade),
+          roof.vert(Q(l0 - over, mid, hi + rise), f, [0, slope / 3], shade),
         )
         // The triangle under the roof.
         const end = dir < 0 ? l0 : l1
         const g = F(dir, 0)
         gable.i.push(
-          gable.vert(Q(end, w0, hi), g, [0, 0]),
-          gable.vert(Q(end, w1, hi), g, [span / 3, 0]),
-          gable.vert(Q(end, mid, hi + rise), g, [span / 6, rise / 2.6]),
+          gable.vert(Q(end, w0, hi), g, [0, 0], shade),
+          gable.vert(Q(end, w1, hi), g, [span / 3, 0], shade),
+          gable.vert(Q(end, mid, hi + rise), g, [span / 6, rise / 2.6], shade),
         )
       }
       if (big || shed || n) return
@@ -208,10 +211,10 @@ export function buildHouses(
         const b = corners[(k + 1) % 4]
         const f = facing[k]
         ends.quad(
-          ends.vert(spot(a, hi), f, [0, 0]),
-          ends.vert(spot(b, hi), f, [0.3, 0]),
-          ends.vert(spot(b, tall), f, [0.3, 1]),
-          ends.vert(spot(a, tall), f, [0, 1]),
+          ends.vert(spot(a, hi), f, [0, 0], shade),
+          ends.vert(spot(b, hi), f, [0.3, 0], shade),
+          ends.vert(spot(b, tall), f, [0.3, 1], shade),
+          ends.vert(spot(a, tall), f, [0, 1], shade),
         )
       })
       const trim = part('trim')

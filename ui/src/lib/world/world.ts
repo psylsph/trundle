@@ -5,20 +5,24 @@ import type { Done, Job } from './build.worker'
 import BuildWorker from './build.worker?worker'
 import { geometry, picture, wind } from './draw'
 import { farTrees, treeMaterial } from './far-trees'
-import { createMaterials, ground, NEAR } from './materials'
+import { LIGHTS, type Hour } from './hour'
+import { createMaterials, ground, NEAR, WINDOWS } from './materials'
 import { distanceTo, squaresNear } from './near'
 import { createPlants } from './plants'
 import { createSky } from './sky'
 import { CELL, HEDGE, TREE, TUFT, type Built, type Cell } from './square'
 import { TRAIL } from '../trail'
+import { createPost } from './post'
 import { buildRibbon, type Way } from './ribbon'
 import { hash, SQUARE } from './util'
 
-/** `pixels`: the most drawn at once, however big the window. */
+/** `glow`: round bright things, when it is dark enough to need it. `corners`:
+ * shade in them. `soft`: how blurred the edges of shadows are.
+ * `pixels`: the most drawn at once, however big the window. */
 export const LEVELS = {
-  low: { ratio: 0.8, pixels: 1.1e6, shadow: 1024, radius: 30, tree: [28, 42], hedge: [22, 34], grass: [12, 22] },
-  medium: { ratio: 1, pixels: 2.2e6, shadow: 2048, radius: 48, tree: [44, 64], hedge: [36, 54], grass: [24, 40] },
-  high: { ratio: 2, pixels: Infinity, shadow: 4096, radius: 95, tree: [95, 125], hedge: [80, 110], grass: [38, 62] },
+  low: { glow: false, corners: false, soft: 1, ratio: 0.8, pixels: 1.1e6, shadow: 1024, radius: 30, tree: [28, 42], hedge: [22, 34], grass: [12, 22] },
+  medium: { glow: true, corners: false, soft: 1, ratio: 1, pixels: 2.2e6, shadow: 2048, radius: 48, tree: [44, 64], hedge: [36, 54], grass: [24, 40] },
+  high: { glow: true, corners: true, soft: 2.5, ratio: 2, pixels: Infinity, shadow: 4096, radius: 95, tree: [95, 125], hedge: [80, 110], grass: [38, 62] },
 }
 export type Level = keyof typeof LEVELS
 
@@ -99,6 +103,12 @@ export class World {
     polygonOffsetUnits: -4,
   })
   private renderer: THREE.WebGLRenderer
+  private post: ReturnType<typeof createPost> | null = null
+  private size: [number, number] = [1, 1]
+  /** How much bright things glow, at this hour. */
+  private glow = 0
+  /** The bike's own light, for the dark. */
+  private torch = new THREE.SpotLight(0xffeed2, 70, 55, 0.4, 0.75, 1.5)
   private scene = new THREE.Scene()
   private camera = new THREE.PerspectiveCamera(62, 1, 0.25, 14_000)
   private sky: ReturnType<typeof createSky>
@@ -132,6 +142,7 @@ export class World {
     private supply: Supply,
     private onProblem: (problem: string) => void,
     private level: Level,
+    hour: Hour,
   ) {
     this.renderer = new THREE.WebGLRenderer({
       antialias: level === 'high',
@@ -140,13 +151,48 @@ export class World {
     this.renderer.shadowMap.enabled = true
     this.renderer.shadowMap.type = THREE.PCFShadowMap
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping
-    this.renderer.toneMappingExposure = 1.25
     host.append(this.renderer.domElement)
-    this.sky = createSky(this.scene)
+    this.sky = createSky(this.scene, this.renderer)
+    this.scene.add(this.torch, this.torch.target)
     this.plants = createPlants(this.renderer)
     this.behind = treeMaterial(this.plants, false)
     this.beyond = treeMaterial(this.plants, true)
+    this.setHour(hour)
     this.setLevel(level)
+  }
+
+  /** Set up what is done to the whole picture, or leave it out altogether. */
+  private polish() {
+    const { glow, corners } = LEVELS[this.level]
+    const wanted = corners || (glow && this.glow > 0)
+    if (!wanted) {
+      this.post?.dispose()
+      this.post = null
+      return
+    }
+    if (!this.post) {
+      this.post = createPost(this.renderer, this.scene, this.camera, this.level === 'high')
+      this.post.resize(...this.size, this.renderer.getPixelRatio())
+    }
+    this.post.set({ corners, glow: this.glow })
+  }
+
+  /** Change the time of day. */
+  setHour(hour: Hour) {
+    const { lamps, exposure } = LIGHTS[hour]
+    const sky = this.sky.setHour(hour)
+    for (const [name, m] of Object.entries(this.materials.parts))
+      if (name.startsWith('wall') && m instanceof THREE.MeshStandardMaterial) m.envMap = sky
+    WINDOWS.lit.value = lamps
+    const { lamp, pool } = this.materials.parts as Record<string, THREE.MeshBasicMaterial>
+    lamp.color.setRGB(1, 0.62, 0.3).multiplyScalar(lamps > 0 ? 1 + lamps * 7 : 0.75)
+    pool.color.setRGB(0.3, 0.17, 0.07).multiplyScalar(lamps * 0.8)
+    pool.visible = lamps > 0
+    this.torch.visible = lamps === 1
+    this.glow = lamps > 0 ? 0.12 + 0.2 * lamps : 0
+    this.polish()
+    // Paint does not shine in the dark.
+    this.paint.color.set(TRAIL).multiplyScalar(lamps === 1 ? 0.45 : Math.min(1, 1.25 / exposure))
   }
 
   setLevel(level: Level) {
@@ -155,7 +201,11 @@ export class World {
     this.plants.FADE.value.fromArray(q.tree)
     this.plants.HEDGE.value.fromArray(q.hedge)
     this.plants.GRASS.value.fromArray(q.grass)
-    this.sky.shadows(q.shadow, q.radius)
+    this.sky.shadows(q.shadow, q.radius, q.soft)
+    // Its smoothing is fixed when it is made.
+    this.post?.dispose()
+    this.post = null
+    this.polish()
   }
 
   resize(width: number, height: number) {
@@ -164,6 +214,8 @@ export class World {
     const wanted = this.level === 'high' ? Math.min(ratio, devicePixelRatio) : ratio
     this.renderer.setPixelRatio(Math.min(wanted, most))
     this.renderer.setSize(width, height)
+    this.size = [width, height]
+    this.post?.resize(width, height, this.renderer.getPixelRatio())
     this.camera.aspect = width / Math.max(1, height)
     this.camera.updateProjectionMatrix()
   }
@@ -207,7 +259,10 @@ export class World {
     this.sky.follow(this.camera.position, ahead)
     this.tend(e, n)
     this.paintWay(left)
-    this.renderer.render(this.scene, this.camera)
+    this.torch.position.set(x, eye.up - 0.5, z)
+    this.torch.target.position.set(x + cos * 12, eye.up - 1.9 + Math.tan(eye.pitch) * 12, z - sin * 12)
+    if (this.post) this.post.render()
+    else this.renderer.render(this.scene, this.camera)
   }
 
   dispose() {
@@ -215,6 +270,8 @@ export class World {
     this.clear()
     this.unpaint()
     this.paint.dispose()
+    this.sky.dispose()
+    this.post?.dispose()
     this.squares.stop()
     this.hillsBuilder.stop()
     this.renderer.dispose()
@@ -335,6 +392,7 @@ export class World {
       const mesh = new THREE.Mesh(geometry(m), this.materials.parts[name])
       mesh.receiveShadow = true
       mesh.castShadow = !['main', 'lined', 'plain', 'track', 'pavement', 'verge'].includes(name)
+      if (name === 'pool' || name === 'lamp') mesh.castShadow = mesh.receiveShadow = false
       group.add(mesh)
     }
     const trees = new Float32Array(built.cells.reduce((sum, c) => sum + c.trees.length, 0))

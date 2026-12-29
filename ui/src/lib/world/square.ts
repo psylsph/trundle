@@ -6,6 +6,7 @@
 // x is east and y north, in metres from the square's south-west corner; in the
 // meshes, as in Three.js, y is up and z is south.
 import { buildHouses } from './houses'
+import { buildLamps } from './lamps'
 import { buildPavement, PAVED } from './pavement'
 import {
   clamp,
@@ -354,6 +355,8 @@ export function buildSquare(source: Source, ox: number, oy: number): Built {
   const isTown = stencil('urban', 0)
   const isWater = stencil('water', 0)
   const nearHouse = stencil('building', 9)
+  /** Within 30 m of a building. */
+  const isLived = stencil('building', 60)
   const nearRoad = stencil(null, 1.2)
   const onRoad = stencil(null, 0.2)
   const parts: Record<string, Mesher> = {}
@@ -451,6 +454,21 @@ export function buildSquare(source: Source, ox: number, oy: number): Built {
   for (const road of roads)
     if (!road.rough && road.pavement.some(Boolean))
       buildPavement(road, halfOf(road), liftOf(road), { isIn, onRoad }, part('pavement'))
+
+  // ---- Street lamps, where people live ----
+  for (const road of roads)
+    if (!road.rough && !road.bridge && rankOf(road) >= 2 && rankOf(road) < 8)
+      buildLamps(
+        road.pts,
+        // At the back of the pavement, if there is one.
+        (left) => halfOf(road) + (road.pavement[left ? 0 : 1] ? PAVED - 0.2 : 0.55),
+        (x, y) =>
+          isIn(x, y) &&
+          !onRoad(x, y) &&
+          (isTown(x, y) || (road.pavement.some(Boolean) && isLived(x, y))),
+        height,
+        part,
+      )
 
   // ---- Hedges: along the roads, then round the fields ----
   const taken = new Map<string, number>()
