@@ -202,12 +202,12 @@
     if (follow) {
       // Direction of travel up the screen in both flat and tilted views.
       const pitch = threeD ? 55 : 0
-      if (!following) map.jumpTo({ center: position, zoom: 16, pitch, bearing: -bearing })
+      if (!following) map.jumpTo({ center: position, zoom: 16, pitch, bearing })
       else
         map.easeTo({
           center: position,
           pitch,
-          bearing: -bearing,
+          bearing,
           duration: 60,
           easing: (t) => t,
         })
