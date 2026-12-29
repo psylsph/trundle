@@ -26,7 +26,7 @@ EA LIDAR / Overpass data routes — read it before touching map data.
 | `crates/ride-core/` | Physics, road graph, nav, engine, GPX, area types. Pure: no IO/async/clock/networking/Tauri. |
 | `crates/ride-trainer/` | FTMS codec (`ftms`, pure/sync), simulator (`sim`), trainer state machine over a `Link` (`driver`, no radio), Spike A program + `BtleLink` (`ble`; the only module that touches the radio). |
 | `crates/ride-data/` | Coordinate transforms, DTM sampling, 5 km tile grid, `Source` trait + Overpass/EA LIDAR sources, persistent cache + SQLite DTM catalogue, edge prefetch, and the graph build (`graphbuild`: OSM→`Graph` topology + §5.4 elevation/gradient + `build_area` → `AreaPack`). |
-| `crates/ride-record/` | Recorder, FIT writer (Stage 4). Skeleton only so far. |
+| `crates/ride-record/` | Ride log (`log`: one checksummed file per ride), writer thread (`recorder`), unfinished rides and summaries (`rides`). FIT writer still to come. |
 | `crates/ride-cli/` | `ride-cli spike ble` / `spike hill`; `run <script.toml>` scripted rides; `build-village` writes the fixture area pack. |
 | `ui/` | Svelte 5 + Vite + TS app: connection screen, 20 Hz frame channel, keyboard map (`lib/keys.ts`), offline MapLibre map (`lib/MapView.svelte`), debug panel. |
 | `src-tauri/` | Tauri 2 shell — the only crate that knows Tauri exists. 20 Hz tokio loop steps the engine, speaks FTMS bytes to the sim, pushes frames over an IPC channel. |
@@ -142,6 +142,12 @@ only.
    `BtleLink`, reconnect/fade/auto-pause, power sanity filter, trainer choice
    and feel slider in the app. **Stage 3 gate open** (needs a 45-minute
    ride).
+
+10. ⏳ Task 10 started: every ride is recorded at 1 Hz to `rides/` in the app
+   data dir (synced each second, no samples while paused); after a crash the start
+   screen offers to carry on or save. Checked on Windows by killing the app
+   mid-ride: under 1 s lost. Not built: SQLite summaries (figures are worked out
+   from the log), ride list and summary screen, FIT export, GPX, take me home.
 
 Never commit the rider's home location: it lives in the app data dir
 (`LOCAL_RIDE_DATA` overrides) or gitignored `cache/`.

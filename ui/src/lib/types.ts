@@ -80,6 +80,8 @@ export interface Frame {
   debug: DebugInfo
   tel: Telemetry
   trainer_problem: string | null
+  /** Why the ride is not being saved, if it is not. */
+  record_problem: string | null
   simulated: boolean
   time_scale: number
 }
@@ -142,6 +144,21 @@ export interface AppInfo {
   has_area: boolean
   /** Saved gradient-feel slider, 0–100. */
   feel_pct: number
+  /** Rides cut short by a crash, newest first. */
+  unfinished: RideSummary[]
+}
+
+/** The figures for one recorded ride. */
+export interface RideSummary {
+  file: string
+  started_unix_ms: number
+  simulated: boolean
+  demo: boolean
+  trainer: string
+  duration_s: number
+  distance_m: number
+  climbing_m: number
+  average_power_w: number
 }
 
 export interface Place {

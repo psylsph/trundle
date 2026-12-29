@@ -3167,11 +3167,13 @@ dependencies = [
  "bincode",
  "ride-core",
  "ride-data",
+ "ride-record",
  "ride-trainer",
  "serde",
  "serde_json",
  "tauri",
  "tauri-build",
+ "tempfile",
  "tokio",
 ]
 
@@ -3179,7 +3181,10 @@ dependencies = [
 name = "ride-record"
 version = "0.1.0"
 dependencies = [
+ "crc32fast",
  "serde",
+ "serde_json",
+ "tempfile",
  "thiserror 2.0.27",
 ]
 

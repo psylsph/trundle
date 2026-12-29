@@ -109,6 +109,11 @@
     <button onclick={() => send({ kind: 'uturn' })}>U-turn (U)</button>
   </div>
 {/if}
+{#if frame?.record_problem}
+  <div class="banner" data-testid="record-banner">
+    This ride is not being saved: {frame.record_problem}
+  </div>
+{/if}
 {#if err}<div class="banner" data-testid="error-banner">{err}</div>{/if}
 
 <div class="ride">

@@ -254,6 +254,20 @@ impl Engine {
         }
     }
 
+    /// Where the rider is, in a form a later ride can start from.
+    pub fn place(&self) -> Start {
+        Start {
+            segment: self.seg,
+            dir: self.dir,
+            at_m: self.at_m,
+        }
+    }
+
+    /// Carry on counting distance from an earlier, interrupted ride.
+    pub fn carry_on_from(&mut self, distance_m: f64) {
+        self.distance = distance_m;
+    }
+
     /// Apply an action outside `step` (the shell drains a key queue each
     /// tick and may hold several actions at once).
     pub fn press(&mut self, action: RideAction) {

@@ -5,5 +5,10 @@ edition.workspace = true
 description = "Ride log, crash recovery and FIT export for local-ride"
 
 [dependencies]
+crc32fast.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 thiserror.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

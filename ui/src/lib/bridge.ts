@@ -9,6 +9,7 @@ import type {
   Place,
   Progress,
   RideCmd,
+  RideSummary,
   Setup,
   Snap,
   TrainerInfo,
@@ -47,15 +48,23 @@ export async function connect(
   demo: boolean,
   real: boolean,
   feelPct: number,
+  /** An unfinished ride to carry on with; it decides `demo` and `real`. */
+  resume: string | null,
   onFrame: (frame: Frame) => void,
 ): Promise<TrainerInfo> {
   const channel = new Channel<Frame>()
   channel.onmessage = onFrame
-  return invoke('connect', { seed, demo, real, feelPct, channel })
+  return invoke('connect', { seed, demo, real, feelPct, resume, channel })
 }
 
-export async function disconnect(): Promise<void> {
-  await invoke('disconnect')
+/** Finish the ride. Null if it never got going. */
+export async function disconnect(): Promise<RideSummary | null> {
+  return invoke('disconnect')
+}
+
+/** Keep a ride that a crash cut short as it stands. */
+export async function saveUnfinished(file: string): Promise<RideSummary> {
+  return invoke('save_unfinished', { file })
 }
 
 export async function rideCommand(cmd: RideCmd): Promise<void> {

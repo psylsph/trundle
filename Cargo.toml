@@ -22,6 +22,7 @@ thiserror = "2"
 tracing = "0.1"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync", "signal"] }
 clap = { version = "4", features = ["derive"] }
+crc32fast = "1"
 btleplug = "0.13"
 tokio-stream = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }

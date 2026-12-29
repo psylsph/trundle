@@ -8,7 +8,7 @@
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use tauri::ipc::Channel;
@@ -24,6 +24,9 @@ use ride_data::geocode::{Geocoder, Place};
 use ride_data::live::LiveSource;
 use ride_data::loader::{self, Coverage, Progress, Snap, compass};
 use ride_data::store::{HomeChoice, Setup, Store};
+use ride_record::log::{Header, Ride, RideLog, Sample};
+use ride_record::recorder::Recorder;
+use ride_record::rides::{self, Summary};
 use ride_trainer::ble::BtleLink;
 use ride_trainer::driver::Wire;
 use ride_trainer::driver::{FtmsTrainer, faded_power, plausible_power};
@@ -52,6 +55,11 @@ const AHEAD_M: f64 = 1000.0;
 const AHEAD_STEP_M: f64 = 20.0;
 /// A dead end this close to unmapped ground is the end of the map.
 const EDGE_MARGIN_M: f64 = 60.0;
+/// An interrupted ride may be picked up on a road this close to where it
+/// stopped, if the map has been rebuilt since.
+const REJOIN_M: f64 = 50.0;
+/// Rides shorter than this never got going and are not kept.
+const MIN_RIDE_M: f64 = 1.0;
 
 /// One frame pushed to the UI at 20 Hz.
 #[derive(Clone, Serialize)]
@@ -72,6 +80,8 @@ pub struct Frame {
     pub tel: ride_trainer::sim::Telemetry,
     /// What the rider should do about the trainer, if anything.
     pub trainer_problem: Option<String>,
+    /// Why the ride is not being saved, if it is not.
+    pub record_problem: Option<String>,
     pub simulated: bool,
     pub time_scale: f64,
 }
@@ -135,6 +145,9 @@ enum Bike {
 struct Session {
     engine: Engine,
     bike: Bike,
+    recorder: Recorder,
+    /// Ride time of the next sample, once a second.
+    next_record_s: f64,
     /// Last believable power, for the sanity filter.
     power_w: f64,
     /// When the simulated radio went quiet, and the power then.
@@ -191,6 +204,10 @@ impl AppState {
 
     fn area_dir(&self) -> PathBuf {
         self.data_dir.join("area")
+    }
+
+    fn rides_dir(&self) -> PathBuf {
+        self.data_dir.join("rides")
     }
 
     fn has_area(&self) -> bool {
@@ -323,6 +340,24 @@ async fn run_loop(state: AppState) {
             if !debug.paused {
                 s.elapsed_s += dt;
             }
+            if s.elapsed_s >= s.next_record_s {
+                s.next_record_s = s.elapsed_s.floor() + 1.0;
+                let place = s.engine.place();
+                s.recorder.push(Sample {
+                    elapsed_s: s.elapsed_s,
+                    position: snap.position,
+                    at_m: place.at_m,
+                    elevation_m: debug.elev_smooth_m,
+                    distance_m: snap.distance,
+                    speed_mps: snap.speed,
+                    power_w: tel.power_w,
+                    cadence_rpm: tel.cadence_rpm,
+                    grade_sent_pct: debug.sent_grade_pct,
+                    segment: place.segment,
+                    forward: place.dir == Dir::Forward,
+                    connected: tel.connected,
+                });
+            }
             let frame = Frame {
                 position_wgs84: lonlat(snap.position),
                 bearing_deg: compass(snap.heading),
@@ -334,6 +369,7 @@ async fn run_loop(state: AppState) {
                 tel,
                 simulated: matches!(s.bike, Bike::Sim(_)),
                 trainer_problem,
+                record_problem: s.recorder.problem(),
                 time_scale: TIME_SCALES[s.time_scale_idx],
             };
             // `Channel::send` only queues onto the webview bridge.
@@ -471,6 +507,8 @@ pub struct AppInfo {
     has_area: bool,
     /// The saved gradient-feel slider, 0–100.
     feel_pct: f64,
+    /// Rides cut short by a crash, newest first.
+    unfinished: Vec<Summary>,
 }
 
 #[tauri::command]
@@ -484,7 +522,42 @@ fn app_info(state: State<'_, AppState>) -> Result<AppInfo, String> {
             .map_err(|e| e.to_string())?
             .and_then(|v| v.parse().ok())
             .unwrap_or(RideConfig::default().feel.slider_pct),
+        unfinished: rides::unfinished(&state.rides_dir()),
     })
+}
+
+/// Keep a ride that a crash cut short as it stands.
+#[tauri::command]
+fn save_unfinished(file: String, state: State<'_, AppState>) -> Result<Summary, String> {
+    rides::save_unfinished(&state.rides_dir(), &file).map_err(|e| e.to_string())
+}
+
+/// Where to pick up an interrupted ride. The same road at the same place, or
+/// the nearest one if the map has been rebuilt since.
+fn rejoin(area: &AreaPack, last: &Sample) -> Result<Start, String> {
+    let [e, n] = last.position;
+    if let Some(seg) = area.graph.segment(last.segment) {
+        let [se, sn] = seg.point_at(last.at_m).0;
+        if (se - e).hypot(sn - n) < 1.0 {
+            return Ok(Start {
+                segment: last.segment,
+                dir: if last.forward {
+                    Dir::Forward
+                } else {
+                    Dir::Reverse
+                },
+                at_m: last.at_m,
+            });
+        }
+    }
+    match area.graph.nearest(last.position) {
+        Some((segment, at_m, off_m)) if off_m <= REJOIN_M => Ok(Start {
+            segment,
+            dir: Dir::Forward,
+            at_m,
+        }),
+        _ => Err("that ride was on a different map: save it as it is instead".into()),
+    }
 }
 
 /// Postcode search. The query goes to Nominatim (build plan §10).
@@ -559,12 +632,15 @@ async fn save_setup(setup: Setup, state: State<'_, AppState>) -> Result<(), Stri
 
 /// Connect the chosen bike and start riding, from home or round the demo
 /// village. `seed` fixes the noise stream so two runs are byte-identical (§5).
+/// `resume` names an unfinished ride to carry on with; that ride then decides
+/// the place and the kind of trainer.
 #[tauri::command]
 async fn connect(
     seed: u64,
     demo: bool,
     real: bool,
     feel_pct: f64,
+    resume: Option<String>,
     channel: Channel<Frame>,
     state: State<'_, AppState>,
 ) -> Result<TrainerInfo, String> {
@@ -576,7 +652,21 @@ async fn connect(
         .map_err(|e| e.to_string())?;
     // Let go of any earlier ride's trainer first.
     end_session(&state).await?;
-    let (area, coverage, start) = if demo {
+    let interrupted = match &resume {
+        Some(file) => {
+            let path =
+                rides::find_unfinished(&state.rides_dir(), file).map_err(|e| e.to_string())?;
+            let ride = Ride::read(&path).map_err(|e| e.to_string())?;
+            let last = *ride.samples.last().ok_or("that ride is empty")?;
+            Some((path, ride.header, last))
+        }
+        None => None,
+    };
+    let (demo, real) = match &interrupted {
+        Some((_, header, _)) => (header.demo, !header.simulated),
+        None => (demo, real),
+    };
+    let (area, coverage, mut start) = if demo {
         let start = Start {
             segment: 0,
             dir: Dir::Forward,
@@ -601,6 +691,11 @@ async fn connect(
         };
         (area, Some(coverage), start)
     };
+    if let Some((_, _, last)) = &interrupted {
+        start = rejoin(&area, last)?;
+    }
+    let mass_kg = config.rider.mass_kg;
+    let feel_pct = config.feel.slider_pct;
     let (bike, info) = if real {
         let mut trainer = FtmsTrainer::new(BtleLink::default());
         let info = trainer.connect().await.map_err(|e| e.to_string())?;
@@ -614,9 +709,37 @@ async fn connect(
         sim.set_direct_power(180.0);
         (Bike::Sim(Box::new(sim)), info)
     };
+    let log = match &interrupted {
+        Some((path, _, _)) => RideLog::resume(path).map(|(log, _)| log),
+        None => RideLog::create(
+            &state.rides_dir(),
+            &Header {
+                started_unix_ms: unix_ms(),
+                simulated: info.simulated,
+                demo,
+                trainer: info.name.clone(),
+                mass_kg,
+                feel_pct,
+            },
+        ),
+    };
+    let log = match log {
+        Ok(log) => log,
+        Err(e) => {
+            let _ = let_go(bike).await;
+            return Err(e.to_string());
+        }
+    };
+    let mut engine = Engine::new(config, area.clone(), start);
+    let elapsed_s = interrupted.map_or(0.0, |(_, _, last)| {
+        engine.carry_on_from(last.distance_m);
+        last.elapsed_s
+    });
     let session = Session {
-        engine: Engine::new(config, area.clone(), start),
+        engine,
         bike,
+        recorder: Recorder::start(log),
+        next_record_s: elapsed_s.floor() + 1.0,
         power_w: 0.0,
         auto_paused: false,
         lost: None,
@@ -627,7 +750,7 @@ async fn connect(
         time_scale_idx: 0,
         coasting: false,
         sprint_until_s: 0.0,
-        elapsed_s: 0.0,
+        elapsed_s,
         controlled: false,
         last_grade: None,
         retry_control_s: 0.0,
@@ -727,19 +850,46 @@ async fn ride_command(cmd: RideCmd, state: State<'_, AppState>) -> Result<(), St
     Ok(())
 }
 
-/// End the ride, leaving a real trainer flat (§3 Spike A pass criterion).
-async fn end_session(state: &AppState) -> Result<(), String> {
-    let session = state.session.lock().await.take();
-    match session.map(|s| s.bike) {
-        Some(Bike::Sim(mut sim)) => sim.disconnect().await,
-        Some(Bike::Real(mut trainer)) => trainer.disconnect().await,
-        None => Ok(()),
+fn unix_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as i64)
+}
+
+/// Disconnect, leaving a real trainer flat (§3 Spike A pass criterion).
+async fn let_go(bike: Bike) -> Result<(), String> {
+    match bike {
+        Bike::Sim(mut sim) => sim.disconnect().await,
+        Bike::Real(mut trainer) => trainer.disconnect().await,
     }
     .map_err(|e| e.to_string())
 }
 
+/// Mark the ride complete. A ride that never moved is not kept.
+fn save_ride(recorder: Recorder) -> Result<Option<Summary>, ride_record::RecordError> {
+    let path = recorder.finish()?;
+    let summary = Summary::read(&path)?;
+    if summary.distance_m < MIN_RIDE_M {
+        std::fs::remove_file(&path)?;
+        return Ok(None);
+    }
+    Ok(Some(summary))
+}
+
+/// End the ride, if there is one: let go of the trainer, then save. The
+/// trainer is released even if saving fails, and the other way round.
+async fn end_session(state: &AppState) -> Result<Option<Summary>, String> {
+    let Some(session) = state.session.lock().await.take() else {
+        return Ok(None);
+    };
+    let released = let_go(session.bike).await;
+    let saved = save_ride(session.recorder).map_err(|e| format!("the ride was not saved: {e}"))?;
+    released.map(|()| saved)
+}
+
+/// Finish the ride. Returns its figures.
 #[tauri::command]
-async fn disconnect(state: State<'_, AppState>) -> Result<(), String> {
+async fn disconnect(state: State<'_, AppState>) -> Result<Option<Summary>, String> {
     end_session(&state).await
 }
 
@@ -812,6 +962,7 @@ pub fn run() {
             prepare_area,
             snap_road,
             save_setup,
+            save_unfinished,
             connect,
             disconnect,
             ride_command,
@@ -828,4 +979,75 @@ pub fn run() {
                 let _ = tauri::async_runtime::block_on(end_session(&state));
             }
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample(area: &AreaPack, segment: u32, at_m: f64) -> Sample {
+        Sample {
+            elapsed_s: 60.0,
+            position: area.graph.segment(segment).unwrap().point_at(at_m).0,
+            at_m,
+            elevation_m: 50.0,
+            distance_m: 400.0,
+            speed_mps: 5.0,
+            power_w: 180.0,
+            cadence_rpm: 85.0,
+            grade_sent_pct: 0.0,
+            segment,
+            forward: false,
+            connected: true,
+        }
+    }
+
+    #[test]
+    fn an_interrupted_ride_carries_on_from_the_same_place() {
+        let area = demo_area().unwrap();
+        let last = sample(&area, 1, 60.0);
+        let start = rejoin(&area, &last).unwrap();
+        let mut engine = Engine::new(RideConfig::default(), area, start);
+        engine.carry_on_from(last.distance_m);
+        let snap = engine.step(0.05, 180.0, RideAction::Camera);
+        let [e, n] = last.position;
+        assert!((snap.position[0] - e).hypot(snap.position[1] - n) < 1.0);
+        assert!(snap.distance >= 400.0 && snap.distance < 401.0);
+        assert_eq!(engine.place().dir, Dir::Reverse);
+    }
+
+    #[test]
+    fn a_rebuilt_map_rejoins_the_nearest_road_or_says_no() {
+        let area = demo_area().unwrap();
+        // Segment numbers mean something else now, but the road is still there.
+        let mut last = sample(&area, 1, 60.0);
+        last.segment = 9_999;
+        let start = rejoin(&area, &last).unwrap();
+        let there = area.graph.segment(start.segment).unwrap();
+        let p = there.point_at(start.at_m).0;
+        assert!((p[0] - last.position[0]).hypot(p[1] - last.position[1]) < 1.0);
+
+        last.position[0] += 50_000.0;
+        assert!(rejoin(&area, &last).is_err());
+    }
+
+    #[test]
+    fn a_ride_that_never_moved_is_not_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let header = Header {
+            started_unix_ms: 1,
+            simulated: true,
+            demo: true,
+            trainer: "sim".into(),
+            mass_kg: 85.0,
+            feel_pct: 50.0,
+        };
+        let still = Recorder::start(RideLog::create(dir.path(), &header).unwrap());
+        assert_eq!(save_ride(still).unwrap(), None);
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+
+        let moved = Recorder::start(RideLog::create(dir.path(), &header).unwrap());
+        moved.push(sample(&demo_area().unwrap(), 1, 60.0));
+        assert_eq!(save_ride(moved).unwrap().unwrap().distance_m, 400.0);
+    }
 }

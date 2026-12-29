@@ -22,5 +22,9 @@ bincode.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
 ride-core.workspace = true
+ride-record.workspace = true
 ride-trainer.workspace = true
 ride-data.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

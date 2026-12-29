@@ -1,6 +1,23 @@
 import { describe, expect, it } from 'vitest'
 
-import { formatDistance, formatSpeed, mToKm, mpsToKmh } from './format'
+import { describeRide, formatDistance, formatSpeed, mToKm, mpsToKmh } from './format'
+
+describe('describeRide', () => {
+  it('sums a ride up in one line', () => {
+    const ride = {
+      file: '1.ride',
+      started_unix_ms: 1,
+      simulated: false,
+      demo: false,
+      trainer: 'KICKR CORE',
+      duration_s: 2465.9,
+      distance_m: 12340,
+      climbing_m: 119.6,
+      average_power_w: 181.7,
+    }
+    expect(describeRide(ride)).toBe('12.34 km in 41:05, 120 m climbed, 182 W average')
+  })
+})
 
 describe('mpsToKmh', () => {
   it('converts m/s to km/h rounded to one decimal', () => {

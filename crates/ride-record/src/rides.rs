@@ -1,0 +1,133 @@
+//! Rides on disk: what a crash left behind, and the figures for a ride.
+
+use std::path::{Path, PathBuf};
+
+use serde::Serialize;
+
+use crate::RecordError;
+use crate::log::{Ride, RideLog, ends_finished};
+
+/// The figures for one ride.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Summary {
+    /// File name within the rides folder; identifies the ride.
+    pub file: String,
+    pub started_unix_ms: i64,
+    pub simulated: bool,
+    pub demo: bool,
+    pub trainer: String,
+    pub duration_s: f64,
+    pub distance_m: f64,
+    pub climbing_m: f64,
+    pub average_power_w: f64,
+}
+
+impl Summary {
+    pub fn of(file: String, ride: &Ride) -> Self {
+        let n = ride.samples.len().max(1) as f64;
+        let last = ride.samples.last();
+        Self {
+            file,
+            started_unix_ms: ride.header.started_unix_ms,
+            simulated: ride.header.simulated,
+            demo: ride.header.demo,
+            trainer: ride.header.trainer.clone(),
+            duration_s: last.map_or(0.0, |s| s.elapsed_s),
+            distance_m: last.map_or(0.0, |s| s.distance_m),
+            climbing_m: ride
+                .samples
+                .windows(2)
+                .map(|w| (w[1].elevation_m - w[0].elevation_m).max(0.0))
+                .sum(),
+            average_power_w: ride.samples.iter().map(|s| s.power_w).sum::<f64>() / n,
+        }
+    }
+
+    pub fn read(path: &Path) -> Result<Self, RecordError> {
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        Ok(Self::of(name.into_owned(), &Ride::read(path)?))
+    }
+}
+
+/// Rides that never finished and that nobody is recording, newest first.
+/// Files that cannot be read are left alone, and so are rides with nothing
+/// in them.
+pub fn unfinished(dir: &Path) -> Vec<Summary> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut found: Vec<Summary> = entries
+        .filter_map(|e| Some(e.ok()?.path()))
+        .filter(|p| p.extension().is_some_and(|x| x == "ride"))
+        .filter(|p| matches!(ends_finished(p), Ok(false)))
+        .filter_map(|p| Summary::read(&p).ok())
+        .filter(|s| s.distance_m > 0.0)
+        .collect();
+    found.sort_by_key(|s| std::cmp::Reverse(s.started_unix_ms));
+    found
+}
+
+/// The path of an unfinished ride by its file name. Only names that
+/// [`unfinished`] lists are accepted, so a name can never leave the folder.
+pub fn find_unfinished(dir: &Path, file: &str) -> Result<PathBuf, RecordError> {
+    unfinished(dir)
+        .iter()
+        .find(|s| s.file == file)
+        .map(|s| dir.join(&s.file))
+        .ok_or(RecordError::NoSuchRide)
+}
+
+/// Keep an unfinished ride as it stands.
+pub fn save_unfinished(dir: &Path, file: &str) -> Result<Summary, RecordError> {
+    let (log, _) = RideLog::resume(&find_unfinished(dir, file)?)?;
+    Summary::read(&log.finish()?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::log::Header;
+    use crate::log::tests::{header, sample};
+
+    fn crashed(dir: &Path, started_unix_ms: i64, seconds: u32) {
+        let header = Header {
+            started_unix_ms,
+            ..header()
+        };
+        let mut log = RideLog::create(dir, &header).unwrap();
+        (1..=seconds).for_each(|i| log.append(&sample(i)).unwrap());
+    }
+
+    #[test]
+    fn summary_adds_up() {
+        let dir = tempfile::tempdir().unwrap();
+        crashed(dir.path(), 1, 101);
+        let s = &unfinished(dir.path())[0];
+        assert_eq!(s.duration_s, 101.0);
+        assert_eq!(s.distance_m, 505.0);
+        assert!((s.climbing_m - 10.0).abs() < 1e-6);
+        assert!((s.average_power_w - 200.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn lists_crashed_rides_newest_first_and_saves_them() {
+        let dir = tempfile::tempdir().unwrap();
+        crashed(dir.path(), 1, 10);
+        crashed(dir.path(), 2, 20);
+        crashed(dir.path(), 3, 0);
+        std::fs::write(dir.path().join("junk.ride"), b"not a ride").unwrap();
+        let names: Vec<_> = unfinished(dir.path()).into_iter().map(|s| s.file).collect();
+        assert_eq!(names, ["2.ride", "1.ride"]);
+
+        let saved = save_unfinished(dir.path(), "2.ride").unwrap();
+        assert_eq!(saved.duration_s, 20.0);
+        assert_eq!(unfinished(dir.path()).len(), 1);
+        assert!(save_unfinished(dir.path(), "2.ride").is_err());
+        assert!(find_unfinished(dir.path(), "../1.ride").is_err());
+    }
+
+    #[test]
+    fn no_folder_means_no_rides() {
+        assert!(unfinished(Path::new("does/not/exist")).is_empty());
+    }
+}

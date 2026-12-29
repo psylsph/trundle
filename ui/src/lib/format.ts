@@ -4,6 +4,8 @@
 // metres/second internally; the UI converts to km/h and km at the edges.
 // These helpers are the single place those conversions happen.
 
+import type { RideSummary } from './types'
+
 /** Metres per second to km/h, rounded to one decimal place. */
 export function mpsToKmh(mps: number): number {
   return Math.round(mps * 3.6 * 10) / 10
@@ -30,6 +32,14 @@ export function formatDuration(seconds: number): string {
   const m = Math.floor((s % 3600) / 60)
   const ss = String(s % 60).padStart(2, '0')
   return h > 0 ? `${h}:${String(m).padStart(2, '0')}:${ss}` : `${m}:${ss}`
+}
+
+/** One line about a ride, e.g. `"12.34 km in 41:05, 120 m climbed, 182 W average"`. */
+export function describeRide(r: RideSummary): string {
+  return (
+    `${formatDistance(r.distance_m)} in ${formatDuration(r.duration_s)}, ` +
+    `${Math.round(r.climbing_m)} m climbed, ${Math.round(r.average_power_w)} W average`
+  )
 }
 
 /** A compass bearing in words. */

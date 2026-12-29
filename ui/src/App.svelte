@@ -1,9 +1,10 @@
 <script lang="ts">
   // local-ride main window: start screen, first-run setup, ride.
-  import { appInfo, connect, disconnect, graphGeojson } from './lib/bridge'
+  import { appInfo, connect, disconnect, graphGeojson, saveUnfinished } from './lib/bridge'
+  import { describeRide } from './lib/format'
   import Ride from './lib/Ride.svelte'
   import Setup from './lib/Setup.svelte'
-  import type { AppInfo, Frame, TrainerInfo } from './lib/types'
+  import type { AppInfo, Frame, RideSummary, TrainerInfo } from './lib/types'
 
   let app = $state<AppInfo | null>(null)
   let settingUp = $state(false)
@@ -15,6 +16,8 @@
   let real = $state(localStorage.getItem('trainer') === 'kickr')
   let feel = $state(50)
   let err = $state<string | null>(null)
+  let saved = $state<RideSummary | null>(null)
+  const unfinished = $derived(app?.unfinished[0] ?? null)
 
   async function load() {
     try {
@@ -28,12 +31,13 @@
   }
   load()
 
-  async function ride(demo: boolean) {
+  async function ride(demo: boolean, resume: string | null = null) {
     busy = true
     err = null
+    saved = null
     try {
-      localStorage.setItem('trainer', real ? 'kickr' : 'sim')
-      const trainer = await connect(Number(seed) || 7, demo, real, feel, (f) => {
+      if (!resume) localStorage.setItem('trainer', real ? 'kickr' : 'sim')
+      const trainer = await connect(Number(seed) || 7, demo, real, feel, resume, (f) => {
         frame = f
       })
       geojson = await graphGeojson()
@@ -47,13 +51,27 @@
 
   async function finish() {
     try {
-      await disconnect()
+      saved = await disconnect()
+      app = await appInfo()
     } catch (e) {
       err = String(e)
     }
     frame = null
     info = null
     geojson = null
+  }
+
+  async function keep(file: string) {
+    busy = true
+    err = null
+    try {
+      saved = await saveUnfinished(file)
+      app = await appInfo()
+    } catch (e) {
+      err = String(e)
+    } finally {
+      busy = false
+    }
   }
 </script>
 
@@ -69,6 +87,25 @@
   {:else}
     <section class="start">
       <h1>local-ride</h1>
+      {#if saved}
+        <p class="note" data-testid="ride-saved">Ride saved: {describeRide(saved)}.</p>
+      {/if}
+      {#if unfinished}
+        <div class="note" data-testid="unfinished">
+          <p>
+            Your ride on {new Date(unfinished.started_unix_ms).toLocaleString('en-GB', {
+              dateStyle: 'medium',
+              timeStyle: 'short',
+            })} was cut short: {describeRide(unfinished)}.
+          </p>
+          <button class="ghost" onclick={() => ride(false, unfinished.file)} disabled={busy}>
+            Carry on ({unfinished.simulated ? 'simulated bike' : 'KICKR'})
+          </button>
+          <button class="ghost" onclick={() => keep(unfinished.file)} disabled={busy}>
+            Save it as it is
+          </button>
+        </div>
+      {/if}
       <button
         class="go"
         onclick={() => ride(false)}
@@ -160,6 +197,15 @@
   main :global(button:disabled) {
     opacity: 0.55;
     cursor: default;
+  }
+  .note {
+    background: #1d2630;
+    border-radius: 4px;
+    padding: 0.6rem 0.8rem;
+    margin: 0;
+  }
+  .note p {
+    margin: 0 0 0.5rem;
   }
   main :global(button.ghost) {
     background: #2a323b;
