@@ -11,4 +11,8 @@ if ! cmp -s ui/package-lock.json ui/node_modules/.run-lock; then
     cp ui/package-lock.json ui/node_modules/.run-lock
 fi
 cargo tauri build --no-bundle
+# WebKitGTK probes the session's accessibility bus; when it is not running
+# (common in minimal sessions) it prints dbind/a11y warnings. Trundle has no
+# accessibility hooks, so turn the ATK bridge off.
+export NO_AT_BRIDGE=1
 exec target/release/trundle "$@"
