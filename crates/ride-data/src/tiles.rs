@@ -1,4 +1,4 @@
-//! The 5 km tile grid over the British National Grid, plus prefetch decisions.
+//! The 5 km tile grid over the British National Grid.
 //!
 //! The build plan (§7) splits an area into tiles of about 5 km and requests
 //! whole tiles, never a radius centred exactly on home. Tiles are indexed by
@@ -14,10 +14,6 @@ use crate::coords::{self, CoordError};
 
 /// Tile edge length in metres (build plan §7: "tiles of about 5 km").
 pub const TILE_M: f64 = 5000.0;
-
-/// Background-prefetch trigger: when the rider is within this many metres of
-/// the loaded area's edge, the next tile loads (build plan §7).
-pub const PREFETCH_MARGIN_M: f64 = 2000.0;
 
 /// Axis-aligned bounding box in BNG metres (EPSG:27700).
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -152,24 +148,6 @@ impl TileId {
             ty: ty.parse().ok()?,
         })
     }
-
-    /// The eight surrounding tiles (including diagonals), nearest-first is not
-    /// implied — callers sort by distance when it matters.
-    pub fn neighbours(&self) -> Vec<TileId> {
-        let mut out = Vec::with_capacity(8);
-        for dx in [-1, 0, 1] {
-            for dy in [-1, 0, 1] {
-                if dx == 0 && dy == 0 {
-                    continue;
-                }
-                out.push(Self {
-                    tx: self.tx + dx,
-                    ty: self.ty + dy,
-                });
-            }
-        }
-        out
-    }
 }
 
 /// Every tile that intersects the circle of `radius_m` around `(e, n)`.
@@ -206,55 +184,6 @@ impl std::fmt::Display for TileId {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "t{}_{}", self.tx, self.ty)
     }
-}
-
-/// Distance from `(e, n)` to the edge of `bbox`: zero-depth to the nearest side
-/// when inside, true Euclidean distance to the rectangle when outside.
-fn distance_to_bbox(e: f64, n: f64, bbox: &Bbox) -> f64 {
-    if bbox.contains(e, n) {
-        (e - bbox.min_e)
-            .min(bbox.max_e - e)
-            .min((n - bbox.min_n).min(bbox.max_n - n))
-    } else {
-        let dx = (bbox.min_e - e).max(0.0).max(e - bbox.max_e);
-        let dy = (bbox.min_n - n).max(0.0).max(n - bbox.max_n);
-        dx.hypot(dy)
-    }
-}
-
-/// Is `(e, n)` within `margin_m` of the `bbox` boundary? Used to trigger the
-/// background prefetch (build plan §7: "when you come within 2 km of the edge").
-pub fn near_edge(e: f64, n: f64, bbox: &Bbox, margin_m: f64) -> bool {
-    distance_to_bbox(e, n, bbox) <= margin_m
-}
-
-/// Tiles to prefetch when the rider nears the area edge: the uncached
-/// neighbours of the rider's tile, nearest-first.
-///
-/// The area-based trigger (which tile counts as "the area") lands with the area
-/// concept in task 7/8; this is the self-contained target-set computation.
-pub fn tiles_to_prefetch(
-    e: f64,
-    n: f64,
-    cached: &std::collections::HashSet<TileId>,
-) -> Vec<TileId> {
-    let here = TileId::from_bng(e, n);
-    let mut out: Vec<TileId> = here
-        .neighbours()
-        .into_iter()
-        .filter(|t| !cached.contains(t))
-        .collect();
-    // Nearest-first by centre distance, so the tile the rider is actually
-    // heading towards loads before the diagonal ones.
-    let (ce, cn) = here.bbox().centre();
-    out.sort_by(|a, b| {
-        let (ae, an) = a.bbox().centre();
-        let (be, bn) = b.bbox().centre();
-        ((ae - ce).hypot(an - cn))
-            .partial_cmp(&((be - ce).hypot(bn - cn)))
-            .unwrap_or(std::cmp::Ordering::Equal)
-    });
-    out
 }
 
 #[cfg(test)]
@@ -308,44 +237,6 @@ mod tests {
         assert_eq!(tiles.len(), 4, "a 1 m overflow into the next column");
         assert!(tiles.contains(&TileId::new(64, 100)));
         assert!(tiles.contains(&TileId::new(65, 100)));
-    }
-
-    #[test]
-    fn near_edge_triggers_within_the_margin_only() {
-        let bb = Bbox::new(320_000.0, 500_000.0, 325_000.0, 505_000.0);
-        // A 5 km tile with a 2 km margin leaves only a central 1 km square that
-        // is "not near" — every other point is within 2 km of some edge.
-        assert!(!near_edge(322_500.0, 502_500.0, &bb, 2_000.0)); // centre
-        assert!(!near_edge(322_400.0, 502_400.0, &bb, 2_000.0)); // still central
-        // 1 km from the west edge: near.
-        assert!(near_edge(321_000.0, 502_500.0, &bb, 2_000.0));
-        // Exactly 2 km from the west edge: near (the margin is inclusive).
-        assert!(near_edge(322_000.0, 502_500.0, &bb, 2_000.0));
-        // Outside but within the margin: near.
-        assert!(near_edge(319_000.0, 502_500.0, &bb, 2_000.0));
-        // Far outside: not near.
-        assert!(!near_edge(310_000.0, 502_500.0, &bb, 2_000.0));
-    }
-
-    #[test]
-    fn prefetch_skips_cached_and_sorts_nearest_first() {
-        let cached: std::collections::HashSet<TileId> = [
-            TileId::new(63, 100),
-            TileId::new(65, 100),
-            TileId::new(64, 101),
-        ]
-        .into_iter()
-        .collect();
-        // Rider in tile (64,100), heading north: the uncached neighbour to the
-        // north should come first.
-        let want = tiles_to_prefetch(322_500.0, 502_500.0, &cached);
-        assert_eq!(want.first(), Some(&TileId::new(64, 99)));
-        // Every returned tile is uncached.
-        for t in &want {
-            assert!(!cached.contains(t), "prefetched a cached tile {t:?}");
-        }
-        // Diagonals are included.
-        assert!(want.contains(&TileId::new(63, 99)));
     }
 
     #[test]

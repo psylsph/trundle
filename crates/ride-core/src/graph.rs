@@ -485,5 +485,11 @@ mod tests {
         let one_way = g.locate([50.0, 40.0], -north, 5.0).unwrap();
         assert_eq!((one_way.0, one_way.1), (1, Dir::Forward));
         assert_eq!(g.locate([500.0, 0.0], east, 5.0), None);
+
+        // Everything within reach and nothing beyond it, across grid cells.
+        assert_eq!(g.within([45.0, 3.0], 4.0), [(0, 45.0, 3.0)]);
+        assert_eq!(g.within([45.0, 3.0], 5.0).len(), 2);
+        assert_eq!(g.within([45.0, 3.0], 2.0), []);
+        assert_eq!(g.within([-250.0, 0.0], 251.0), [(0, 0.0, 250.0)]);
     }
 }

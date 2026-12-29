@@ -1,7 +1,6 @@
 <script lang="ts">
   // The ride screen (build plan §9): map, the three big figures, elevation
   // ahead, junction choices, keyboard map and debug panel.
-  import { onMount } from 'svelte'
   import { convertFileSrc } from '@tauri-apps/api/core'
   import { demTiles, fetchMessages, fetchStrapEvents, overlays, rideCommand, teleportAt } from './bridge'
   import DebugPanel from './DebugPanel.svelte'
@@ -19,13 +18,15 @@
     info: TrainerInfo
     geojson: unknown
     onFinish: () => void
+    /** The map now reaches further: fetch it again. */
+    onMapGrown: () => void
     /** The GPX route being followed. */
     route?: RoutePreview | null
     /** Seconds of power to average on screen; 0 is off. */
     powerWindow: number
   }
 
-  let { frame, info, geojson, onFinish, route = null, powerWindow }: Props = $props()
+  let { frame, info, geojson, onFinish, onMapGrown, route = null, powerWindow }: Props = $props()
 
   let watts = $state(0)
   let average = $derived(rollingAverage(powerWindow))
@@ -43,9 +44,11 @@
   let progress = $derived(frame?.snap.route ?? null)
   let grade = $derived(frame?.snap.gradient_ahead ?? 0)
 
-  // Terrain and 3D overlays (§8 Stage B), fetched once; without them the
-  // map simply stays flat.
-  onMount(() => {
+  // Terrain and 3D overlays (§8 Stage B), fetched at the start and whenever the
+  // map grows; without them it simply stays flat.
+  let version = $derived(frame?.map_version ?? 0)
+  $effect(() => {
+    if (version) onMapGrown()
     demTiles()
       .then((d) => {
         dem = { url: convertFileSrc(d.tiles_dir), maxZoom: d.max_zoom }
@@ -193,7 +196,9 @@
 {/if}
 {#if frame?.end_of_map}
   <div class="banner" data-testid="end-of-map">
-    The road ahead leaves the downloaded map.
+    {frame.map_loading
+      ? 'The road ahead is still downloading.'
+      : 'The road ahead leaves the downloaded map.'}
     <button onclick={() => send({ kind: 'uturn' })}>U-Turn (U)</button>
   </div>
 {/if}

@@ -89,6 +89,10 @@ export interface Frame {
   elapsed_s: number
   /** [lon, lat] where the road ahead leaves the map, if it does. */
   end_of_map: [number, number] | null
+  /** More map is on its way. */
+  map_loading: boolean
+  /** Goes up when the map has grown and should be drawn again. */
+  map_version: number
   debug: DebugInfo
   tel: Telemetry
   trainer_problem: string | null

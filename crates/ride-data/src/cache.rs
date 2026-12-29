@@ -19,7 +19,6 @@
 //! The SQLite connection is wrapped in a mutex so `CachedSource` stays `Sync`
 //! (the [`Source`] trait requires it). Locks are never held across an await.
 
-use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -27,7 +26,7 @@ use async_trait::async_trait;
 use rusqlite::{Connection, params};
 
 use crate::source::{DataError, ElevationRaster, RoadWay, Source};
-use crate::tiles::{Bbox, PREFETCH_MARGIN_M, TileId, near_edge, tiles_to_prefetch};
+use crate::tiles::{Bbox, TileId};
 
 /// One row of the DTM catalogue.
 #[derive(Debug, Clone, PartialEq)]
@@ -284,35 +283,6 @@ impl<S: Source> CachedSource<S> {
         self.cache.put_dtm(&raster, self.inner.name())?;
         Ok(raster)
     }
-
-    /// Background prefetch (build plan §7): when the rider at `(e, n)` is
-    /// within [`PREFETCH_MARGIN_M`] of the `area_bbox` edge, fetch the roads
-    /// for the uncached neighbouring tiles, nearest first. Returns the tiles
-    /// actually fetched. A tile the source has no roads for is skipped, not an
-    /// error.
-    pub async fn prefetch_roads_near(
-        &self,
-        e: f64,
-        n: f64,
-        area_bbox: &Bbox,
-        cached: &HashSet<TileId>,
-    ) -> Result<Vec<TileId>, DataError> {
-        if !near_edge(e, n, area_bbox, PREFETCH_MARGIN_M) {
-            return Ok(Vec::new());
-        }
-        let mut fetched = Vec::new();
-        for tile in tiles_to_prefetch(e, n, cached) {
-            match self.inner.roads(&tile.bbox()).await {
-                Ok(ways) => {
-                    self.cache.put_roads(tile, &ways)?;
-                    fetched.push(tile);
-                }
-                Err(DataError::NoData { .. }) => continue,
-                Err(e) => return Err(e),
-            }
-        }
-        Ok(fetched)
-    }
 }
 
 #[async_trait]
@@ -501,43 +471,6 @@ mod tests {
         // And the fresh data is now cached.
         let _ = src.roads(&bbox).await.unwrap();
         assert_eq!(src.inner().roads_calls.load(Ordering::SeqCst), 2);
-    }
-
-    #[tokio::test]
-    async fn prefetch_only_fires_near_the_edge_and_skips_cached() {
-        let dir = tempfile::tempdir().unwrap();
-        let cache = AreaCache::open(dir.path()).unwrap();
-        let src = CachedSource::new(CountingSource::new(), cache);
-
-        // Area = one tile (64,100). Rider deep inside: no prefetch.
-        let area = TileId::new(64, 100).bbox();
-        let cached: HashSet<TileId> = [TileId::new(64, 100)].into_iter().collect();
-        let got = src
-            .prefetch_roads_near(322_500.0, 502_500.0, &area, &cached)
-            .await
-            .unwrap();
-        assert!(got.is_empty(), "deep inside should not prefetch");
-        assert_eq!(src.inner().roads_calls.load(Ordering::SeqCst), 0);
-
-        // Rider 1 km from the west edge (inside the 2 km margin): prefetch the
-        // uncached neighbours, nearest first.
-        let got = src
-            .prefetch_roads_near(321_000.0, 502_500.0, &area, &cached)
-            .await
-            .unwrap();
-        assert!(!got.is_empty());
-        assert_eq!(
-            got[0],
-            TileId::new(63, 100),
-            "nearest uncached neighbour first"
-        );
-        // Each fetched tile is now cached, so a second pass refetches nothing.
-        let cached2: HashSet<TileId> = got.iter().copied().collect();
-        let again = src
-            .prefetch_roads_near(321_000.0, 502_500.0, &area, &cached2)
-            .await
-            .unwrap();
-        assert!(again.is_empty());
     }
 
     #[tokio::test]

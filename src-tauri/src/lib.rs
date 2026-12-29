@@ -11,7 +11,7 @@ mod routes;
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use tauri::ipc::Channel;
@@ -27,6 +27,7 @@ use ride_data::coords::{bng_to_wgs84, wgs84_to_bng};
 use ride_data::geocode::{Geocoder, Place};
 use ride_data::live::LiveSource;
 use ride_data::loader::{self, Coverage, Progress, Snap, compass};
+use ride_data::overpass::merge_overlays;
 use ride_data::store::{HomeChoice, Setup, SetupDraft, Store};
 use ride_data::tiles::Bbox;
 use ride_record::fit;
@@ -65,6 +66,10 @@ const EDGE_MARGIN_M: f64 = 60.0;
 /// An interrupted ride may be picked up on a road this close to where it
 /// stopped, if the map has been rebuilt since.
 const REJOIN_M: f64 = 50.0;
+/// How close the same road on the same ground must be after a rebuild.
+const SAME_PLACE_M: f64 = 5.0;
+/// Wait before asking for more map again after a failure.
+const GROW_RETRY: Duration = Duration::from_secs(60);
 /// Rides shorter than this never got going and are not kept.
 const MIN_RIDE_M: f64 = 1.0;
 /// Left off each end of an export on request, to hide home (build plan §10).
@@ -86,6 +91,10 @@ pub struct Frame {
     /// `[lon, lat]` of the edge of the map, when the road ahead runs out
     /// there.
     pub end_of_map: Option<[f64; 2]>,
+    /// More map is on its way.
+    pub map_loading: bool,
+    /// Goes up when the map has grown and should be drawn again.
+    pub map_version: u32,
     pub debug: DebugInfo,
     pub tel: ride_trainer::sim::Telemetry,
     /// What the rider should do about the trainer, if anything.
@@ -225,6 +234,11 @@ struct Session {
     route: Option<(Vec<[f64; 2]>, routes::RoutePreview)>,
     /// `None` on the demo village, which has no edge.
     coverage: Option<Coverage>,
+    map_version: u32,
+    /// The download of more map, near the edge of this one.
+    growing: Option<tauri::async_runtime::JoinHandle<()>>,
+    /// Not before this, after a failure.
+    grow_after: Instant,
     /// Desired direct power while the sim is in DirectPower mode (§5).
     direct_w: f64,
     time_scale_idx: usize,
@@ -237,6 +251,102 @@ struct Session {
     last_grade: Option<f64>,
     /// Earliest time to ask for control again after a refusal.
     retry_control_s: f64,
+}
+
+impl Session {
+    fn map_loading(&self) -> bool {
+        self.growing
+            .as_ref()
+            .is_some_and(|task| !task.inner().is_finished())
+    }
+
+    /// Near the edge of the map, start fetching what lies beyond.
+    fn grow_if_near_edge(&mut self, state: &AppState, [e, n]: [f64; 2]) {
+        if self.map_loading() || Instant::now() < self.grow_after {
+            return;
+        }
+        let Some(wanted) = self.coverage.as_ref().and_then(|c| c.grown(e, n)) else {
+            return;
+        };
+        let track = self.route.as_ref().map(|r| r.0.clone());
+        let state = state.clone();
+        self.growing = Some(tauri::async_runtime::spawn(async move {
+            let result = grow_map(&state, wanted, track).await;
+            if let Some(s) = state.session.lock().await.as_mut() {
+                s.recorder.note(Note {
+                    elapsed_s: s.elapsed_s,
+                    text: match result {
+                        Ok(()) => "map: more loaded".into(),
+                        Err(e) => format!("map: no more loaded: {e}"),
+                    },
+                });
+                s.grow_after = Instant::now() + GROW_RETRY;
+            }
+        }));
+    }
+}
+
+/// Fetch the ground missing from `wanted`, rebuild the map with it, and lay
+/// that under the ride in progress. Ending the ride cancels this.
+async fn grow_map(
+    state: &AppState,
+    wanted: Coverage,
+    track: Option<Vec<[f64; 2]>>,
+) -> Result<(), String> {
+    let _one_at_a_time = state.preparing.lock().await;
+    let cache = AreaCache::open(state.data_dir.join("areas")).map_err(|e| e.to_string())?;
+    let source = CachedSource::new(LiveSource::new().map_err(|e| e.to_string())?, cache);
+    let fetched = loader::fetch(&source, wanted, false, |_| {})
+        .await
+        .map_err(|e| e.to_string())?;
+    let home = state.store.setup().map_err(|e| e.to_string())?;
+    let (area, coverage, route) = tauri::async_runtime::spawn_blocking(move || {
+        let (mut area, coverage) =
+            loader::build(fetched, &Default::default()).map_err(|e| e.to_string())?;
+        if let Some(Setup { home: h, .. }) = home {
+            loader::place_home(&mut area, h.lat, h.lon, h.bearing_deg)
+                .map_err(|e| e.to_string())?;
+        }
+        let route = track
+            .map(|track| routes::fit(&area, &track).map(|(m, preview)| (m, track, preview)))
+            .transpose()?;
+        Ok::<_, String>((area, coverage, route))
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+
+    // A turn already picked is a place in the old map: let it be taken first.
+    let mut session = loop {
+        let guard = state.session.lock().await;
+        match guard.as_ref() {
+            None => return Ok(()),
+            Some(s) if !s.engine.mid_turn() => break guard,
+            Some(_) => {}
+        }
+        drop(guard);
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    };
+    let Some(s) = session.as_mut() else {
+        return Ok(());
+    };
+    let (position, heading) = s.engine.pose();
+    let (segment, dir, at_m) = area
+        .graph
+        .locate(position, heading, SAME_PLACE_M)
+        .ok_or("the road here is not on the new map")?;
+    let gone_m = s.engine.route_status().map_or(0.0, |r| r.gone_m);
+    let follow = route
+        .as_ref()
+        .map(|(m, ..)| Route::resume(m, &area.graph, (segment, dir), at_m, gone_m));
+    // While the ride is held still, and before the screens ask for it.
+    loader::save(&state.area_dir(), &area, &coverage).map_err(|e| e.to_string())?;
+    let at = Start { segment, dir, at_m };
+    s.engine.change_area(area.clone(), at, follow);
+    s.route = route.map(|(_, track, preview)| (track, preview));
+    s.area = area;
+    s.coverage = Some(coverage);
+    s.map_version += 1;
+    Ok(())
 }
 
 /// Shared shell state; cheap to clone (all `Arc`s), so the ride loop and the
@@ -252,6 +362,8 @@ pub struct AppState {
     pending: Arc<Mutex<Option<(AreaPack, Coverage)>>>,
     /// Held for the length of a download, so two cannot run at once.
     preparing: Arc<AsyncMutex<()>>,
+    /// The same, for buildings and woods.
+    decorating: Arc<AsyncMutex<()>>,
     store: Arc<Store>,
     geocoder: Arc<Geocoder>,
     data_dir: PathBuf,
@@ -268,6 +380,7 @@ impl AppState {
             strap_events: Arc::default(),
             pending: Arc::default(),
             preparing: Arc::default(),
+            decorating: Arc::default(),
             store: Arc::new(store),
             geocoder: Arc::default(),
             data_dir,
@@ -457,6 +570,7 @@ async fn run_loop(state: AppState) {
                 if let Some(route) = &snap.route {
                     s.recorder.route_m(route.gone_m);
                 }
+                s.grow_if_near_edge(&state, snap.position);
             }
             let frame = Frame {
                 position_wgs84: lonlat(snap.position),
@@ -464,6 +578,8 @@ async fn run_loop(state: AppState) {
                 ahead: s.engine.profile_ahead(AHEAD_M, AHEAD_STEP_M),
                 elapsed_s: s.elapsed_s,
                 end_of_map: end_of_map(s, &snap),
+                map_loading: s.map_loading(),
+                map_version: s.map_version,
                 snap,
                 debug,
                 tel,
@@ -806,45 +922,75 @@ async fn prepare_area(
             .map_err(|e| e.to_string())?
             .map_err(|e| e.to_string())?;
     let geojson = geojson_of(&pack);
-    // Buildings and woodland for the 3D map (§8 Stage B). Best effort: a
-    // failed overlay query just leaves the 3D view without them.
-    if let Some(overlays) = fetch_overlays(area_bbox(&pack)).await {
-        let dir = state.area_dir();
-        let _ = std::fs::create_dir_all(&dir);
-        let _ = std::fs::write(dir.join("buildings.geojson"), overlays.to_string());
+    if refresh {
+        let _ = std::fs::remove_file(state.area_dir().join(OVERLAYS_FOR));
     }
     *state.pending.lock().unwrap() = Some((pack, coverage));
     Ok(geojson)
 }
 
-/// Best-effort buildings and woodland for the area's bounding box.
-async fn fetch_overlays(bbox: Option<Bbox>) -> Option<serde_json::Value> {
-    let box_ = bbox?.to_wgs84_latlon().ok()?;
+/// Beside `buildings.geojson`: the ground it was fetched for. Older versions
+/// wrote just "2" there, for the whole of the map they had.
+const OVERLAYS_FOR: &str = "overlays_v2";
+
+/// Buildings, woods, water and fields for the 3D map (§8 Stage B), fetching
+/// what the saved file lacks. Best effort: without a network this is what
+/// there is.
+async fn area_overlays(state: &AppState) -> Result<serde_json::Value, String> {
+    let _one_at_a_time = state.decorating.lock().await;
+    let dir = state.area_dir();
+    let (_, coverage) = loader::load(&dir).map_err(|e| e.to_string())?;
+    let (file, fetched_for) = (dir.join("buildings.geojson"), dir.join(OVERLAYS_FOR));
+    let saved = std::fs::read_to_string(&file)
+        .ok()
+        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok());
+    let had = match std::fs::read_to_string(&fetched_for) {
+        Ok(text) if text.trim() == "2" => coverage.clone(),
+        Ok(text) => serde_json::from_str(&text).unwrap_or_default(),
+        Err(_) => Coverage::default(),
+    };
+    // Another place altogether: start again.
+    let kept = saved
+        .clone()
+        .filter(|_| had.new_since(&coverage).is_none() && !had.blocks.is_empty());
+    let missing = coverage.new_since(&if kept.is_some() {
+        had
+    } else {
+        Coverage::default()
+    });
+    let all = match missing {
+        None => kept,
+        Some(bbox) => match (kept, fetch_overlays(bbox).await) {
+            (Some(mut all), Some(more)) => {
+                merge_overlays(&mut all, more);
+                Some(all)
+            }
+            (None, Some(new)) => Some(new),
+            (_, None) => return saved.ok_or("no buildings saved yet".into()),
+        },
+    }
+    .ok_or("no buildings saved yet")?;
+    let ground = serde_json::to_string(&coverage).map_err(|e| e.to_string())?;
+    if missing.is_some() {
+        let new = dir.join("buildings.geojson.new");
+        std::fs::write(&new, all.to_string()).map_err(|e| e.to_string())?;
+        std::fs::rename(new, file).map_err(|e| e.to_string())?;
+    }
+    std::fs::write(fetched_for, ground).map_err(|e| e.to_string())?;
+    Ok(all)
+}
+
+async fn fetch_overlays(bbox: Bbox) -> Option<serde_json::Value> {
+    let box_ = bbox.to_wgs84_latlon().ok()?;
     let src = ride_data::overpass::OverpassSource::new().ok()?;
     src.overlays(box_).await.ok()
 }
 
-/// Buildings, woodland, water and landuse for the pitched map.
-/// Self-healing: a cache from before the current query (no `overlays_v2`
-/// marker) is refreshed from Overpass, best effort — offline just serves
-/// what is on disk.
 #[tauri::command]
 async fn overlays(state: State<'_, AppState>) -> Result<serde_json::Value, String> {
-    let dir = state.area_dir();
-    let p = dir.join("buildings.geojson");
-    if !(p.exists() && dir.join("overlays_v2").exists())
-        && let Ok((pack, _)) = state.current_area().await
-        && let Some(overlays) = fetch_overlays(area_bbox(&pack)).await
-    {
-        let _ = std::fs::write(&p, overlays.to_string());
-        let _ = std::fs::write(dir.join("overlays_v2"), "2");
-        return Ok(overlays);
-    }
-    let text = std::fs::read_to_string(&p).map_err(|e| e.to_string())?;
-    serde_json::from_str(&text).map_err(|e| e.to_string())
+    area_overlays(&state).await
 }
 
-/// The road nearest a click, for confirming home.
 #[tauri::command]
 async fn snap_road(lon: f64, lat: f64, state: State<'_, AppState>) -> Result<Snap, String> {
     let (pack, _) = state.current_area().await?;
@@ -864,32 +1010,9 @@ fn check_mass(mass_kg: f64) -> Result<(), String> {
 async fn save_mass(mass_kg: f64, state: State<'_, AppState>) -> Result<(), String> {
     check_mass(mass_kg)?;
     state.store.save_mass(mass_kg).map_err(|e| e.to_string())?;
-    backfill_overlays(&state).await;
     Ok(())
 }
 
-/// Buildings and woodland for the 3D map, fetched if the setup that saved
-/// the area predates the overlay query. Best effort: failure just leaves the
-/// 3D view without them.
-async fn backfill_overlays(state: &AppState) {
-    let dir = state.area_dir();
-    let p = dir.join("buildings.geojson");
-    // The marker says the file was fetched with the current query (water,
-    // parks and farmland were added later); without it, refresh once.
-    let marker = dir.join("overlays_v2");
-    if p.exists() && marker.exists() {
-        return;
-    }
-    let Ok((pack, _)) = state.current_area().await else {
-        return;
-    };
-    if let Some(overlays) = fetch_overlays(area_bbox(&pack)).await {
-        let _ = std::fs::write(p, overlays.to_string());
-        let _ = std::fs::write(marker, "2");
-    }
-}
-
-/// Confirm home: anchor it on the area, save both, ready to ride offline.
 #[tauri::command]
 async fn save_setup(setup: Setup, state: State<'_, AppState>) -> Result<(), String> {
     check_mass(setup.mass_kg)?;
@@ -902,8 +1025,10 @@ async fn save_setup(setup: Setup, state: State<'_, AppState>) -> Result<(), Stri
     loader::place_home(&mut pack, lat, lon, bearing_deg).map_err(|e| e.to_string())?;
     loader::save(&state.area_dir(), &pack, &coverage).map_err(|e| e.to_string())?;
     state.store.save_setup(&setup).map_err(|e| e.to_string())?;
-    backfill_overlays(&state).await;
     *state.pending.lock().unwrap() = None;
+    // Fetched now, while there is a network, rather than at the first ride.
+    let state = state.inner().clone();
+    tauri::async_runtime::spawn(async move { area_overlays(&state).await });
     Ok(())
 }
 
@@ -998,7 +1123,10 @@ async fn connect(
                     dir,
                     at_m: m.start_at_m,
                 };
-                (Some((Route::new(&m), track, preview)), Some(name))
+                (
+                    Some((Route::new(&m, &area.graph), track, preview)),
+                    Some(name),
+                )
             }
             None => (None, None),
         },
@@ -1063,6 +1191,9 @@ async fn connect(
         area,
         route,
         coverage,
+        map_version: 0,
+        growing: None,
+        grow_after: Instant::now(),
         direct_w: 180.0,
         time_scale_idx: 0,
         coasting: false,
@@ -1200,6 +1331,9 @@ async fn end_session(state: &AppState) -> Result<Option<Summary>, String> {
     let Some(session) = state.session.lock().await.take() else {
         return Ok(None);
     };
+    if let Some(task) = &session.growing {
+        task.abort();
+    }
     let released = let_go(session.bike).await;
     if let Heart::Strap(monitor) = session.heart {
         monitor.stop().await;
@@ -1317,6 +1451,15 @@ async fn dem_tiles(state: State<'_, AppState>) -> Result<DemInfo, String> {
             max_zoom,
             tiles: rendered,
         });
+    }
+    // Terrain drawn for maps this one has since outgrown.
+    for old in std::fs::read_dir(state.data_dir.join("dem"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.path() != dir)
+    {
+        let _ = std::fs::remove_dir_all(old.path());
     }
     let tiles = std::fs::read_to_string(&done)
         .map_err(|e| e.to_string())?

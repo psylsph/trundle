@@ -106,6 +106,16 @@ pub struct Start {
     pub at_m: f64,
 }
 
+/// Somewhere on the road ahead.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PlaceAhead {
+    pub position: [f64; 2],
+    /// Radians, CCW from east, along travel direction.
+    pub heading: f64,
+    /// Signed along travel direction, %.
+    pub grade_pct: f64,
+}
+
 /// One frame for the UI (§4.1).
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Snapshot {
@@ -270,6 +280,17 @@ impl Engine {
         }
     }
 
+    /// Position (BNG metres) and heading (radians).
+    pub fn pose(&self) -> ([f64; 2], f64) {
+        let snap = self.snapshot(None);
+        (snap.position, snap.heading)
+    }
+
+    pub fn route_status(&self) -> Option<RouteStatus> {
+        let route = self.route.as_ref()?;
+        Some(route.status(&self.area.graph, self.at_m))
+    }
+
     /// Carry on counting distance from an earlier, interrupted ride.
     pub fn carry_on_from(&mut self, distance_m: f64) {
         self.distance = distance_m;
@@ -325,6 +346,25 @@ impl Engine {
     /// (build plan §8).
     pub fn set_route(&mut self, route: Route) {
         self.route = Some(route);
+    }
+
+    /// Carry on over a rebuilt map from `at`, the same place on it. Turns
+    /// picked and not yet taken are lost: wait until [`Self::mid_turn`] is
+    /// false.
+    pub fn change_area(&mut self, area: AreaPack, at: Start, route: Option<Route>) {
+        self.area = area;
+        self.seg = at.segment;
+        self.dir = at.dir;
+        self.at_m = at.at_m;
+        self.route = route;
+        self.chosen = None;
+        self.ring_exit = None;
+        self.then = None;
+    }
+
+    /// The rider has picked a turn, or is part-way through one.
+    pub fn mid_turn(&self) -> bool {
+        self.chosen.is_some() || self.ring_exit.is_some() || self.then.is_some()
     }
 
     /// One fixed step. `dt` is already time-scaled by the caller (§4.2).
@@ -556,17 +596,43 @@ impl Engine {
     /// Elevation ahead along the path the rider will take if nothing changes:
     /// `[distance_m, elevation_m]` every `step_m` out to `horizon_m`.
     pub fn profile_ahead(&self, horizon_m: f64, step_m: f64) -> Vec<[f64; 2]> {
+        self.path_ahead(horizon_m, step_m.max(1.0))
+            .into_iter()
+            .map_while(|(d, at)| Some([d, self.area.elev_at(at.segment, at.at_m)?]))
+            .collect()
+    }
+
+    /// The road `ahead_m` along that same path.
+    pub fn place_ahead(&self, ahead_m: f64) -> Option<PlaceAhead> {
+        let (_, at) = self.path_ahead(ahead_m, ahead_m.max(0.01)).pop()?;
+        let (position, h) = self.area.graph.segment(at.segment)?.point_at(at.at_m);
+        Some(PlaceAhead {
+            position,
+            heading: match at.dir {
+                Dir::Forward => h,
+                Dir::Reverse => h + std::f64::consts::PI,
+            },
+            grade_pct: self.area.grade_pct_along(at.segment, at.dir, at.at_m),
+        })
+    }
+
+    /// Points every `step_m` along the path the rider will take if nothing
+    /// changes, out to `horizon_m`.
+    fn path_ahead(&self, horizon_m: f64, step_m: f64) -> Vec<(f64, Start)> {
         let mut out = Vec::new();
         let (mut seg, mut dir, mut at) = (self.seg, self.dir, self.at_m);
         let mut chosen = self.chosen;
         let mut then = self.then;
         let mut d = 0.0;
-        let step_m = step_m.max(1.0);
         while d <= horizon_m {
-            let Some(elev) = self.area.elev_at(seg, at) else {
-                break;
-            };
-            out.push([d, elev]);
+            out.push((
+                d,
+                Start {
+                    segment: seg,
+                    dir,
+                    at_m: at,
+                },
+            ));
             d += step_m;
             let mut move_m = step_m;
             for _ in 0..64 {
@@ -652,6 +718,9 @@ impl Engine {
             .as_ref()
             .is_some_and(|r| r.turns_here(&self.area.graph, (self.seg, self.dir), self.at_m));
         if turns {
+            // One long step can pass the turn and the end of the road at once.
+            let len = self.area.graph.segment(self.seg).map(|s| s.length_m());
+            self.at_m = self.at_m.clamp(0.0, len.unwrap_or(0.0));
             self.dir = self.dir.flipped();
             self.chosen = None;
             self.ring_exit = None;
@@ -750,10 +819,7 @@ impl Engine {
             distance: self.distance,
             junction,
             trainer: self.trainer.clone(),
-            route: self
-                .route
-                .as_ref()
-                .map(|r| r.status(&self.area.graph, self.at_m)),
+            route: self.route_status(),
         }
     }
 }
@@ -983,15 +1049,70 @@ mod tests {
         assert!(e.at_m >= 10.0 && e.at_m < 11.0, "teleported then rode on");
     }
 
-    #[test]
-    fn a_route_takes_its_turns_and_the_rider_can_leave_it() {
-        let route = Route::new(&Matched {
-            legs: vec![(0, Dir::Forward), (3, Dir::Forward)],
+    /// A route over whole `legs`, bar the first and last 50 m.
+    fn follow(area: &AreaPack, legs: Vec<(SegmentId, Dir)>) -> Route {
+        let end = area.graph.segment(legs[legs.len() - 1].0).unwrap();
+        let path = Matched {
+            legs,
             start_at_m: 50.0,
-            end_at_m: 50.0,
+            end_at_m: end.length_m() - 50.0,
             matched: 1.0,
             turns: Vec::new(),
-        });
+        };
+        Route::new(&path, &area.graph)
+    }
+
+    #[test]
+    fn a_route_takes_its_exit_from_a_roundabout() {
+        // Third exit, where straight over is the default.
+        let ring_legs = [0, 1, 2, 3, 7].map(|s| (s, Dir::Forward)).to_vec();
+        let mut e = engine(ring(), 0, 50.0);
+        e.set_route(follow(&ring(), ring_legs));
+        let snap = e.step(0.05, 200.0, RideAction::Camera);
+        assert_eq!(snap.junction.unwrap().chosen, Some(2));
+        while e.seg != 7 {
+            assert!([0, 1, 2, 3].contains(&e.seg), "took road {}", e.seg);
+            let snap = e.step(0.05, 200.0, RideAction::Camera);
+            assert!(snap.route.unwrap().on_route);
+        }
+    }
+
+    #[test]
+    fn a_route_takes_both_turns_of_a_staggered_crossroads() {
+        let area = staggered();
+        let way = |from: u32, to: u32| {
+            (0..area.graph.segment_count() as u32)
+                .find_map(|id| {
+                    let s = area.graph.segment(id)?;
+                    if (s.from, s.to) == (from, to) {
+                        return Some((id, Dir::Forward));
+                    }
+                    ((s.to, s.from) == (from, to)).then_some((id, Dir::Reverse))
+                })
+                .unwrap()
+        };
+        for legs in [
+            vec![way(0, 1), way(1, 2), way(2, 5)],
+            vec![way(0, 1), way(1, 2), way(2, 3)],
+            vec![way(0, 1), way(1, 4)],
+        ] {
+            let mut e = engine(area.clone(), 0, 50.0);
+            e.set_route(follow(&area, legs.clone()));
+            let last = legs[legs.len() - 1];
+            for _ in 0..4000 {
+                let snap = e.step(0.05, 200.0, RideAction::Camera);
+                assert!(snap.route.unwrap().on_route, "{legs:?}");
+                if (e.seg, e.dir) == last {
+                    break;
+                }
+            }
+            assert_eq!((e.seg, e.dir), last);
+        }
+    }
+
+    #[test]
+    fn a_route_takes_its_turns_and_the_rider_can_leave_it() {
+        let route = follow(&t_area(), vec![(0, Dir::Forward), (3, Dir::Forward)]);
         let mut e = engine(t_area(), 0, 50.0);
         e.set_route(route.clone());
         for _ in 0..400 {

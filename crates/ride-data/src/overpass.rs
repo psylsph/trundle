@@ -113,6 +113,20 @@ fn building_height(tags: &std::collections::BTreeMap<String, String>) -> f64 {
     8.0
 }
 
+/// Add the features of `more` that `all` does not already hold: something on
+/// the edge of two downloads comes with both.
+pub fn merge_overlays(all: &mut serde_json::Value, more: serde_json::Value) {
+    let mut more = more;
+    let (Some(all), Some(more)) = (
+        all["features"].as_array_mut(),
+        more["features"].as_array_mut(),
+    ) else {
+        return;
+    };
+    let had: std::collections::HashSet<String> = all.iter().map(|f| f.to_string()).collect();
+    all.extend(more.drain(..).filter(|f| !had.contains(&f.to_string())));
+}
+
 /// Parse the overlay query into a WGS84 GeoJSON FeatureCollection: one
 /// Polygon per building (with `height_m`) or woodland (`kind: wood`).
 pub fn parse_overlays(json: &str) -> Result<serde_json::Value, DataError> {
@@ -317,6 +331,11 @@ mod tests {
         assert_eq!(f[0]["properties"]["height_m"], 6.0);
         let ring = f[0]["geometry"]["coordinates"][0].as_array().unwrap();
         assert_eq!(ring.len(), 5, "the open way is closed into a ring");
+
+        // Two downloads side by side: what is in both is kept once.
+        let mut all = serde_json::json!({ "features": [f[0]] });
+        merge_overlays(&mut all, v.clone());
+        assert_eq!(all["features"], v["features"]);
     }
 
     #[test]

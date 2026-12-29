@@ -76,6 +76,14 @@
     }
   }
 
+  async function redraw() {
+    try {
+      map = await rideMap()
+    } catch {
+      // The ride has just ended.
+    }
+  }
+
   /** Back to the start screen, keeping a place chosen but not yet confirmed. */
   async function cancelSetup() {
     settingUp = false
@@ -115,7 +123,7 @@
 
 <main>
   {#if info}
-    <Ride {frame} {info} geojson={map?.roads ?? null} {powerWindow} route={map?.route} onFinish={finish} />
+    <Ride {frame} {info} geojson={map?.roads ?? null} {powerWindow} route={map?.route} onFinish={finish} onMapGrown={redraw} />
   {:else if settingUp}
     <Setup
       previous={app?.setup ?? null}

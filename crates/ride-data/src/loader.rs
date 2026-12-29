@@ -27,6 +27,12 @@ use crate::tiles::{Bbox, TileId, tiles_in_bbox};
 pub const BLOCK_M: f64 = 2500.0;
 /// Rough size of one block on disk, for the first-run estimate.
 pub const BLOCK_MB: f64 = 26.0;
+/// Come this close to the end of the map and the next piece is fetched: four
+/// minutes' riding at 30 km/h.
+pub const GROW_WITHIN_M: f64 = 2000.0;
+/// How far round the rider the grown map reaches. More than the corner of the
+/// square [`Coverage::near_edge`] looks at, so growing once is enough.
+const GROW_TO_M: f64 = 3000.0;
 /// Grids held open while sampling.
 const OPEN_GRIDS: usize = 6;
 /// Waits between tries when a service is busy.
@@ -61,7 +67,7 @@ fn block_bbox((x, y): BlockKey) -> Bbox {
 
 /// What area is loaded: saved beside the pack, so the ride knows where the
 /// map ends.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Coverage {
     pub blocks: BTreeSet<BlockKey>,
 }
@@ -85,6 +91,25 @@ impl Coverage {
             }
         }
         Self { blocks }
+    }
+
+    /// This and the ground round a rider close to its edge; `None` while the
+    /// edge is far off.
+    pub fn grown(&self, e: f64, n: f64) -> Option<Self> {
+        self.near_edge(e, n, GROW_WITHIN_M).then(|| {
+            let near = Self::around(e, n, GROW_TO_M);
+            Self {
+                blocks: self.blocks.union(&near.blocks).copied().collect(),
+            }
+        })
+    }
+
+    /// The box round the blocks that `had` does not hold, if any.
+    pub fn new_since(&self, had: &Self) -> Option<Bbox> {
+        self.blocks
+            .difference(&had.blocks)
+            .map(|&k| block_bbox(k))
+            .reduce(|a, b| a.union(&b))
     }
 
     pub fn contains(&self, e: f64, n: f64) -> bool {
@@ -308,9 +333,13 @@ pub fn build(fetched: Fetched, filter: &RoadFilter) -> Result<(AreaPack, Coverag
 /// Save the built area so a relaunch needs neither network nor rebuild.
 pub fn save(dir: &Path, pack: &AreaPack, coverage: &Coverage) -> Result<(), LoadError> {
     std::fs::create_dir_all(dir)?;
-    pack.save(&dir.join("pack.bin"))?;
+    pack.save(&dir.join("pack.bin.new"))?;
     let json = serde_json::to_string(coverage).map_err(std::io::Error::other)?;
-    std::fs::write(dir.join("coverage.json"), json)?;
+    std::fs::write(dir.join("coverage.json.new"), json)?;
+    // Whole files change places, so a crash cannot leave half a map.
+    for file in ["pack.bin", "coverage.json"] {
+        std::fs::rename(dir.join(format!("{file}.new")), dir.join(file))?;
+    }
     Ok(())
 }
 
@@ -490,6 +519,69 @@ mod tests {
         assert!(big.contains(321_250.0, 501_250.0));
         assert!(c.near_edge(322_480.0, 501_000.0, 50.0));
         assert!(!c.near_edge(321_250.0, 501_250.0, 50.0));
+    }
+
+    #[test]
+    fn coverage_grows_only_near_its_edge_and_once_is_enough() {
+        let small = Coverage::around(321_250.0, 501_250.0, 10_000.0);
+        assert_eq!(small.grown(321_250.0, 501_250.0), None);
+        // Riding east until the edge is close.
+        let e = (0..)
+            .map(|i| 321_250.0 + 50.0 * f64::from(i))
+            .find(|&e| small.near_edge(e, 501_250.0, GROW_WITHIN_M))
+            .unwrap();
+        let big = small.grown(e, 501_250.0).unwrap();
+        assert!(small.blocks.is_subset(&big.blocks));
+        assert_eq!(big.grown(e, 501_250.0), None);
+        // A few blocks, not another whole area.
+        assert!((1..=6).contains(&(big.blocks.len() - small.blocks.len())));
+        let new = big.new_since(&small).unwrap();
+        assert!(new.min_e > e && new.width() <= 2.0 * BLOCK_M, "{new:?}");
+        assert_eq!(small.new_since(&big), None);
+    }
+
+    /// The rider's place, speed and distance carry over to the grown map.
+    #[tokio::test]
+    async fn the_map_grows_under_a_ride_in_progress() {
+        use ride_core::engine::{Engine, RideAction, RideConfig, Start};
+
+        let dir = tempfile::tempdir().unwrap();
+        let cache = AreaCache::open(dir.path().join("areas")).unwrap();
+        let online = Fake {
+            offline: AtomicBool::new(false),
+        };
+        let source = CachedSource::new(online, cache);
+        let filter = RoadFilter::default();
+        let small = Coverage::around(321_250.0, 501_250.0, 1000.0);
+        let got = fetch(&source, small.clone(), false, |_| {}).await.unwrap();
+        let (pack, _) = build(got, &filter).unwrap();
+        let start = pack.graph.locate([321_100.0, 501_000.0], 0.0, 5.0).unwrap();
+        let start = Start {
+            segment: start.0,
+            dir: start.1,
+            at_m: start.2,
+        };
+        let mut engine = Engine::new(RideConfig::default(), pack, start);
+        let ride = |engine: &mut Engine, s: u32| {
+            (0..20 * s)
+                .map(|_| engine.step(0.05, 200.0, RideAction::Camera))
+                .last()
+                .unwrap()
+        };
+        let before = ride(&mut engine, 120);
+
+        let [e, n] = before.position;
+        let got = fetch(&source, small.grown(e, n).unwrap(), false, |_| {});
+        let (grown, coverage) = build(got.await.unwrap(), &filter).unwrap();
+        assert!(coverage.contains(323_000.0, 501_000.0));
+        let (segment, dir, at_m) = grown.graph.locate([e, n], before.heading, 5.0).unwrap();
+        engine.change_area(grown, Start { segment, dir, at_m }, None);
+        let after = engine.step(0.05, 200.0, RideAction::Camera);
+        assert!((after.position[0] - e).hypot(after.position[1] - n) < 1.0);
+        assert!((after.speed - before.speed).abs() < 0.1);
+        assert!((after.distance - before.distance).abs() < 1.0);
+        // On past where the old map stopped.
+        assert!(ride(&mut engine, 900).position[0] > 323_000.0);
     }
 
     #[tokio::test]

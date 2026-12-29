@@ -13,9 +13,11 @@
 //! - `engine` — the 20 Hz fixed step, `RideConfig`, `RideAction`, `Snapshot` ✅
 //! - `gpx` — parse, match to the roads, follow ✅
 //! - `area` — `AreaPack` load/save ✅
+//! - `company` — riding friends and the ghost of an earlier ride ✅
 //! - `config` — rider settings, gradient-feel settings, units ✅
 
 pub mod area;
+pub mod company;
 pub mod config;
 pub mod engine;
 pub mod gpx;

@@ -286,10 +286,16 @@
 
   $effect(() => {
     if (!ready || !map || !dem) return
+    // The map has grown: its terrain is a new set of tiles. The terrain and
+    // hill shading effect below puts back what is taken away here.
+    if (map.getSource('dem')) {
+      map.setTerrain(null)
+      if (map.getLayer('hill')) map.removeLayer('hill')
+      map.removeSource('dem').removeSource('shade')
+    }
     // Two sources over the same tiles: sharing one between terrain and hill
     // shading degrades both.
     for (const id of ['dem', 'shade']) {
-      if (map.getSource(id)) continue
       map.addSource(id, {
         type: 'raster-dem',
         tiles: [`${dem.url}/{z}/{x}/{y}.png`],
