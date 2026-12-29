@@ -116,8 +116,13 @@ export async function deleteRoute(name: string): Promise<void> {
 }
 
 /** Write a ride as a FIT file; resolves to its path. */
-export async function exportRide(file: string, label: string, trim: boolean): Promise<string> {
-  return invoke('export_ride', { file, label, trim })
+export async function exportRide(
+  file: string,
+  label: string,
+  trim: boolean,
+  indoor: boolean,
+): Promise<string> {
+  return invoke('export_ride', { file, label, trim, indoor })
 }
 
 export async function showExport(): Promise<void> {

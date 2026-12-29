@@ -649,13 +649,9 @@ the UI lint/tests/build. No CI step calls a live map service.
   further along; the route re-plans from the current position on the same
   Dijkstra as "take me home", and the skipped part greys out on the map. The
   in-route counterpart to leaving the route and "Return to route" (§8).
-- **Mark FIT exports as indoor** (planned): trainer rides should read as
-  indoor to Strava and the like. The writer already tags the session and
-  device with `sub_sport = 58` (virtual activity) and includes GPS positions
-  derived from the graph; Strava reads `session.sport`/`sub_sport` and
-  treats rides without GPS as indoor, so check how an upload classifies and,
-  if it comes out outdoor, switch to indoor cycling (`sub_sport = 6`) or
-  leave the positions out.
+- ~~Mark FIT exports as indoor~~ (built 2026-12-29): a ride is exported as a
+  virtual activity with a map, or, if ticked, as plain indoor cycling
+  (`sub_sport = 6`) without positions. How Strava shows each: not checked.
 - ~~ESP32 handlebar buttons~~ (not wanted, rider's decision 2026-12-29)
 - ~~Heart rate strap~~ (built: matched a watch 2026-12-29; one 28 s gap to
   explain — strap events now shown in debug and saved as log notes)

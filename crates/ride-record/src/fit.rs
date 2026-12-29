@@ -12,6 +12,7 @@ const FIT_EPOCH: i64 = 631_065_600;
 const MAKER: u16 = 255;
 const CYCLING: u8 = 2;
 const VIRTUAL_ACTIVITY: u8 = 58;
+const INDOOR_CYCLING: u8 = 6;
 /// "No value" for a byte.
 const NONE_U8: u8 = 255;
 
@@ -129,6 +130,15 @@ pub fn trimmed(samples: &[Sample], trim_m: f64) -> &[Sample] {
     samples.get(from..to).unwrap_or_default()
 }
 
+/// What the file says the ride was.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    /// A virtual activity on real roads, with positions for a map.
+    Virtual,
+    /// Plain indoor cycling, without positions.
+    Indoor,
+}
+
 /// A FIT activity of `samples`, or `None` with nothing to write. `lat_lon`
 /// turns BNG metres into WGS84 degrees; positions it cannot place are an
 /// error, never a made-up point.
@@ -138,6 +148,7 @@ pub fn trimmed(samples: &[Sample], trim_m: f64) -> &[Sample] {
 pub fn activity<E>(
     header: &Header,
     samples: &[Sample],
+    kind: Kind,
     lat_lon: impl Fn([f64; 2]) -> Result<(f64, f64), E>,
 ) -> Result<Option<Vec<u8>>, E> {
     let (Some(first), Some(last)) = (samples.first(), samples.last()) else {
@@ -150,6 +161,10 @@ pub fn activity<E>(
         "Trundle simulator"
     } else {
         "Trundle"
+    };
+    let sub_sport = match kind {
+        Kind::Virtual => VIRTUAL_ACTIVITY,
+        Kind::Indoor => INDOOR_CYCLING,
     };
 
     let mut w = Writer::default();
@@ -191,17 +206,18 @@ pub fn activity<E>(
             continue;
         }
         before = Some(at);
-        let (lat, lon) = lat_lon(s.position)?;
-        let mut fields = vec![
-            (253, V::U32(at)),
-            (0, V::S32(semicircles(lat))),
-            (1, V::S32(semicircles(lon))),
+        let mut fields = vec![(253, V::U32(at))];
+        if kind == Kind::Virtual {
+            let (lat, lon) = lat_lon(s.position)?;
+            fields.extend([(0, V::S32(semicircles(lat))), (1, V::S32(semicircles(lon)))]);
+        }
+        fields.extend([
             (2, V::U16(u16_of((s.elevation_m + 500.0) * 5.0))),
             (5, V::U32(u32_of((s.distance_m - first.distance_m) * 100.0))),
             (6, V::U16(u16_of(s.speed_mps * 1000.0))),
             (7, V::U16(u16_of(s.power_w))),
             (4, V::U8(u8_of(s.cadence_rpm))),
-        ];
+        ]);
         if heart.is_some() {
             fields.push((3, V::U8(s.heart_rate_bpm.unwrap_or(NONE_U8))));
         }
@@ -243,7 +259,7 @@ pub fn activity<E>(
             (20, V::U16(top_power)),
             (21, V::U16(ascent)),
             (25, V::Enum(CYCLING)),
-            (39, V::Enum(VIRTUAL_ACTIVITY)),
+            (39, V::Enum(sub_sport)),
         ],
     );
     w.message(
@@ -255,7 +271,7 @@ pub fn activity<E>(
             (1, V::Enum(1)), // stop
             (2, V::U32(start)),
             (5, V::Enum(CYCLING)),
-            (6, V::Enum(VIRTUAL_ACTIVITY)),
+            (6, V::Enum(sub_sport)),
             (7, V::U32(time)),
             (8, V::U32(time)),
             (9, V::U32(u32_of(metres * 100.0))),
@@ -297,7 +313,9 @@ mod tests {
     }
 
     fn write(header: &Header, samples: &[Sample]) -> Vec<FitDataRecord> {
-        let bytes = activity(header, samples, place).unwrap().unwrap();
+        let bytes = activity(header, samples, Kind::Virtual, place)
+            .unwrap()
+            .unwrap();
         // The decoder checks both checksums.
         fitparser::from_bytes(&bytes).unwrap()
     }
@@ -379,7 +397,11 @@ mod tests {
         );
         assert!(trimmed(&samples[..60], 200.0).is_empty());
         assert_eq!(trimmed(&samples, 0.0).len(), 101);
-        assert!(activity(&header(), &[], place).unwrap().is_none());
+        assert!(
+            activity(&header(), &[], Kind::Virtual, place)
+                .unwrap()
+                .is_none()
+        );
     }
 
     #[test]
@@ -405,8 +427,37 @@ mod tests {
     }
 
     #[test]
+    fn indoor_has_no_positions_and_says_indoor_cycling() {
+        let samples: Vec<_> = (1..=101).map(sample).collect();
+        let bytes = activity(&header(), &samples, Kind::Indoor, place)
+            .unwrap()
+            .unwrap();
+        let all = fitparser::from_bytes(&bytes).unwrap();
+
+        for kind in [MesgNum::Session, MesgNum::Lap] {
+            let s = of(&all, kind)[0];
+            assert_eq!(text(s, "sub_sport"), "indoor_cycling");
+        }
+        assert!(
+            all.iter()
+                .flat_map(|r| r.fields())
+                .all(|f| !f.name().contains("position"))
+        );
+
+        let virtual_all = write(&header(), &samples);
+        assert_eq!(
+            of(&all, MesgNum::Record).len(),
+            of(&virtual_all, MesgNum::Record).len()
+        );
+        assert_eq!(
+            number(of(&all, MesgNum::Session)[0], "total_distance"),
+            number(of(&virtual_all, MesgNum::Session)[0], "total_distance")
+        );
+    }
+
+    #[test]
     fn a_damaged_file_is_noticed() {
-        let mut bytes = activity(&header(), &[sample(1), sample(2)], place)
+        let mut bytes = activity(&header(), &[sample(1), sample(2)], Kind::Virtual, place)
             .unwrap()
             .unwrap();
         let mid = bytes.len() / 2;

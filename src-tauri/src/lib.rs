@@ -933,9 +933,9 @@ fn ride_detail(file: String, state: State<'_, AppState>) -> Result<routes::RideD
 }
 
 /// The FIT file for a ride, less its first and last `trim_m`.
-fn fit_file(ride: &Ride, trim_m: f64) -> Result<Vec<u8>, String> {
+fn fit_file(ride: &Ride, trim_m: f64, kind: fit::Kind) -> Result<Vec<u8>, String> {
     let kept = fit::trimmed(&ride.samples, trim_m);
-    fit::activity(&ride.header, kept, |[e, n]| bng_to_wgs84(e, n))
+    fit::activity(&ride.header, kept, kind, |[e, n]| bng_to_wgs84(e, n))
         .map_err(|e| e.to_string())?
         .ok_or_else(|| "that ride is too short to trim: untick the 200 m option".into())
 }
@@ -947,16 +947,24 @@ fn export_ride(
     file: String,
     label: String,
     trim: bool,
+    indoor: bool,
     state: State<'_, AppState>,
 ) -> Result<String, String> {
     let ride = rides::read_finished(&state.rides_dir(), &file).map_err(|e| e.to_string())?;
-    let bytes = fit_file(&ride, if trim { TRIM_M } else { 0.0 })?;
+    let (kind, plain) = if indoor {
+        (fit::Kind::Indoor, "-indoor")
+    } else {
+        (fit::Kind::Virtual, "")
+    };
+    let bytes = fit_file(&ride, if trim { TRIM_M } else { 0.0 }, kind)?;
     let label: String = label
         .chars()
         .filter(|c| c.is_ascii_digit() || *c == '-')
         .collect();
-    let kind = if trim { "-trimmed" } else { "" };
-    let path = state.export_dir.join(format!("trundle-{label}{kind}.fit"));
+    let cut = if trim { "-trimmed" } else { "" };
+    let path = state
+        .export_dir
+        .join(format!("trundle-{label}{cut}{plain}.fit"));
     std::fs::create_dir_all(&state.export_dir)
         .and_then(|()| std::fs::write(&path, bytes))
         .map_err(|e| format!("{}: {e}", path.display()))?;
@@ -1843,8 +1851,15 @@ mod tests {
         recorder.push(sample(&demo_area().unwrap(), 1, 60.0));
         let saved = save_ride(recorder).unwrap().unwrap();
         let ride = rides::read_finished(dir.path(), &saved.file).unwrap();
-        assert_eq!(&fit_file(&ride, 0.0).unwrap()[8..12], b".FIT");
-        assert!(fit_file(&ride, TRIM_M).unwrap_err().contains("too short"));
+        assert_eq!(
+            &fit_file(&ride, 0.0, fit::Kind::Virtual).unwrap()[8..12],
+            b".FIT"
+        );
+        assert!(
+            fit_file(&ride, TRIM_M, fit::Kind::Indoor)
+                .unwrap_err()
+                .contains("too short")
+        );
     }
 
     #[test]

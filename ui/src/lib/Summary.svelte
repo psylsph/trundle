@@ -17,6 +17,7 @@
 
   let ride = $state<RideDetail | null>(null)
   let trim = $state(true)
+  let indoor = $state(false)
   let busy = $state(false)
   let path = $state<string | null>(null)
   let err = $state<string | null>(null)
@@ -59,7 +60,7 @@
     busy = true
     err = null
     try {
-      path = await exportRide(ride.file, fileLabel(ride.started_unix_ms), trim)
+      path = await exportRide(ride.file, fileLabel(ride.started_unix_ms), trim, indoor)
     } catch (e) {
       report(e)
     } finally {
@@ -85,6 +86,10 @@
     <label>
       <input type="checkbox" bind:checked={trim} />
       Leave Out the First and Last 200 m, to Keep Your Front Door Private
+    </label>
+    <label>
+      <input type="checkbox" bind:checked={indoor} />
+      Export as an Indoor Ride, Without a Map
     </label>
     {#if path}<p class="path">Saved to {path}</p>{/if}
   {/if}
