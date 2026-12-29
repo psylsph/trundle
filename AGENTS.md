@@ -154,6 +154,16 @@ only.
    it back with `fitparser`. Strava accepted an upload on 2026-12-29. Not built: SQLite
    summaries (figures are worked out from the log), summary screen, GPX, take me home.
 
+11. ⏳ Stage B (§8) code done, first check due on the next ride: pitched MapLibre
+   with terrain rendered from the cached EA LIDAR DTM into Mapbox terrarium
+   DEM tiles (`ride-data::dem` → `dem_tiles`, served from the data dir),
+   building and woodland extrusions fetched from Overpass at setup time
+   (`buildings.geojson`, best effort), sky, and a heading-up camera in both
+   flat and tilted views; 3D toggle on the ride screen. Trees, hedges and
+   real shadows are Stage C (Three.js) — a Blender glTF tree fits there.
+   The elevation strip's vertical scale eases instead of re-normalising every
+   frame, which stopped it flickering.
+
 Heart rate (backlog item, brought forward): ✅ matched the rider's watch
 on a 1:20 KICKR ride on 2026-12-29, with no trainer drop-outs. **Open:** readings
 stopped once from 0:16 to 0:44, cause unknown; strap events are now shown in the

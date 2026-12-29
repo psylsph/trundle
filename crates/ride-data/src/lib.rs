@@ -34,6 +34,7 @@
 
 pub mod cache;
 pub mod coords;
+pub mod dem;
 pub mod dtm;
 pub mod ealidar;
 pub mod fixture;

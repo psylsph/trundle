@@ -64,6 +64,9 @@ pub enum DataError {
     /// The service replied with a non-2xx status.
     #[error("{service}: HTTP {status}")]
     Status { service: String, status: u16 },
+    /// DEM tile rendering failed.
+    #[error("DEM tiles: {message}")]
+    Dem { message: String },
     /// The service replied, but the body could not be parsed.
     #[error("{service}: cannot parse response: {message}")]
     Parse { service: String, message: String },

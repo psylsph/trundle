@@ -27,6 +27,7 @@ btleplug = "0.13"
 tokio-stream = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 georaster = "0.2"
+image = { version = "0.25", default-features = false, features = ["png"] }
 lonlat_bng = "0.9"
 proptest = "1"
 rand = "0.9"

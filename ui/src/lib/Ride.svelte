@@ -1,7 +1,9 @@
 <script lang="ts">
   // The ride screen (build plan §9): map, the three big figures, elevation
   // ahead, junction choices, keyboard map and debug panel.
-  import { fetchMessages, fetchStrapEvents, rideCommand, teleportAt } from './bridge'
+  import { onMount } from 'svelte'
+  import { convertFileSrc } from '@tauri-apps/api/core'
+  import { demTiles, fetchMessages, fetchStrapEvents, overlays, rideCommand, teleportAt } from './bridge'
   import DebugPanel from './DebugPanel.svelte'
   import ElevationStrip from './ElevationStrip.svelte'
   import { describeHeart, formatDistance, formatDuration } from './format'
@@ -23,6 +25,24 @@
   let strapEvents = $state<[number, string][]>([])
   let debugOpen = $state(false)
   let err = $state<string | null>(null)
+  let dem = $state<{ url: string; maxZoom: number } | null>(null)
+  let threeD = $state(true)
+  let overlaysGeo = $state<unknown>(null)
+
+  // Terrain and 3D overlays (§8 Stage B), fetched once; without them the
+  // map simply stays flat.
+  onMount(() => {
+    demTiles()
+      .then((d) => {
+        dem = { url: convertFileSrc(d.tiles_dir), maxZoom: d.max_zoom }
+      })
+      .catch(() => {})
+    overlays()
+      .then((o) => {
+        overlaysGeo = o
+      })
+      .catch(() => {})
+  })
 
   const report = (e: unknown) => {
     err = String(e)
@@ -107,6 +127,14 @@
   {#if frame?.debug.braking}<span class="warn">BRAKE</span>{/if}
   {#if !info.simulated}<span class="muted">{info.name}</span>{/if}
   <span class="spacer"></span>
+  <button
+    class:ghost={!threeD}
+    class:chosen={threeD}
+    onclick={() => (threeD = !threeD)}
+    data-testid="toggle-3d"
+    disabled={!dem}
+    >3D</button
+  >
   <button class="ghost" onclick={() => (debugOpen = !debugOpen)}>F1 debug</button>
   <button class="ghost" onclick={onFinish} data-testid="disconnect">Finish</button>
 </header>
@@ -136,6 +164,9 @@
     position={frame?.position_wgs84 ?? null}
     bearing={frame?.bearing_deg ?? 0}
     end={frame?.end_of_map ?? null}
+    {dem}
+    {threeD}
+    overlays={overlaysGeo}
     onPick={(lon, lat) => {
       if (debugOpen) teleportAt(lon, lat).catch(report)
     }}

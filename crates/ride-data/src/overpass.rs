@@ -43,33 +43,34 @@ pub fn query_for_bbox(box_: (f64, f64, f64, f64)) -> String {
     )
 }
 
+#[derive(Deserialize)]
+struct Response {
+    elements: Vec<Element>,
+}
+
+#[derive(Deserialize)]
+struct Element {
+    #[serde(rename = "type")]
+    kind: String,
+    #[allow(dead_code)]
+    id: i64,
+    #[serde(default)]
+    geometry: Vec<GeoPoint>,
+    #[serde(default)]
+    tags: std::collections::BTreeMap<String, String>,
+}
+
+#[derive(Deserialize)]
+struct GeoPoint {
+    lat: f64,
+    lon: f64,
+}
+
 /// Parse an Overpass JSON response into road ways.
 ///
 /// Only `way` elements with inline `geometry` (from `out geom;`) are kept;
 /// nodes and relations are ignored — the graph is built from way polylines.
 pub fn parse_overpass(json: &str) -> Result<Vec<RoadWay>, DataError> {
-    #[derive(Deserialize)]
-    struct Response {
-        elements: Vec<Element>,
-    }
-
-    #[derive(Deserialize)]
-    struct Element {
-        #[serde(rename = "type")]
-        kind: String,
-        id: i64,
-        #[serde(default)]
-        geometry: Vec<GeoPoint>,
-        #[serde(default)]
-        tags: std::collections::BTreeMap<String, String>,
-    }
-
-    #[derive(Deserialize)]
-    struct GeoPoint {
-        lat: f64,
-        lon: f64,
-    }
-
     let resp: Response = serde_json::from_str(json).map_err(|e| DataError::Parse {
         service: "overpass".into(),
         message: e.to_string(),
@@ -87,6 +88,71 @@ pub fn parse_overpass(json: &str) -> Result<Vec<RoadWay>, DataError> {
         });
     }
     Ok(ways)
+}
+
+/// Query for the 3D overlay (§8 Stage B): building footprints and woodland.
+pub fn overlays_query_for_bbox(box_: (f64, f64, f64, f64)) -> String {
+    let (min_lon, min_lat, max_lon, max_lat) = box_;
+    format!(
+        "[out:json][timeout:60];\n(\n  way[\"building\"]({min_lat},{min_lon},{max_lat},{max_lon});\n  way[\"natural\"=\"wood\"]({min_lat},{min_lon},{max_lat},{max_lon});\n  way[\"landuse\"=\"forest\"]({min_lat},{min_lon},{max_lat},{max_lon});\n);\nout geom;\n"
+    )
+}
+
+/// Height in metres of a building way: the `height` tag, else storeys times
+/// 3 m, else a default two-storey house.
+fn building_height(tags: &std::collections::BTreeMap<String, String>) -> f64 {
+    if let Some(h) = tags.get("height").and_then(|h| h.parse::<f64>().ok()) {
+        return h.clamp(2.0, 300.0);
+    }
+    if let Some(l) = tags
+        .get("building:levels")
+        .and_then(|l| l.parse::<f64>().ok())
+    {
+        return (l * 3.0).clamp(2.0, 300.0);
+    }
+    8.0
+}
+
+/// Parse the overlay query into a WGS84 GeoJSON FeatureCollection: one
+/// Polygon per building (with `height_m`) or woodland (`kind: wood`).
+pub fn parse_overlays(json: &str) -> Result<serde_json::Value, DataError> {
+    let resp: Response = serde_json::from_str(json).map_err(|e| DataError::Parse {
+        service: "overpass".into(),
+        message: e.to_string(),
+    })?;
+    let mut features = Vec::new();
+    for el in resp.elements {
+        if el.kind != "way" || el.geometry.len() < 4 {
+            continue;
+        }
+        let wood = el.tags.get("natural").is_some_and(|v| v == "wood")
+            || el.tags.get("landuse").is_some_and(|v| v == "forest");
+        let building = el.tags.contains_key("building");
+        if !wood && !building {
+            continue;
+        }
+        let mut ring: Vec<[f64; 2]> = el.geometry.iter().map(|p| [p.lon, p.lat]).collect();
+        if ring.first() != ring.last() {
+            ring.push(ring[0]);
+        }
+        let mut props = serde_json::Map::new();
+        props.insert(
+            "kind".into(),
+            serde_json::Value::String(if wood { "wood" } else { "building" }.into()),
+        );
+        if building {
+            props.insert(
+                "height_m".into(),
+                serde_json::json!(building_height(&el.tags)),
+            );
+        }
+        features.push(serde_json::json!({
+            "type": "Feature",
+            "properties": props,
+            "geometry": { "type": "Polygon", "coordinates": [ring] },
+        }));
+    }
+    Ok(serde_json::json!({ "type": "FeatureCollection", "features": features }))
 }
 
 /// Live Overpass source. Wrap in [`crate::cache::CachedSource`] before use.
@@ -184,9 +250,51 @@ impl Source for OverpassSource {
     }
 }
 
+impl OverpassSource {
+    /// Buildings and woodland for a WGS84 box, for the 3D map (§8 Stage B).
+    /// Best effort: setup treats a failure as "no overlays".
+    pub async fn overlays(
+        &self,
+        box_: (f64, f64, f64, f64),
+    ) -> Result<serde_json::Value, DataError> {
+        let query = overlays_query_for_bbox(box_);
+        let first = self.current.load(Ordering::Relaxed);
+        for i in 0..self.servers.len() {
+            let at = (first + i) % self.servers.len();
+            match self.ask(&self.servers[at], query.clone()).await {
+                Err(DataError::Request { .. }) => {}
+                Err(DataError::RoadsBusy) => {
+                    self.current.store(0, Ordering::Relaxed);
+                    return Err(DataError::RoadsBusy);
+                }
+                answer => {
+                    self.current.store(at, Ordering::Relaxed);
+                    return parse_overlays(&answer?);
+                }
+            }
+        }
+        Err(DataError::RoadsUnreachable)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn overlays_close_rings_and_estimate_heights() {
+        let json = r#"{"elements":[
+            {"type":"way","id":1,"geometry":[{"lat":54.4,"lon":-3.2},{"lat":54.401,"lon":-3.2},{"lat":54.401,"lon":-3.201},{"lat":54.4005,"lon":-3.2005}],"tags":{"building":"yes","building:levels":"2"}},
+            {"type":"way","id":2,"geometry":[],"tags":{"natural":"wood"}}
+        ]}"#;
+        let v = parse_overlays(json).unwrap();
+        let f = v["features"].as_array().unwrap();
+        assert_eq!(f.len(), 1, "open ways and non-overlay tags are dropped");
+        assert_eq!(f[0]["properties"]["kind"], "building");
+        assert_eq!(f[0]["properties"]["height_m"], 6.0);
+        let ring = f[0]["geometry"]["coordinates"][0].as_array().unwrap();
+        assert_eq!(ring.len(), 5, "the open way is closed into a ring");
+    }
 
     #[test]
     fn query_uses_south_west_north_east_order() {

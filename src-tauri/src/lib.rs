@@ -24,6 +24,7 @@ use ride_data::geocode::{Geocoder, Place};
 use ride_data::live::LiveSource;
 use ride_data::loader::{self, Coverage, Progress, Snap, compass};
 use ride_data::store::{HomeChoice, Setup, SetupDraft, Store};
+use ride_data::tiles::Bbox;
 use ride_record::fit;
 use ride_record::log::{Header, Note, Ride, RideLog, Sample};
 use ride_record::recorder::Recorder;
@@ -740,8 +741,30 @@ async fn prepare_area(
             .map_err(|e| e.to_string())?
             .map_err(|e| e.to_string())?;
     let geojson = geojson_of(&pack);
+    // Buildings and woodland for the 3D map (§8 Stage B). Best effort: a
+    // failed overlay query just leaves the 3D view without them.
+    if let Some(overlays) = fetch_overlays(area_bbox(&pack)).await {
+        let dir = state.area_dir();
+        let _ = std::fs::create_dir_all(&dir);
+        let _ = std::fs::write(dir.join("buildings.geojson"), overlays.to_string());
+    }
     *state.pending.lock().unwrap() = Some((pack, coverage));
     Ok(geojson)
+}
+
+/// Best-effort buildings and woodland for the area's bounding box.
+async fn fetch_overlays(bbox: Option<Bbox>) -> Option<serde_json::Value> {
+    let box_ = bbox?.to_wgs84_latlon().ok()?;
+    let src = ride_data::overpass::OverpassSource::new().ok()?;
+    src.overlays(box_).await.ok()
+}
+
+/// Buildings and woodland for the pitched map, or an empty collection.
+#[tauri::command]
+async fn overlays(state: State<'_, AppState>) -> Result<serde_json::Value, String> {
+    let p = state.area_dir().join("buildings.geojson");
+    let text = std::fs::read_to_string(&p).map_err(|e| e.to_string())?;
+    serde_json::from_str(&text).map_err(|e| e.to_string())
 }
 
 /// The road nearest a click, for confirming home.
@@ -1083,6 +1106,83 @@ async fn graph_geojson(state: State<'_, AppState>) -> Result<serde_json::Value, 
     Ok(geojson_of(&s.area))
 }
 
+/// Where the 3D map's terrain tiles live, and the zoom they cover (§8 Stage
+/// B). The UI points MapLibre's `raster-dem` source at the directory.
+#[derive(Serialize)]
+struct DemInfo {
+    tiles_dir: String,
+    max_zoom: u8,
+    tiles: usize,
+}
+
+/// The whole road network's bounding box, in BNG metres.
+fn area_bbox(pack: &AreaPack) -> Option<Bbox> {
+    let mut out: Option<Bbox> = None;
+    for id in 0..pack.graph.segment_count() as u32 {
+        let Some(seg) = pack.graph.segment(id) else {
+            continue;
+        };
+        for &[e, n] in &seg.points {
+            out = Some(match out {
+                None => Bbox::new(e, n, e, n),
+                Some(b) => b.union(&Bbox::new(e, n, e, n)),
+            });
+        }
+    }
+    out
+}
+
+/// Render the terrain for the pitched map (§8 Stage B) from the cached DTM.
+/// Rendered once per area and reused offline afterwards.
+#[tauri::command]
+async fn dem_tiles(state: State<'_, AppState>) -> Result<DemInfo, String> {
+    let (pack, _) = state.current_area().await?;
+    let bbox = area_bbox(&pack).ok_or("no area loaded")?;
+    let cache = AreaCache::open(state.data_dir.join("areas")).map_err(|e| e.to_string())?;
+    let max_zoom = ride_data::dem::max_zoom_for(bbox.width().max(bbox.height()));
+    let key = format!(
+        "{:.0}_{:.0}_{:.0}_{:.0}_z{max_zoom}",
+        bbox.min_e, bbox.min_n, bbox.max_e, bbox.max_n
+    );
+    let dir = state.data_dir.join("dem").join(key);
+    let done = dir.join("_done");
+    if !done.exists() {
+        let out = dir.clone();
+        let rendered = tauri::async_runtime::spawn_blocking(move || {
+            let set = ride_data::dem::render(&cache, &bbox, max_zoom).map_err(|e| e.to_string())?;
+            for t in &set.tiles {
+                let p = out
+                    .join(t.zoom.to_string())
+                    .join(t.x.to_string())
+                    .join(format!("{}.png", t.y));
+                std::fs::create_dir_all(p.parent().ok_or("no parent directory")?)
+                    .map_err(|e| e.to_string())?;
+                std::fs::write(p, &t.png).map_err(|e| e.to_string())?;
+            }
+            std::fs::write(out.join("_done"), set.tiles.len().to_string())
+                .map_err(|e| e.to_string())?;
+            Ok::<usize, String>(set.tiles.len())
+        })
+        .await
+        .map_err(|e| e.to_string())??;
+        return Ok(DemInfo {
+            tiles_dir: dir.to_string_lossy().into_owned(),
+            max_zoom,
+            tiles: rendered,
+        });
+    }
+    let tiles = std::fs::read_to_string(&done)
+        .map_err(|e| e.to_string())?
+        .trim()
+        .parse()
+        .unwrap_or(0);
+    Ok(DemInfo {
+        tiles_dir: dir.to_string_lossy().into_owned(),
+        max_zoom,
+        tiles,
+    })
+}
+
 /// Debug panel teleport: click a road on the map (§4.4).
 #[tauri::command]
 async fn teleport_at(lon: f64, lat: f64, state: State<'_, AppState>) -> Result<(), String> {
@@ -1140,6 +1240,8 @@ pub fn run() {
             disconnect,
             ride_command,
             graph_geojson,
+            dem_tiles,
+            overlays,
             teleport_at,
             messages,
             strap_events

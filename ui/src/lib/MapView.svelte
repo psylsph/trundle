@@ -25,6 +25,12 @@
     centre?: [number, number] | null
     /** Where the road ahead leaves the map, [lon, lat]. */
     end?: [number, number] | null
+    /** Terrain tiles for the pitched map (§8 Stage B); null keeps it flat. */
+    dem?: { url: string; maxZoom: number } | null
+    /** Tilt the camera and drape roads over real ground. */
+    threeD?: boolean
+    /** Buildings and woodland GeoJSON (§8 Stage B). */
+    overlays?: unknown | null
     onPick?: (lon: number, lat: number) => void
   }
 
@@ -35,6 +41,9 @@
     follow = false,
     centre = null,
     end = null,
+    dem = null,
+    threeD = false,
+    overlays = null,
     onPick,
   }: Props = $props()
 
@@ -60,6 +69,13 @@
         version: 8,
         sources: {},
         layers: [{ id: 'bg', type: 'background', paint: { 'background-color': '#14181d' } }],
+        sky: {
+          'sky-color': '#6fa8dc',
+          'horizon-color': '#d7e3ee',
+          'fog-color': '#d7e3ee',
+          'sky-horizon-blend': 0.6,
+          'horizon-fog-blend': 0.4,
+        },
       },
       center: [-2.6, 52.4],
       zoom: 9,
@@ -74,6 +90,38 @@
 
   onDestroy(() => {
     map?.remove()
+  })
+
+  // Woodland sits under the roads; buildings extrude above everything.
+  $effect(() => {
+    if (!ready || !map || !overlays) return
+    const existing = map.getSource('overlays') as GeoJSONSource | undefined
+    if (existing) {
+      existing.setData(overlays as Roads)
+      return
+    }
+    map.addSource('overlays', { type: 'geojson', data: overlays as Roads })
+    map.addLayer(
+      {
+        id: 'wood',
+        type: 'fill',
+        source: 'overlays',
+        filter: ['==', ['get', 'kind'], 'wood'],
+        paint: { 'fill-color': '#22392c' },
+      },
+      map.getLayer('roads') ? 'roads' : undefined,
+    )
+    map.addLayer({
+      id: 'buildings',
+      type: 'fill-extrusion',
+      source: 'overlays',
+      filter: ['==', ['get', 'kind'], 'building'],
+      paint: {
+        'fill-extrusion-base': 0,
+        'fill-extrusion-height': ['get', 'height_m'],
+        'fill-extrusion-color': '#434c56',
+      },
+    })
   })
 
   $effect(() => {
@@ -120,6 +168,28 @@
   })
 
   $effect(() => {
+    if (!ready || !map || !dem) return
+    if (!map.getSource('dem')) {
+      map.addSource('dem', {
+        type: 'raster-dem',
+        tiles: [`${dem.url}/{z}/{x}/{y}.png`],
+        encoding: 'terrarium',
+        tileSize: 256,
+        maxzoom: dem.maxZoom,
+      })
+    }
+  })
+
+  $effect(() => {
+    if (!ready || !map) return
+    if (threeD && map.getSource('dem')) {
+      map.setTerrain({ source: 'dem' })
+    } else {
+      map.setTerrain(null)
+    }
+  })
+
+  $effect(() => {
     if (!map || !position) return
     rider ??= new Marker({
       element: element(
@@ -130,8 +200,17 @@
     })
     rider.setLngLat(position).setRotation(bearing).addTo(map)
     if (follow) {
-      if (!following) map.jumpTo({ center: position, zoom: 16 })
-      else map.easeTo({ center: position, duration: 60, easing: (t) => t })
+      // Direction of travel up the screen in both flat and tilted views.
+      const pitch = threeD ? 55 : 0
+      if (!following) map.jumpTo({ center: position, zoom: 16, pitch, bearing: -bearing })
+      else
+        map.easeTo({
+          center: position,
+          pitch,
+          bearing: -bearing,
+          duration: 60,
+          easing: (t) => t,
+        })
       following = true
     }
   })

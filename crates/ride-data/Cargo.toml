@@ -7,6 +7,7 @@ description = "Map and elevation download, area building and cache for local-rid
 [dependencies]
 ride-core.workspace = true
 georaster.workspace = true
+image.workspace = true
 lonlat_bng.workspace = true
 thiserror.workspace = true
 serde.workspace = true

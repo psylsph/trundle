@@ -103,6 +103,22 @@ export async function graphGeojson(): Promise<unknown> {
   return invoke('graph_geojson')
 }
 
+/** Terrain for the pitched map (§8 Stage B): where the DEM tiles live. */
+export interface DemInfo {
+  tiles_dir: string
+  max_zoom: number
+  tiles: number
+}
+
+export async function demTiles(): Promise<DemInfo> {
+  return invoke('dem_tiles')
+}
+
+/** Buildings and woodland GeoJSON for the 3D map (§8 Stage B). */
+export async function overlays(): Promise<unknown> {
+  return invoke('overlays')
+}
+
 export async function teleportAt(lon: number, lat: number): Promise<void> {
   await invoke('teleport_at', { lon, lat })
 }
