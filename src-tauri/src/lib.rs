@@ -9,7 +9,7 @@ mod migrate;
 mod routes;
 
 use std::collections::VecDeque;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -27,6 +27,9 @@ use ride_data::coords::{bng_to_wgs84, wgs84_to_bng};
 use ride_data::geocode::{Geocoder, Place};
 use ride_data::live::LiveSource;
 use ride_data::loader::{self, Coverage, Progress, Snap, compass};
+use ride_data::overlays;
+use ride_data::overpass::OverpassSource;
+use ride_data::source::DataError;
 use ride_data::store::{HomeChoice, Setup, SetupDraft, Store};
 use ride_data::tiles::Bbox;
 use ride_record::fit;
@@ -250,6 +253,7 @@ pub struct AppState {
     pending: Arc<Mutex<Option<(AreaPack, Coverage)>>>,
     /// Held for the length of a download, so two cannot run at once.
     preparing: Arc<AsyncMutex<()>>,
+    fetching_overlays: Arc<AsyncMutex<()>>,
     store: Arc<Store>,
     geocoder: Arc<Geocoder>,
     data_dir: PathBuf,
@@ -266,6 +270,7 @@ impl AppState {
             strap_events: Arc::default(),
             pending: Arc::default(),
             preparing: Arc::default(),
+            fetching_overlays: Arc::default(),
             store: Arc::new(store),
             geocoder: Arc::default(),
             data_dir,
@@ -800,42 +805,78 @@ async fn prepare_area(
             .map_err(|e| e.to_string())?
             .map_err(|e| e.to_string())?;
     let geojson = geojson_of(&pack);
-    // Buildings and woodland for the 3D map (§8 Stage B). Best effort: a
-    // failed overlay query just leaves the 3D view without them.
-    if let Some(overlays) = fetch_overlays(area_bbox(&pack)).await {
-        let dir = state.area_dir();
-        let _ = std::fs::create_dir_all(&dir);
-        let _ = std::fs::write(dir.join("buildings.geojson"), overlays.to_string());
-    }
+    // Buildings and woodland for the 3D map (§8 Stage B). Best effort: what is
+    // missing is fetched at the next ride.
+    let _ = download_overlays(&state, &coverage).await;
     *state.pending.lock().unwrap() = Some((pack, coverage));
     Ok(geojson)
 }
 
-/// Best-effort buildings and woodland for the area's bounding box.
-async fn fetch_overlays(bbox: Option<Bbox>) -> Option<serde_json::Value> {
-    let box_ = bbox?.to_wgs84_latlon().ok()?;
-    let src = ride_data::overpass::OverpassSource::new().ok()?;
-    src.overlays(box_).await.ok()
+/// Fetch whatever the 3D map still lacks for an area.
+async fn download_overlays(state: &AppState, coverage: &Coverage) -> Result<(), DataError> {
+    let _one_at_a_time = state.fetching_overlays.lock().await;
+    let cache = AreaCache::open(state.data_dir.join("areas"))?;
+    overlays::download(&cache, &coverage.road_tiles(), &OverpassSource::new()?).await
 }
 
 /// Buildings, woodland, water and landuse for the pitched map.
-/// Self-healing: a cache from before the current query (no `overlays_v2`
-/// marker) is refreshed from Overpass, best effort — offline just serves
-/// what is on disk.
+#[derive(Serialize)]
+struct Overlays {
+    geojson: serde_json::Value,
+    /// Map sections not downloaded yet.
+    missing: usize,
+    /// Why, if a download was tried and failed.
+    problem: Option<String>,
+}
+
+/// What the 3D map has for the area; with `download`, fetch the rest first.
 #[tauri::command]
-async fn overlays(state: State<'_, AppState>) -> Result<serde_json::Value, String> {
+async fn map_overlays(download: bool, state: State<'_, AppState>) -> Result<Overlays, String> {
     let dir = state.area_dir();
-    let p = dir.join("buildings.geojson");
-    if !(p.exists() && dir.join("overlays_v2").exists())
-        && let Ok((pack, _)) = state.current_area().await
-        && let Some(overlays) = fetch_overlays(area_bbox(&pack)).await
+    // Earlier versions kept the whole area in one file.
+    if dir.join("overlays_v2").exists()
+        && let Ok(text) = std::fs::read_to_string(dir.join("buildings.geojson"))
+        && let Ok(geojson) = serde_json::from_str(&text)
     {
-        let _ = std::fs::write(&p, overlays.to_string());
-        let _ = std::fs::write(dir.join("overlays_v2"), "2");
-        return Ok(overlays);
+        return Ok(Overlays {
+            geojson,
+            missing: 0,
+            problem: None,
+        });
     }
-    let text = std::fs::read_to_string(&p).map_err(|e| e.to_string())?;
-    serde_json::from_str(&text).map_err(|e| e.to_string())
+    // The demo village without a home set up: nothing to fetch.
+    let Ok((_, coverage)) = state.current_area().await else {
+        return Ok(Overlays {
+            geojson: serde_json::json!({ "type": "FeatureCollection", "features": [] }),
+            missing: 0,
+            problem: None,
+        });
+    };
+    let problem = if download {
+        let done = download_overlays(&state, &coverage).await;
+        done.err().map(|e| e.to_string())
+    } else {
+        None
+    };
+    let cache = AreaCache::open(state.data_dir.join("areas")).map_err(|e| e.to_string())?;
+    let (geojson, missing) =
+        overlays::saved(&cache, &coverage.road_tiles()).map_err(|e| e.to_string())?;
+    Ok(Overlays {
+        geojson,
+        missing,
+        problem,
+    })
+}
+
+/// Forget the one-file overlays of earlier versions if the area is changing.
+fn drop_old_overlays(dir: &Path, coverage: &Coverage) {
+    let before = std::fs::read(dir.join("coverage.json"))
+        .ok()
+        .and_then(|b| serde_json::from_slice::<Coverage>(&b).ok());
+    if before.as_ref() != Some(coverage) {
+        let _ = std::fs::remove_file(dir.join("overlays_v2"));
+        let _ = std::fs::remove_file(dir.join("buildings.geojson"));
+    }
 }
 
 /// The road nearest a click, for confirming home.
@@ -857,30 +898,7 @@ fn check_mass(mass_kg: f64) -> Result<(), String> {
 #[tauri::command]
 async fn save_mass(mass_kg: f64, state: State<'_, AppState>) -> Result<(), String> {
     check_mass(mass_kg)?;
-    state.store.save_mass(mass_kg).map_err(|e| e.to_string())?;
-    backfill_overlays(&state).await;
-    Ok(())
-}
-
-/// Buildings and woodland for the 3D map, fetched if the setup that saved
-/// the area predates the overlay query. Best effort: failure just leaves the
-/// 3D view without them.
-async fn backfill_overlays(state: &AppState) {
-    let dir = state.area_dir();
-    let p = dir.join("buildings.geojson");
-    // The marker says the file was fetched with the current query (water,
-    // parks and farmland were added later); without it, refresh once.
-    let marker = dir.join("overlays_v2");
-    if p.exists() && marker.exists() {
-        return;
-    }
-    let Ok((pack, _)) = state.current_area().await else {
-        return;
-    };
-    if let Some(overlays) = fetch_overlays(area_bbox(&pack)).await {
-        let _ = std::fs::write(p, overlays.to_string());
-        let _ = std::fs::write(marker, "2");
-    }
+    state.store.save_mass(mass_kg).map_err(|e| e.to_string())
 }
 
 /// Confirm home: anchor it on the area, save both, ready to ride offline.
@@ -894,9 +912,9 @@ async fn save_setup(setup: Setup, state: State<'_, AppState>) -> Result<(), Stri
         bearing_deg,
     } = setup.home;
     loader::place_home(&mut pack, lat, lon, bearing_deg).map_err(|e| e.to_string())?;
+    drop_old_overlays(&state.area_dir(), &coverage);
     loader::save(&state.area_dir(), &pack, &coverage).map_err(|e| e.to_string())?;
     state.store.save_setup(&setup).map_err(|e| e.to_string())?;
-    backfill_overlays(&state).await;
     *state.pending.lock().unwrap() = None;
     Ok(())
 }
@@ -1344,6 +1362,9 @@ pub fn run() {
                     app.path().download_dir()?,
                 ),
             };
+            // The map loads its terrain straight from disk: that folder only.
+            app.asset_protocol_scope()
+                .allow_directory(data_dir.join("dem"), true)?;
             let state = AppState::new(data_dir, export_dir)?;
             tauri::async_runtime::spawn(run_loop(state.clone()));
             app.manage(state);
@@ -1371,7 +1392,7 @@ pub fn run() {
             ride_command,
             graph_geojson,
             dem_tiles,
-            overlays,
+            map_overlays,
             teleport_at,
             messages,
             strap_events

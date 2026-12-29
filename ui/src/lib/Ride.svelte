@@ -3,7 +3,7 @@
   // ahead, junction choices, keyboard map and debug panel.
   import { onMount } from 'svelte'
   import { convertFileSrc } from '@tauri-apps/api/core'
-  import { demTiles, fetchMessages, fetchStrapEvents, overlays, rideCommand, teleportAt } from './bridge'
+  import { demTiles, fetchMessages, fetchStrapEvents, mapOverlays, rideCommand, teleportAt } from './bridge'
   import DebugPanel from './DebugPanel.svelte'
   import { gradeColour, gradeInk } from './elevation'
   import ElevationStrip from './ElevationStrip.svelte'
@@ -25,6 +25,8 @@
     powerWindow: number
   }
 
+  const OVERLAY_RETRY_MS = 60_000
+
   let { frame, info, geojson, onFinish, route = null, powerWindow }: Props = $props()
 
   let watts = $state(0)
@@ -39,7 +41,8 @@
   let err = $state<string | null>(null)
   let dem = $state<{ url: string; maxZoom: number } | null>(null)
   let view = $state<'2d' | '3d' | 'fp'>('3d')
-  let overlaysGeo = $state<unknown>(null)
+  let overlaysGeo = $state.raw<{ features: unknown[] } | null>(null)
+  let sceneryProblem = $state<string | null>(null)
   let progress = $derived(frame?.snap.route ?? null)
   let grade = $derived(frame?.snap.gradient_ahead ?? 0)
 
@@ -51,11 +54,29 @@
         dem = { url: convertFileSrc(d.tiles_dir), maxZoom: d.max_zoom }
       })
       .catch(() => {})
-    overlays()
-      .then((o) => {
-        overlaysGeo = o
-      })
-      .catch(() => {})
+    // Show what is saved at once, then fetch the rest, however long the map
+    // service is out.
+    let timer: number | undefined
+    let over = false
+    async function loadOverlays(download: boolean) {
+      let missing = 1
+      try {
+        const o = await mapOverlays(download)
+        missing = o.missing
+        sceneryProblem = missing > 0 ? o.problem : null
+        const have = overlaysGeo?.features.length ?? 0
+        if (o.geojson.features.length !== have) overlaysGeo = o.geojson
+      } catch (e) {
+        sceneryProblem = String(e)
+      }
+      if (over || missing === 0) return
+      timer = window.setTimeout(() => loadOverlays(true), download ? OVERLAY_RETRY_MS : 0)
+    }
+    loadOverlays(false)
+    return () => {
+      over = true
+      window.clearTimeout(timer)
+    }
   })
 
   const report = (e: unknown) => {
@@ -202,6 +223,11 @@
     This ride is not being saved: {frame.record_problem}
   </div>
 {/if}
+{#if sceneryProblem}
+  <div class="banner quiet" data-testid="scenery-banner">
+    Some buildings and woods are missing: {sceneryProblem}. Trying again by itself.
+  </div>
+{/if}
 {#if err}<div class="banner" data-testid="error-banner">{err}</div>{/if}
 
 <div class="ride">
@@ -303,6 +329,11 @@
     gap: 0.8rem;
     align-items: center;
     font-size: 1.2rem;
+  }
+  .banner.quiet {
+    background: #2a4d63;
+    color: #fff;
+    font-size: 0.9rem;
   }
   .ride {
     position: relative;

@@ -84,6 +84,8 @@ only.
 
 - EA LIDAR requests are capped at **50 MB**, so download 2.5 km blocks
   (26 MB), never a whole 5 km tile.
+- The webview may only read files under the data dir's `dem/` (Tauri's asset
+  protocol, allowed in `run()`); anything else loaded by path fails silently.
 - MapLibre 6 needs `setWorkerUrl` (see `MapView.svelte`) or the map is blank.
 - MapLibre 6 filter shapes bite at `addLayer` time: `['in', expr, ['literal', [...]]]`
   for the haystack, but `!in` is legacy-only (`['!in', 'prop', 'v1', ...]`, string
@@ -172,8 +174,9 @@ only.
 11. ⏳ Stage B (§8) code done, first check due on the next ride: pitched MapLibre
    with terrain rendered from the cached EA LIDAR DTM into Mapbox terrarium
    DEM tiles (`ride-data::dem` → `dem_tiles`, served from the data dir),
-   building and woodland extrusions fetched from Overpass at setup time
-   (`buildings.geojson`, best effort), sky, and a heading-up camera in both
+   building and woodland extrusions fetched from Overpass per 5 km tile
+   (`ride-data::overlays`; missing tiles are retried during a ride, with a
+   banner), sky, and a heading-up camera in both
    flat and tilted views; 3D toggle on the ride screen. Trees, hedges and
    real shadows are Stage C (Three.js) — a Blender glTF tree fits there.
    The elevation strip's vertical scale eases instead of re-normalising every

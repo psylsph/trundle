@@ -139,9 +139,18 @@ export async function demTiles(): Promise<DemInfo> {
   return invoke('dem_tiles')
 }
 
-/** Buildings and woodland GeoJSON for the 3D map (§8 Stage B). */
-export async function overlays(): Promise<unknown> {
-  return invoke('overlays')
+/** Buildings, woods and fields for the 3D map (§8 Stage B). */
+export interface Overlays {
+  geojson: { features: unknown[] }
+  /** Map sections not downloaded yet. */
+  missing: number
+  /** Why, if a download was tried and failed. */
+  problem: string | null
+}
+
+/** What is saved; with `download`, fetch the rest first. */
+export async function mapOverlays(download: boolean): Promise<Overlays> {
+  return invoke('map_overlays', { download })
 }
 
 export async function teleportAt(lon: number, lat: number): Promise<void> {

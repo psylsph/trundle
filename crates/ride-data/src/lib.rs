@@ -42,6 +42,7 @@ pub mod geocode;
 pub mod graphbuild;
 pub mod live;
 pub mod loader;
+pub mod overlays;
 pub mod overpass;
 pub mod source;
 pub mod store;

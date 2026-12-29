@@ -85,9 +85,9 @@
   // Indexing a whole area takes a moment, so only when the data changes.
   let scenery = $derived.by(() => {
     planted = null
-    if (!geojson || !overlays) return null
+    if (!geojson) return null
     const features = (g: unknown) => (g as { features: SourceFeature[] }).features
-    return createScenery(features(geojson), features(overlays))
+    return createScenery(features(geojson), overlays ? features(overlays) : [])
   })
 
   let trail = $derived(route ? createTrail(route.line, route.distance_m) : null)
