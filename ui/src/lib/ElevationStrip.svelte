@@ -1,12 +1,32 @@
 <script lang="ts">
   // The road's height over the next kilometre (build plan §9 Stage A).
-  import { gradeColour, stripPieces } from './elevation'
+  import { gradeColour, MIN_SPAN_M, stripPieces, type Scale } from './elevation'
 
   let { ahead }: { ahead: [number, number][] } = $props()
 
   const W = 1000
   const H = 90
-  let pieces = $derived(stripPieces(ahead, 1000, W, H))
+  // The vertical scale eases toward the window's min/span instead of jumping
+  // to it each frame, so the silhouette stops flickering when a new high or
+  // low enters the next kilometre.
+  let view = $state<Scale | null>(null)
+  let pieces = $derived(stripPieces(ahead, 1000, W, H, view ?? undefined))
+
+  $effect(() => {
+    if (ahead.length < 2) return
+    const elevs = ahead.map((p) => p[1])
+    const lo = Math.min(...elevs)
+    const span = Math.max(MIN_SPAN_M, Math.max(...elevs) - lo)
+    if (!view) {
+      view = { lo, span }
+      return
+    }
+    const ease = (from: number, to: number) => {
+      const next = from + (to - from) * 0.15
+      return Math.abs(to - next) < 0.25 ? to : next
+    }
+    view = { lo: ease(view.lo, lo), span: ease(view.span, span) }
+  })
 </script>
 
 <div class="strip" data-testid="elevation-strip">

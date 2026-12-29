@@ -7,18 +7,28 @@ export interface StripPiece {
 }
 
 /** Smallest height range drawn, metres, so flat road looks flat. */
-const MIN_SPAN_M = 30
+export const MIN_SPAN_M = 30
+
+/** Vertical window the strip draws into: bottom elevation and height range. */
+export interface Scale {
+  lo: number
+  span: number
+}
 
 export function stripPieces(
   ahead: [number, number][],
   horizonM: number,
   width: number,
   height: number,
+  scale?: Scale,
 ): StripPiece[] {
   if (ahead.length < 2) return []
   const elevs = ahead.map((p) => p[1])
-  const lo = Math.min(...elevs)
-  const span = Math.max(MIN_SPAN_M, Math.max(...elevs) - lo)
+  const autoLo = Math.min(...elevs)
+  const { lo, span } = scale ?? {
+    lo: autoLo,
+    span: Math.max(MIN_SPAN_M, Math.max(...elevs) - autoLo),
+  }
   const x = (d: number) => ((d / horizonM) * width).toFixed(1)
   const y = (e: number) => (height - 4 - ((e - lo) / span) * (height - 8)).toFixed(1)
   return ahead.slice(1).map(([d1, e1], i) => {
