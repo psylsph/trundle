@@ -94,7 +94,7 @@ pub fn parse_overpass(json: &str) -> Result<Vec<RoadWay>, DataError> {
 pub fn overlays_query_for_bbox(box_: (f64, f64, f64, f64)) -> String {
     let (min_lon, min_lat, max_lon, max_lat) = box_;
     format!(
-        "[out:json][timeout:60];\n(\n  way[\"building\"]({min_lat},{min_lon},{max_lat},{max_lon});\n  way[\"natural\"=\"wood\"]({min_lat},{min_lon},{max_lat},{max_lon});\n  way[\"landuse\"=\"forest\"]({min_lat},{min_lon},{max_lat},{max_lon});\n);\nout geom;\n"
+        "[out:json][timeout:60];\n(\n  way[\"building\"]({min_lat},{min_lon},{max_lat},{max_lon});\n  way[\"natural\"=\"wood\"]({min_lat},{min_lon},{max_lat},{max_lon});\n  way[\"natural\"=\"water\"]({min_lat},{min_lon},{max_lat},{max_lon});\n  way[\"landuse\"=\"forest\"]({min_lat},{min_lon},{max_lat},{max_lon});\n  way[\"landuse\"~\"^(grass|meadow|farmland|residential)$\"]({min_lat},{min_lon},{max_lat},{max_lon});\n  way[\"leisure\"=\"park\"]({min_lat},{min_lon},{max_lat},{max_lon});\n);\nout geom;\n"
     )
 }
 
@@ -125,22 +125,35 @@ pub fn parse_overlays(json: &str) -> Result<serde_json::Value, DataError> {
         if el.kind != "way" || el.geometry.len() < 4 {
             continue;
         }
-        let wood = el.tags.get("natural").is_some_and(|v| v == "wood")
-            || el.tags.get("landuse").is_some_and(|v| v == "forest");
-        let building = el.tags.contains_key("building");
-        if !wood && !building {
+        let kind = if el.tags.contains_key("building") {
+            "building"
+        } else if el.tags.get("natural").is_some_and(|v| v == "wood")
+            || el.tags.get("landuse").is_some_and(|v| v == "forest")
+        {
+            "wood"
+        } else if el.tags.get("natural").is_some_and(|v| v == "water") {
+            "water"
+        } else if el.tags.get("leisure").is_some_and(|v| v == "park")
+            || el
+                .tags
+                .get("landuse")
+                .is_some_and(|v| v == "grass" || v == "meadow")
+        {
+            "green"
+        } else if el.tags.get("landuse").is_some_and(|v| v == "farmland") {
+            "farm"
+        } else if el.tags.get("landuse").is_some_and(|v| v == "residential") {
+            "urban"
+        } else {
             continue;
-        }
+        };
         let mut ring: Vec<[f64; 2]> = el.geometry.iter().map(|p| [p.lon, p.lat]).collect();
         if ring.first() != ring.last() {
             ring.push(ring[0]);
         }
         let mut props = serde_json::Map::new();
-        props.insert(
-            "kind".into(),
-            serde_json::Value::String(if wood { "wood" } else { "building" }.into()),
-        );
-        if building {
+        props.insert("kind".into(), serde_json::Value::String(kind.into()));
+        if kind == "building" {
             props.insert(
                 "height_m".into(),
                 serde_json::json!(building_height(&el.tags)),
@@ -283,14 +296,24 @@ mod tests {
 
     #[test]
     fn overlays_close_rings_and_estimate_heights() {
-        let json = r#"{"elements":[
-            {"type":"way","id":1,"geometry":[{"lat":54.4,"lon":-3.2},{"lat":54.401,"lon":-3.2},{"lat":54.401,"lon":-3.201},{"lat":54.4005,"lon":-3.2005}],"tags":{"building":"yes","building:levels":"2"}},
-            {"type":"way","id":2,"geometry":[],"tags":{"natural":"wood"}}
-        ]}"#;
-        let v = parse_overlays(json).unwrap();
+        let ring_json = r#"[{"lat":54.4,"lon":-3.2},{"lat":54.401,"lon":-3.2},{"lat":54.401,"lon":-3.201},{"lat":54.4005,"lon":-3.2005}]"#;
+        let json = format!(
+            r#"{{"elements":[
+            {{"type":"way","id":1,"geometry":{ring_json},"tags":{{"building":"yes","building:levels":"2"}}}},
+            {{"type":"way","id":2,"geometry":[],"tags":{{"natural":"wood"}}}},
+            {{"type":"way","id":3,"geometry":{ring_json},"tags":{{"natural":"water"}}}},
+            {{"type":"way","id":4,"geometry":{ring_json},"tags":{{"leisure":"park"}}}},
+            {{"type":"way","id":5,"geometry":{ring_json},"tags":{{"highway":"residential"}}}}
+        ]}}"#
+        );
+        let v = parse_overlays(&json).unwrap();
         let f = v["features"].as_array().unwrap();
-        assert_eq!(f.len(), 1, "open ways and non-overlay tags are dropped");
-        assert_eq!(f[0]["properties"]["kind"], "building");
+        assert_eq!(f.len(), 3, "open ways and non-overlay tags are dropped");
+        let kinds: Vec<&str> = f
+            .iter()
+            .map(|x| x["properties"]["kind"].as_str().unwrap())
+            .collect();
+        assert_eq!(kinds, ["building", "water", "green"]);
         assert_eq!(f[0]["properties"]["height_m"], 6.0);
         let ring = f[0]["geometry"]["coordinates"][0].as_array().unwrap();
         assert_eq!(ring.len(), 5, "the open way is closed into a ring");

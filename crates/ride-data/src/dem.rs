@@ -43,7 +43,9 @@ pub struct DemTileset {
 /// Deepest zoom worth rendering for an area of this span: small areas get
 /// sharper terrain, big ones stay a sane tile count.
 pub fn max_zoom_for(span_m: f64) -> u8 {
-    if span_m <= 12_000.0 { 14 } else { 13 }
+    // 16 is ~1.5 m/px at English latitudes: the DTM's own resolution, so the
+    // pitched map and first-person view show real relief instead of a blur.
+    if span_m <= 12_000.0 { 16 } else { 14 }
 }
 
 /// Terrarium ("mapbox") encoding: `elev = (r * 256 + g + b / 256) - 32768`.

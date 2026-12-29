@@ -106,38 +106,6 @@
     map?.remove()
   })
 
-  // Woodland sits under the roads; buildings extrude above everything.
-  $effect(() => {
-    if (!ready || !map || !overlays) return
-    const existing = map.getSource('overlays') as GeoJSONSource | undefined
-    if (existing) {
-      existing.setData(overlays as Roads)
-      return
-    }
-    map.addSource('overlays', { type: 'geojson', data: overlays as Roads })
-    map.addLayer(
-      {
-        id: 'wood',
-        type: 'fill',
-        source: 'overlays',
-        filter: ['==', ['get', 'kind'], 'wood'],
-        paint: { 'fill-color': '#22392c' },
-      },
-      map.getLayer('roads') ? 'roads' : undefined,
-    )
-    map.addLayer({
-      id: 'buildings',
-      type: 'fill-extrusion',
-      source: 'overlays',
-      filter: ['==', ['get', 'kind'], 'building'],
-      paint: {
-        'fill-extrusion-base': 0,
-        'fill-extrusion-height': ['get', 'height_m'],
-        'fill-extrusion-color': '#434c56',
-      },
-    })
-  })
-
   $effect(() => {
     if (!ready || !map || !geojson) return
     const existing = map.getSource('graph') as GeoJSONSource | undefined
@@ -146,13 +114,38 @@
       return
     }
     map.addSource('graph', { type: 'geojson', data: geojson as Roads })
+    // Footways and cycles read as thin dashed tracks; the rest of the
+    // network is coloured by class (build-plan §4.4: offline GeoJSON only).
+    const PATHS = ['footway', 'cycleway', 'path', 'steps']
+    map.addLayer({
+      id: 'roads-paths',
+      type: 'line',
+      source: 'graph',
+      filter: ['in', ['get', 'class'], ['literal', PATHS]],
+      layout: { 'line-cap': 'round', 'line-join': 'round' },
+      paint: {
+        'line-color': '#7d9077',
+        'line-width': ['interpolate', ['linear'], ['zoom'], 11, 0.8, 17, 3.5],
+        'line-dasharray': [2, 1.5],
+      },
+    })
     map.addLayer({
       id: 'roads',
       type: 'line',
       source: 'graph',
+      filter: ['!in', ['get', 'class'], ['literal', PATHS]],
       layout: { 'line-cap': 'round', 'line-join': 'round' },
       paint: {
-        'line-color': '#d7dde3',
+        'line-color': [
+          'match',
+          ['get', 'class'],
+          'motorway', '#e78f76',
+          'trunk', '#e2a377',
+          'primary', '#e8c186',
+          'secondary', '#d8c07e',
+          'tertiary', '#cfd4d9',
+          '#d7dde3',
+        ],
         'line-width': ['interpolate', ['linear'], ['zoom'], 11, 1, 17, 9],
       },
     })
@@ -181,6 +174,49 @@
     }
   })
 
+  // Landuse and water sit under the roads; buildings extrude above them.
+  // Declared after the roads so `roads-paths` exists to sit below.
+  $effect(() => {
+    if (!ready || !map || !overlays) return
+    const existing = map.getSource('overlays') as GeoJSONSource | undefined
+    if (existing) existing.setData(overlays as Roads)
+    else map.addSource('overlays', { type: 'geojson', data: overlays as Roads })
+    const below = map.getLayer('roads-paths') ? 'roads-paths' : undefined
+    const fills: [string, string][] = [
+      ['wood', '#22392c'],
+      ['water', '#2a4d71'],
+      ['green', '#2c4a34'],
+      ['farm', '#4d4a30'],
+      ['urban', '#242c35'],
+    ]
+    for (const [kind, color] of fills) {
+      if (map.getLayer(kind)) continue
+      map.addLayer(
+        {
+          id: kind,
+          type: 'fill',
+          source: 'overlays',
+          filter: ['==', ['get', 'kind'], kind],
+          paint: { 'fill-color': color },
+        },
+        below,
+      )
+    }
+    if (!map.getLayer('buildings')) {
+      map.addLayer({
+        id: 'buildings',
+        type: 'fill-extrusion',
+        source: 'overlays',
+        filter: ['==', ['get', 'kind'], 'building'],
+        paint: {
+          'fill-extrusion-base': 0,
+          'fill-extrusion-height': ['get', 'height_m'],
+          'fill-extrusion-color': '#434c56',
+        },
+      })
+    }
+  })
+
   $effect(() => {
     if (!ready || !map || !dem) return
     if (!map.getSource('dem')) {
@@ -194,12 +230,25 @@
     }
   })
 
+  // 3D gets the terrain plus hillshade so the relief reads; 2D stays flat.
   $effect(() => {
     if (!ready || !map) return
-    if (mode !== '2d' && map.getSource('dem')) {
-      map.setTerrain({ source: 'dem' })
-    } else {
-      map.setTerrain(null)
+    const on = mode !== '2d' && !!map.getSource('dem')
+    if (on) map.setTerrain({ source: 'dem' })
+    else map.setTerrain(null)
+    if (on && !map.getLayer('hill')) {
+      const before = ['roads-paths', 'wood', 'buildings'].find((id) => map.getLayer(id))
+      map.addLayer(
+        {
+          id: 'hill',
+          type: 'hillshade',
+          source: 'dem',
+          paint: { 'hillshade-exaggeration': 0.4, 'hillshade-illumination-direction': 315 },
+        },
+        before,
+      )
+    } else if (!on && map.getLayer('hill')) {
+      map.removeLayer('hill')
     }
   })
 

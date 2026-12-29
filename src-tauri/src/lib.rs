@@ -761,10 +761,22 @@ async fn fetch_overlays(bbox: Option<Bbox>) -> Option<serde_json::Value> {
     src.overlays(box_).await.ok()
 }
 
-/// Buildings and woodland for the pitched map, or an empty collection.
+/// Buildings, woodland, water and landuse for the pitched map.
+/// Self-healing: a cache from before the current query (no `overlays_v2`
+/// marker) is refreshed from Overpass, best effort — offline just serves
+/// what is on disk.
 #[tauri::command]
 async fn overlays(state: State<'_, AppState>) -> Result<serde_json::Value, String> {
-    let p = state.area_dir().join("buildings.geojson");
+    let dir = state.area_dir();
+    let p = dir.join("buildings.geojson");
+    if !(p.exists() && dir.join("overlays_v2").exists())
+        && let Ok((pack, _)) = state.current_area().await
+        && let Some(overlays) = fetch_overlays(area_bbox(&pack)).await
+    {
+        let _ = std::fs::write(&p, overlays.to_string());
+        let _ = std::fs::write(dir.join("overlays_v2"), "2");
+        return Ok(overlays);
+    }
     let text = std::fs::read_to_string(&p).map_err(|e| e.to_string())?;
     serde_json::from_str(&text).map_err(|e| e.to_string())
 }
@@ -797,8 +809,12 @@ async fn save_mass(mass_kg: f64, state: State<'_, AppState>) -> Result<(), Strin
 /// the area predates the overlay query. Best effort: failure just leaves the
 /// 3D view without them.
 async fn backfill_overlays(state: &AppState) {
-    let p = state.area_dir().join("buildings.geojson");
-    if p.exists() {
+    let dir = state.area_dir();
+    let p = dir.join("buildings.geojson");
+    // The marker says the file was fetched with the current query (water,
+    // parks and farmland were added later); without it, refresh once.
+    let marker = dir.join("overlays_v2");
+    if p.exists() && marker.exists() {
         return;
     }
     let Ok((pack, _)) = state.current_area().await else {
@@ -806,6 +822,7 @@ async fn backfill_overlays(state: &AppState) {
     };
     if let Some(overlays) = fetch_overlays(area_bbox(&pack)).await {
         let _ = std::fs::write(p, overlays.to_string());
+        let _ = std::fs::write(marker, "2");
     }
 }
 
@@ -1111,6 +1128,7 @@ fn geojson_of(area: &AreaPack) -> serde_json::Value {
                 "properties": {
                     "id": seg.id,
                     "name": seg.tags.name.as_deref().unwrap_or("unnamed"),
+                    "class": seg.tags.highway.as_deref().unwrap_or("road"),
                 },
                 "geometry": { "type": "LineString", "coordinates": coords },
             })
