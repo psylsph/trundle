@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Trundle — ride the roads round home on your turbo trainer</title>
+<meta name="description" content="A desktop app that drives a Wahoo KICKR CORE so trainer resistance follows the real gradient of the road round home. Open source, Tauri + Rust, no accounts, no servers.">
+<link rel="stylesheet" href="styles.css">
+<link rel="icon" href="img/icon.png" type="image/png">
+</head>
+<body>
+
+<header class="top">
+  <div class="wrap nav">
+    <span class="brand">Trundle</span>
+    <nav>
+      <a href="#features">Features</a>
+      <a href="#screens">Screens</a>
+      <a href="#download">Download</a>
+      <a href="https://github.com/psylsph/trundle">GitHub</a>
+    </nav>
+  </div>
+</header>
+
+<main>
+  <section class="hero wrap">
+    <div class="hero-text">
+      <h1>Trundle</h1>
+      <p class="lede">The roads round home, on the turbo.</p>
+      <p class="sub">Trundle connects to your Wahoo KICKR CORE over Bluetooth and
+      makes the trainer&rsquo;s resistance follow the real gradient of the road in front
+      of you. Set home once, pedal out, and roam the real streets around you &mdash;
+      your known hills arrive at the right moment, at the right effort.</p>
+      <div class="cta">
+        <a class="btn primary" href="https://github.com/psylsph/trundle/releases/latest">Download for Windows</a>
+        <a class="btn" href="#download">All platforms</a>
+      </div>
+      <p class="fine">Free and open source &middot; no accounts, no servers, no multiplayer &middot; works offline once your area is downloaded</p>
+    </div>
+    <img class="shot hero-shot" src="img/start.png" alt="The Trundle start screen: ride from home, load a GPX route, try the demo village, and a panel to pick trainer, heart rate and gradient feel">
+  </section>
+
+  <section id="features" class="wrap">
+    <h2>What it does</h2>
+    <div class="grid">
+      <article class="card">
+        <h3>Real roads, real gradients</h3>
+        <p>An OpenStreetMap road graph with elevation from 1&nbsp;m LIDAR &mdash;
+        Environment Agency data in England &mdash; cleaned, smoothed and graded.</p>
+      </article>
+      <article class="card">
+        <h3>Gradient feel</h3>
+        <p>A slider decides how much of the true hill the trainer gives you:
+        100% is the real gradient, the default is a gentler 50%.</p>
+      </article>
+      <article class="card">
+        <h3>Free rides</h3>
+        <p>Choose a direction at every junction, U-turn at the edge of the map,
+        and <em>take me home</em> routes you back.</p>
+      </article>
+      <article class="card">
+        <h3>GPX routes</h3>
+        <p>Load a route and follow it, or leave it at any time and roam.</p>
+      </article>
+      <article class="card">
+        <h3>Rides that survive</h3>
+        <p>Every ride is recorded at 1&nbsp;Hz and survives a crash. Export as FIT &mdash;
+        Strava accepts it.</p>
+      </article>
+      <article class="card">
+        <h3>Offline &amp; test mode</h3>
+        <p>Download a place once and ride it with no network. No trainer? Test mode
+        simulates one and you ride with the keyboard.</p>
+      </article>
+    </div>
+  </section>
+
+  <section id="screens" class="wrap">
+    <h2>Screens</h2>
+    <div class="shots">
+      <figure>
+        <img class="shot" src="img/start.png" alt="Start screen with trainer, heart rate and gradient-feel controls">
+        <figcaption>The start screen: pick your trainer, heart rate and how much of the hill you want to feel.</figcaption>
+      </figure>
+      <figure>
+        <img class="shot" src="img/setup.png" alt="First-run setup screen: rider weight, area radius, and home postcode search">
+        <figcaption>First run: set up your weight and area, then click the road outside your door.</figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <section id="download" class="wrap">
+    <h2>Download</h2>
+    <table>
+      <thead><tr><th>File</th><th>Platform</th></tr></thead>
+      <tbody>
+        <tr><td><code>Windows-MSI-&hellip;.msi</code></td><td><strong>Windows</strong> 10/11, x86_64 &mdash; the main build</td></tr>
+        <tr><td><code>Linux-Debian-x86_64-&hellip;.deb</code></td><td><strong>Linux</strong> &mdash; Debian/Ubuntu (x86_64)</td></tr>
+        <tr><td><code>Linux-RPM-x86_64-&hellip;.rpm</code></td><td><strong>Linux</strong> &mdash; Fedora/RHEL/openSUSE (x86_64)</td></tr>
+      </tbody>
+    </table>
+    <p class="fine">The installers are not code-signed, so Windows SmartScreen may warn
+    about an unknown publisher &mdash; <em>More info &rarr; Run anyway</em>. You need
+    Bluetooth LE and a KICKR CORE (or another FTMS trainer) to ride for real;
+    test mode works with nothing but a keyboard.</p>
+    <p><a class="btn primary" href="https://github.com/psylsph/trundle/releases/latest">Get the latest release</a></p>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap foot">
+    <p>Trundle is free software by <a href="https://github.com/psylsph">psylsph</a>.
+    Your rides and map data stay on your machine.</p>
+    <p class="fine">
+      <a href="https://github.com/psylsph/trundle">Source</a> &middot;
+      <a href="https://github.com/psylsph/trundle/releases">Releases</a> &middot;
+      <a href="https://github.com/psylsph/trundle/blob/main/PLAN.md">Plan</a> &middot;
+      <a href="https://github.com/psylsph/trundle/issues">Issues</a>
+    </p>
+  </div>
+</footer>
+
+</body>
+</html>
