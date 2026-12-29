@@ -9,9 +9,15 @@
 //! cached DTM blocks cover it; gaps (outside LIDAR coverage) take the height of
 //! the nearest ground that is known, and a tile with no data at all is left
 //! out — MapLibre renders missing tiles as flat ground.
+//!
+//! The ground is then levelled to each road (see [`level_roads`]): a tile has a
+//! height every few metres, too coarse for the gap where a road goes under a
+//! railway, which would leave the bank standing across it.
 
 use std::collections::VecDeque;
 use std::path::PathBuf;
+
+use ride_core::area::AreaPack;
 
 use image::{ImageBuffer, ImageEncoder, codecs::png::PngEncoder};
 
@@ -65,7 +71,7 @@ pub fn from_terrarium(rgb: [u8; 3]) -> f64 {
 
 /// How tiles are drawn. Goes up whenever that changes, so that a set drawn by
 /// an earlier version is not used again.
-pub const REVISION: u32 = 2;
+pub const REVISION: u32 = 3;
 
 /// Latitude of a (fractional) Web Mercator tile row, degrees.
 fn row_to_lat(row: f64, zoom: u8) -> f64 {
@@ -157,8 +163,133 @@ fn nearest_edge(rasters: &[(PathBuf, Bbox)], e: f64, n: f64) -> Option<(usize, [
     (d > 0.0).then_some((i, place))
 }
 
-/// Render `bbox` into a terrarium tile pyramid from the cached DTM blocks.
-pub fn render(cache: &AreaCache, bbox: &Bbox, max_zoom: u8) -> Result<DemTileset, DataError> {
+/// Half a road and its verge, metres.
+const VERGE_M: f64 = 4.0;
+/// From the edge of the levelled strip to untouched ground, metres.
+const BLEND_M: f64 = 12.0;
+/// A tunnel longer than this goes through a hill, which stays where it is; a
+/// shorter one is an underpass.
+const UNDERPASS_M: f64 = 60.0;
+/// What a bridge counts for against a road beneath it, which must stay open.
+const BRIDGE_WEIGHT: f64 = 0.01;
+
+/// A straight piece of road: its ends in BNG metres and in Web Mercator (the
+/// whole world being 0..1), their heights, and what it counts for.
+struct Span {
+    bng: [[f64; 2]; 2],
+    world: [[f64; 2]; 2],
+    elev: [f64; 2],
+    weight: f64,
+}
+
+fn road_spans(area: &AreaPack) -> Vec<Span> {
+    let mut spans = Vec::new();
+    for id in 0..area.graph.segment_count() as u32 {
+        let (Some(seg), Some(profile)) = (area.graph.segment(id), area.profile(id)) else {
+            continue;
+        };
+        if seg.tags.tunnel && seg.length_m() > UNDERPASS_M {
+            continue;
+        }
+        let weight = if seg.tags.bridge { BRIDGE_WEIGHT } else { 1.0 };
+        let mut before: Option<([f64; 2], [f64; 2], f64)> = None;
+        for (&p, &elev) in seg.points.iter().zip(&profile.elev_m) {
+            let here = match bng_to_wgs84(p[0], p[1]) {
+                Ok((lat, lon)) if elev.is_finite() => Some((p, world(lat, lon), elev)),
+                _ => None,
+            };
+            if let (Some(a), Some(b)) = (before, here) {
+                spans.push(Span {
+                    bng: [a.0, b.0],
+                    world: [a.1, b.1],
+                    elev: [a.2, b.2],
+                    weight,
+                });
+            }
+            before = here;
+        }
+    }
+    spans
+}
+
+/// Web Mercator, the whole world being 0..1 from the north-west corner.
+fn world(lat: f64, lon: f64) -> [f64; 2] {
+    let y = lat.to_radians().tan().asinh() / std::f64::consts::PI;
+    [(lon + 180.0) / 360.0, (1.0 - y) / 2.0]
+}
+
+/// Distance from `p` to the line `a`–`b`, and how far along it, 0..1.
+fn to_line(p: [f64; 2], a: [f64; 2], b: [f64; 2]) -> (f64, f64) {
+    let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+    let len2 = dx * dx + dy * dy;
+    let t = if len2 > 0.0 {
+        (((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / len2).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    ((a[0] + t * dx - p[0]).hypot(a[1] + t * dy - p[1]), t)
+}
+
+/// Give the ground on and beside every road the road's own height, easing back
+/// to the ground as it was. `places` are the cells' BNG coordinates.
+fn level_roads(grid: &mut [f64], places: &[[f64; 2]], spans: &[Span], tile: (u8, u32, u32)) {
+    let (zoom, x, y) = tile;
+    let cell_m = (places[1][0] - places[0][0]).hypot(places[1][1] - places[0][1]);
+    // Heights are read between cells, so every cell round the road has to be
+    // level for the road itself to be.
+    let level = VERGE_M + cell_m * std::f64::consts::SQRT_2;
+    let reach = level + BLEND_M.max(cell_m);
+    let margin = reach / cell_m + 1.0;
+    let n = f64::from(1u32 << zoom);
+    let pixel = |w: [f64; 2]| {
+        [
+            (w[0] * n - f64::from(x)) * 256.0,
+            (w[1] * n - f64::from(y)) * 256.0,
+        ]
+    };
+
+    // Per cell: the strongest pull, and the weighted heights.
+    let mut pull = vec![(0.0f64, 0.0f64, 0.0f64); grid.len()];
+    for span in spans {
+        let (a, b) = (pixel(span.world[0]), pixel(span.world[1]));
+        let (x_lo, x_hi) = (a[0].min(b[0]) - margin, a[0].max(b[0]) + margin);
+        let (y_lo, y_hi) = (a[1].min(b[1]) - margin, a[1].max(b[1]) + margin);
+        if x_hi < 0.0 || y_hi < 0.0 || x_lo >= 256.0 || y_lo >= 256.0 {
+            continue;
+        }
+        for row in y_lo.max(0.0) as usize..=y_hi.min(255.0) as usize {
+            for col in x_lo.max(0.0) as usize..=x_hi.min(255.0) as usize {
+                let i = row * 256 + col;
+                let (d, t) = to_line(places[i], span.bng[0], span.bng[1]);
+                if d >= reach {
+                    continue;
+                }
+                let s = ((reach - d) / (reach - level)).min(1.0);
+                let ease = s * s * (3.0 - 2.0 * s);
+                // The nearest road counts most, changing smoothly to the next.
+                let w = span.weight * ease / (d * d + 1.0).powi(2);
+                let cell = &mut pull[i];
+                cell.0 = cell.0.max(ease);
+                cell.1 += w;
+                cell.2 += w * (span.elev[0] + t * (span.elev[1] - span.elev[0]));
+            }
+        }
+    }
+    for (height, (ease, weight, sum)) in grid.iter_mut().zip(pull) {
+        if weight > 0.0 {
+            *height += ease * (sum / weight - *height);
+        }
+    }
+}
+
+/// Render `bbox` into a terrarium tile pyramid from the cached DTM blocks,
+/// with the ground levelled to the roads of `area`.
+pub fn render(
+    cache: &AreaCache,
+    bbox: &Bbox,
+    max_zoom: u8,
+    area: &AreaPack,
+) -> Result<DemTileset, DataError> {
     let dem_err = |message: String| DataError::Dem { message };
     let min_zoom = max_zoom.saturating_sub(2);
 
@@ -203,6 +334,7 @@ pub fn render(cache: &AreaCache, bbox: &Bbox, max_zoom: u8) -> Result<DemTileset
 
     // Opened when first needed; `None` inside for one that cannot be read.
     let mut grids: Vec<Option<Option<DtmGrid>>> = rasters.iter().map(|_| None).collect();
+    let spans = road_spans(area);
     let mut tiles = Vec::new();
     for zoom in min_zoom..=max_zoom {
         // Tile indices shrink by two per zoom level down from the top.
@@ -234,6 +366,7 @@ pub fn render(cache: &AreaCache, bbox: &Bbox, max_zoom: u8) -> Result<DemTileset
                     .filter(|&i| rasters[i].1.intersects(&tile_box))
                     .collect();
                 let mut grid = vec![f64::NAN; 256 * 256];
+                let mut places = vec![[f64::NAN; 2]; 256 * 256];
                 for (py, row) in grid.chunks_mut(256).enumerate() {
                     let lat = row_to_lat(f64::from(y) + (py as f64 + 0.5) / 256.0, zoom);
                     for (px, cell) in row.iter_mut().enumerate() {
@@ -243,6 +376,7 @@ pub fn render(cache: &AreaCache, bbox: &Bbox, max_zoom: u8) -> Result<DemTileset
                         let Ok((easting, northing)) = wgs84_to_bng(lat, lon) else {
                             continue;
                         };
+                        places[py * 256 + px] = [easting, northing];
                         for &i in &here {
                             let (path, bbox) = &rasters[i];
                             if !bbox.contains(easting, northing) {
@@ -276,6 +410,7 @@ pub fn render(cache: &AreaCache, bbox: &Bbox, max_zoom: u8) -> Result<DemTileset
                     continue; // No DTM here at all; MapLibre keeps it flat.
                 }
                 fill_gaps(&mut grid);
+                level_roads(&mut grid, &places, &spans, (zoom, x, y));
                 let png = png_of(&grid);
                 tiles.push(DemTile { zoom, x, y, png });
             }
@@ -292,6 +427,8 @@ pub fn render(cache: &AreaCache, bbox: &Bbox, max_zoom: u8) -> Result<DemTileset
 mod tests {
     use super::*;
     use crate::source::ElevationRaster;
+    use ride_core::area::SegmentProfile;
+    use ride_core::graph::{Graph, Segment, SegmentTags};
     use std::io::Cursor;
     use tiff::encoder::{TiffEncoder, colortype::Gray32Float};
     use tiff::tags::Tag;
@@ -367,7 +504,7 @@ mod tests {
         };
         cache.put_dtm(&raster, "test").unwrap();
 
-        let set = render(&cache, &bbox, 15).unwrap();
+        let set = render(&cache, &bbox, 15, &no_roads()).unwrap();
         let mut checked = 0;
         for t in &set.tiles {
             let (west, _, east, _) = tile_bounds(t.zoom, t.x, t.y);
@@ -400,7 +537,7 @@ mod tests {
 
         // Asked for more than there is.
         let wide = Bbox::new(318_500.0, 498_500.0, 323_500.0, 503_500.0);
-        let set = render(&cache, &wide, 15).unwrap();
+        let set = render(&cache, &wide, 15, &no_roads()).unwrap();
         let of = |x, y| set.tiles.iter().find(|t| (t.zoom, t.x, t.y) == (15, x, y));
         let mut joins = 0;
         for t in set.tiles.iter().filter(|t| t.zoom == 15) {
@@ -415,6 +552,92 @@ mod tests {
             }
         }
         assert!(joins > 20, "{joins}");
+    }
+
+    fn no_roads() -> AreaPack {
+        AreaPack::new(Graph::new(), Vec::new(), None).unwrap()
+    }
+
+    /// Straight roads given as ends, height and whether it is a bridge.
+    fn roads(list: &[([f64; 2], [f64; 2], f64, bool)]) -> AreaPack {
+        let mut graph = Graph::new();
+        let mut profiles = Vec::new();
+        for &(a, b, elev, bridge) in list {
+            let (from, to) = (graph.add_node(a), graph.add_node(b));
+            graph.add_segment(Segment {
+                id: 0,
+                from,
+                to,
+                points: vec![a, b],
+                tags: SegmentTags {
+                    bridge,
+                    ..SegmentTags::default()
+                },
+            });
+            profiles.push(SegmentProfile {
+                elev_m: vec![elev; 2],
+                grade_pct: vec![0.0; 2],
+            });
+        }
+        graph.finish();
+        AreaPack::new(graph, profiles, None).unwrap()
+    }
+
+    /// Lowest and highest drawn ground within `r` metres of a place, at the
+    /// spacing the app uses for a normal map.
+    fn drawn(set: &DemTileset, at: [f64; 2], r: f64) -> (f64, f64) {
+        let mut out = (f64::INFINITY, f64::NEG_INFINITY);
+        for t in set.tiles.iter().filter(|t| t.zoom == set.max_zoom) {
+            let (west, _, east, _) = tile_bounds(t.zoom, t.x, t.y);
+            for (i, h) in heights(t).into_iter().enumerate() {
+                let lon = west + ((i % 256) as f64 + 0.5) / 256.0 * (east - west);
+                let lat = row_to_lat(f64::from(t.y) + ((i / 256) as f64 + 0.5) / 256.0, t.zoom);
+                let (e, n) = wgs84_to_bng(lat, lon).unwrap();
+                if (e - at[0]).hypot(n - at[1]) < r {
+                    out = (out.0.min(h), out.1.max(h));
+                }
+            }
+        }
+        assert!(out.0.is_finite(), "nothing drawn there");
+        out
+    }
+
+    #[test]
+    fn roads_pass_under_a_railway_and_over_a_cutting() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cache = AreaCache::open(tmp.path()).unwrap();
+        let bbox = Bbox::new(320_000.0, 500_000.0, 322_048.0, 502_048.0);
+        // Level ground with a railway running north: on a bank, and further
+        // east in a cutting.
+        let railway = |e: f64, _: f64| match e {
+            e if (e - 320_600.0).abs() < 15.0 => 108.0,
+            e if (e - 321_400.0).abs() < 15.0 => 90.0,
+            _ => 100.0,
+        };
+        let raster = ElevationRaster {
+            bbox,
+            tiff: tiff(&bbox, railway),
+        };
+        cache.put_dtm(&raster, "test").unwrap();
+        let area = roads(&[
+            ([320_300.0, 501_000.0], [320_900.0, 501_000.0], 100.0, false),
+            ([321_350.0, 501_000.0], [321_450.0, 501_000.0], 100.0, true),
+            // A bridge high above another road.
+            ([321_000.0, 501_500.0], [321_200.0, 501_500.0], 100.0, false),
+            ([321_100.0, 501_400.0], [321_100.0, 501_600.0], 107.0, true),
+        ]);
+        let set = render(&cache, &bbox, 14, &area).unwrap();
+
+        // No bank across the road, and no drop under the bridge.
+        for at in [[320_600.0, 501_000.0], [321_400.0, 501_000.0]] {
+            let (low, high) = drawn(&set, at, 8.0);
+            assert!(low > 99.9 && high < 100.1, "{low} to {high}");
+        }
+        // The road below a bridge stays open.
+        assert!(drawn(&set, [321_100.0, 501_500.0], 5.0).1 < 101.0);
+        // Away from the roads the railway is as it was.
+        assert!(drawn(&set, [320_600.0, 501_060.0], 5.0).0 > 107.9);
+        assert!(drawn(&set, [321_400.0, 501_060.0], 5.0).1 < 90.1);
     }
 
     #[test]

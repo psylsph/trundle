@@ -87,6 +87,9 @@ only.
   (26 MB), never a whole 5 km tile.
 - The webview may only read files under the data dir's `dem/` (Tauri's asset
   protocol, allowed in `run()`); anything else loaded by path fails silently.
+- The 3D ground is levelled to each road's own heights (`dem::level_roads`): its
+  points are ~6 m apart, too coarse for the gap where a road passes under a
+  railway. Raise `dem::REVISION` when tiles are drawn differently, or old ones stay.
 - MapLibre 6 needs `setWorkerUrl` (see `MapView.svelte`) or the map is blank.
 - MapLibre 6 filter shapes bite at `addLayer` time: `['in', expr, ['literal', [...]]]`
   for the haystack, but `!in` is legacy-only (`['!in', 'prop', 'v1', ...]`, string

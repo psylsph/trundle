@@ -1285,7 +1285,8 @@ async fn dem_tiles(state: State<'_, AppState>) -> Result<DemInfo, String> {
     if !done.exists() {
         let out = dir.clone();
         let rendered = tauri::async_runtime::spawn_blocking(move || {
-            let set = ride_data::dem::render(&cache, &bbox, max_zoom).map_err(|e| e.to_string())?;
+            let set = ride_data::dem::render(&cache, &bbox, max_zoom, &pack)
+                .map_err(|e| e.to_string())?;
             for t in &set.tiles {
                 let p = out
                     .join(t.zoom.to_string())
