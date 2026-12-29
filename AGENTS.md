@@ -25,7 +25,7 @@ EA LIDAR / Overpass data routes — read it before touching map data.
 | --- | --- |
 | `crates/ride-core/` | Physics, road graph, nav, engine, GPX, area types. Pure: no IO/async/clock/networking/Tauri. |
 | `crates/ride-trainer/` | FTMS codec (`ftms`, pure/sync), simulator (`sim`), BLE spike (`ble`, throwaway; the only module that touches the radio). |
-| `crates/ride-data/` | Coordinate transforms, DTM sampling, 5 km tile grid, `Source` trait + Overpass/EA LIDAR sources, persistent cache + SQLite DTM catalogue, edge prefetch. Graph build / AreaPack land with Task 7. |
+| `crates/ride-data/` | Coordinate transforms, DTM sampling, 5 km tile grid, `Source` trait + Overpass/EA LIDAR sources, persistent cache + SQLite DTM catalogue, edge prefetch, and the graph build (`graphbuild`: OSM→`Graph` topology + §5.4 elevation/gradient + `build_area` → `AreaPack`). |
 | `crates/ride-record/` | Recorder, FIT writer (Stage 4). Skeleton only so far. |
 | `crates/ride-cli/` | `ride-cli spike ble` / `spike hill`; `run <script.toml>` scripted rides; `build-village` writes the fixture area pack. |
 | `ui/` | Svelte 5 + Vite + TS app: connection screen, 20 Hz frame channel, keyboard map (`lib/keys.ts`), offline MapLibre map (`lib/MapView.svelte`), debug panel. |
@@ -107,5 +107,17 @@ only.
    `FixtureSource` for tests. Filtering (motorway/private/steps/footpath out,
    bridleway opt-in) lives in `RoadFilter`, applied at graph-build time. No
    test touches a live service.
+7. ✅ Task 7 graph build + elevation + `AreaPack` (`graphbuild`): split ways at
+   junctions/touches/crossings (same layer only — bridges pass over), carry
+   tags, `junction=roundabout` → one-way ring, resample 5 m, merge segments
+   under 10 m through degree-2 nodes (§5.3 step 4). `attach_elevation` (§5.4):
+   median-sample centre ±1.5 m, interpolate bridges/tunnels, drop spikes, smooth
+   along continuous roads (30 m window, unbiased ghost-point ends), equalise
+   junction heights, grade over ~20 m and clamp/flag >25 %. `build_area` is the
+   pure entry point that assembles and validates an `AreaPack`. The five §13
+   map fixtures (bridge, roundabout, dual carriageway, dead end, one-way pair)
+   plus elevation/merge tests are green. **Reality check still to do (§5.4):**
+   compare three known local hills against GPS/signs via the debug panel before
+   any 3D work.
 
 Git: private repo `psylsph/local-ride` on GitHub (`origin`, branch `main`).
