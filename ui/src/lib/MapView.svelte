@@ -95,8 +95,11 @@
     m.on('click', (e) => onPick?.(e.lngLat.lng, e.lngLat.lat))
     // Wheel zoom aims at the cursor, so the centre drifts off the bike;
     // once the gesture ends, put the camera back on the rider.
+    // MapLibre 6 fires moveend synchronously when one move interrupts
+    // another: easing again while still moving recurses forever and locks
+    // the app (seen when switching to 2D).
     m.on('moveend', () => {
-      if (!followMir || !posMir) return
+      if (!followMir || !posMir || m.isMoving()) return
       const pitch = modeMir === 'fp' ? 85 : modeMir === '3d' ? 55 : 0
       m.easeTo({ center: posMir, pitch, bearing: bearingMir, duration: 150 })
     })

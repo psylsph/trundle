@@ -78,6 +78,13 @@ only.
 - EA LIDAR requests are capped at **50 MB**, so download 2.5 km blocks
   (26 MB), never a whole 5 km tile.
 - MapLibre 6 needs `setWorkerUrl` (see `MapView.svelte`) or the map is blank.
+- MapLibre 6 filter shapes bite at `addLayer` time: `['in', expr, ['literal', [...]]]`
+  for the haystack, but `!in` is legacy-only (`['!in', 'prop', 'v1', ...]`, string
+  property). A throw here crashes the Svelte effect flush — locked GUI, dead
+  buttons. Shapes pinned in `ui/src/lib/mapLayers.ts` + test.
+- MapLibre 6 fires `moveend` synchronously when one camera move interrupts
+  another, so an `easeTo` inside `moveend` recurses forever and locks the app
+  (seen switching to 2D). Guard with `m.isMoving()`.
 - EA LIDAR DTM 1 m via GeoServer **WCS 2.0.1 GetCoverage**; axis labels are
   **E/N** (EPSG:27700), not long/lat; needs a `User-Agent` header; coverage id
   and bbox recipe in `SPIKES.md`.
