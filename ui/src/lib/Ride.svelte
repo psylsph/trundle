@@ -9,6 +9,7 @@
     homeLine,
     mapOverlays,
     rideCommand,
+    skipAhead,
     teleportAt,
   } from './bridge'
   import Company from './Company.svelte'
@@ -20,7 +21,7 @@
   import { keyCmd } from './keys'
   import MapView from './MapView.svelte'
   import { rollingAverage } from './power'
-  import type { Frame, MsgLog, RideCmd, RoutePreview, TrainerInfo } from './types'
+  import type { Frame, MsgLog, RideCmd, RoutePreview, SkipTo, TrainerInfo } from './types'
 
   interface Props {
     frame: Frame | null
@@ -145,6 +146,23 @@
       .catch(report)
   }
 
+  // Not in a race: the ghost would be left behind for nothing.
+  let canSkip = $derived(
+    !home && !!frame?.snap.route && !frame.snap.route.done && !frame.company.some((c) => c.ghost),
+  )
+  let skipping = $state(false)
+  /** Stretches skipped: metres left of the route at each end. */
+  let skipped = $state.raw<[number, number][]>([])
+  function skip(to: SkipTo) {
+    skipAhead(to)
+      .then((stretch) => {
+        skipped = [...skipped, stretch]
+        skipping = false
+        err = null
+      })
+      .catch(report)
+  }
+
   function onKey(ev: KeyboardEvent) {
     const cmd = keyCmd(
       {
@@ -159,6 +177,8 @@
     if (cmd === 'debug') {
       debugOpen = !debugOpen
       ev.preventDefault()
+    } else if (cmd === 'skip') {
+      if (canSkip) skip({ kind: 'junction' })
     } else if (cmd) {
       ev.preventDefault()
       if (cmd.kind === 'camera') view = VIEWS[(VIEWS.indexOf(view) + 1) % VIEWS.length]
@@ -329,13 +349,31 @@
     overlays={overlaysGeo}
     route={home ? wayHome : route}
     remaining={progress?.remaining_m ?? 0}
+    skipped={home ? [] : skipped}
     company={frame?.company ?? []}
     onPick={(lon, lat) => {
-      if (debugOpen) teleportAt(lon, lat).catch(report)
+      if (skipping && canSkip) skip({ lon, lat })
+      else if (debugOpen) teleportAt(lon, lat).catch(report)
     }}
   />
   {#if frame?.company.length}<Company company={frame.company} />{/if}
   <div class="ways">
+    {#if canSkip && skipping}
+      <div class="skip" data-testid="skip-choices">
+        <button onclick={() => skip({ kind: 'junction' })}>Next Junction</button>
+        <button onclick={() => skip({ kind: 'metres', m: 1000 })}>1 km</button>
+        <button onclick={() => skip({ kind: 'metres', m: 5000 })}>5 km</button>
+        {#if view !== 'fp'}<p>Or click the route on the map.</p>{/if}
+      </div>
+    {/if}
+    {#if canSkip}
+      <button
+        onclick={() => (skipping = !skipping)}
+        data-testid="skip"
+        title="Skip Ahead Along the Route (N for the Next Junction)"
+        >{skipping ? '✕ Stay Here' : '⇥ Skip Ahead'}</button
+      >
+    {/if}
     {#if !home?.done}
       <button
         onclick={() => send({ kind: 'goHome' })}
@@ -456,6 +494,19 @@
     color: var(--ink);
     background: #fff;
     border-color: var(--ink);
+  }
+  .skip {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    padding: 0.5rem;
+    border-radius: 8px;
+    background: rgb(20 35 43 / 0.9);
+  }
+  .skip p {
+    margin: 0;
+    max-width: 11rem;
+    color: #fff;
   }
   .seg {
     display: flex;

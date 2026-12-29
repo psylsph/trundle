@@ -357,6 +357,37 @@ impl Route {
         before + here.clamp(from, to) - from
     }
 
+    /// The leg `gone_m` along the route, and where on it in point order.
+    pub fn place(&self, graph: &Graph, gone_m: f64) -> (Leg, f64) {
+        let i = self.leg_at(gone_m);
+        let (from, to, before) = self.spans[i];
+        let leg = self.path.legs[i];
+        // Its own inverse, so travel turns back into point order.
+        let at_m = along(graph, leg, (from + gone_m - before).clamp(from, to));
+        (leg, at_m)
+    }
+
+    fn leg_at(&self, gone_m: f64) -> usize {
+        self.spans
+            .partition_point(|s| s.2 <= gone_m)
+            .saturating_sub(1)
+    }
+
+    /// Carry on from `gone_m`, on the route again if it had been left.
+    pub fn jump(&mut self, gone_m: f64) {
+        self.at = self.leg_at(gone_m);
+        self.on = true;
+        self.done = false;
+    }
+
+    /// Each leg from the one at `gone_m` on, and the metres of route at its end.
+    pub fn ends_from(&self, gone_m: f64) -> impl Iterator<Item = (Leg, f64)> + '_ {
+        (self.leg_at(gone_m)..self.spans.len()).map(|i| {
+            let (from, to, before) = self.spans[i];
+            (self.path.legs[i], before + to - from)
+        })
+    }
+
     /// The rider is now on `leg`, `at_m` along its point order.
     pub fn follow(&mut self, graph: &Graph, leg: Leg, at_m: f64) {
         if self.done {

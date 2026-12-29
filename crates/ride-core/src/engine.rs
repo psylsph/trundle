@@ -101,6 +101,26 @@ impl Default for RideConfig {
     }
 }
 
+/// Where to skip to along the route.
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum SkipTo {
+    /// Just past the next junction.
+    Junction,
+    Metres {
+        m: f64,
+    },
+    /// The part of the route nearest to here, BNG metres.
+    Near {
+        position: [f64; 2],
+    },
+}
+
+/// Skipping stops short of the end by this much, so there is an end to ride.
+const LAST_M: f64 = 30.0;
+/// A place further than this from the route ahead is not on it.
+const PICK_M: f64 = 150.0;
+
 /// Where the ride starts.
 #[derive(Clone, Copy, Debug)]
 pub struct Start {
@@ -311,6 +331,71 @@ impl Engine {
     pub fn route_status(&self) -> Option<RouteStatus> {
         let route = self.route.as_ref()?;
         Some(route.status(&self.area.graph, self.at_m))
+    }
+
+    /// Move the rider ahead along the route, or back onto it: the metres of
+    /// route before and after. The distance ridden stays as it was.
+    pub fn skip(&mut self, to: SkipTo) -> Option<(f64, f64)> {
+        let graph = &self.area.graph;
+        let route = self.route.as_ref()?;
+        let now = route.status(graph, self.at_m);
+        let total = now.gone_m + now.remaining_m;
+        let ring = |leg: (SegmentId, Dir)| graph.segment(leg.0).is_some_and(|s| s.tags.roundabout);
+        let mut to_m = match to {
+            SkipTo::Metres { m } => now.gone_m + m,
+            SkipTo::Junction => route
+                .ends_from(now.gone_m)
+                .find(|&((segment, dir), end)| {
+                    end > now.gone_m + 1.0
+                        && (nav::is_decision(&nav::exits(graph, segment, dir, 0.0))
+                            || nav::roundabout_exits(graph, segment, dir).is_some())
+                })
+                .map_or(total, |(_, end)| end + 5.0),
+            SkipTo::Near { position: [x, y] } => {
+                // In steps of 10 m; where the route passes twice, the first.
+                let steps = (now.gone_m / 10.0).ceil() as u32..=(total / 10.0) as u32;
+                let (off, m) = steps
+                    .map(|i| {
+                        let m = f64::from(i) * 10.0;
+                        let ((segment, _), at_m) = route.place(graph, m);
+                        let p = graph.segment(segment).map(|s| s.point_at(at_m).0);
+                        let off = p.map_or(f64::INFINITY, |p| (p[0] - x).hypot(p[1] - y));
+                        ((off / 10.0).floor(), m)
+                    })
+                    .min_by(|a, b| a.0.total_cmp(&b.0))?;
+                if off * 10.0 > PICK_M {
+                    return None;
+                }
+                m
+            }
+        };
+        // Which way off a roundabout is settled on entering it: go past.
+        for (leg, end) in route.ends_from(to_m) {
+            if !ring(leg) {
+                break;
+            }
+            to_m = end + 5.0;
+        }
+        let to_m = to_m.min(total - LAST_M);
+        // Off the route, going back to where it was left is worth something.
+        if now.done || (now.on_route && to_m <= now.gone_m) {
+            return None;
+        }
+        let ((segment, dir), at_m) = route.place(graph, to_m);
+        self.seg = segment;
+        self.dir = dir;
+        self.at_m = at_m;
+        self.chosen = None;
+        self.ring_exit = None;
+        self.then = None;
+        self.elev_ema_m = self.area.elev_at(segment, at_m).unwrap_or(self.elev_ema_m);
+        if let Some(route) = &mut self.route {
+            route.jump(to_m);
+        }
+        if self.home.is_some() {
+            self.set_home(None);
+        }
+        Some((now.gone_m, to_m))
     }
 
     /// Carry on counting distance from an earlier, interrupted ride.
@@ -1265,6 +1350,68 @@ mod tests {
             }
             assert_eq!(e.seg, last);
         }
+    }
+
+    #[test]
+    fn skipping_moves_along_the_route_and_no_distance_is_ridden() {
+        let area = staggered();
+        // Up Main to the first junction, over it, and down South Lane.
+        let main = [0, 1, 4].map(|s| (s, Dir::Forward)).to_vec();
+        let fresh = || {
+            let mut e = engine(area.clone(), 0, 50.0);
+            e.set_route(follow(&area, main.clone()));
+            e.step(0.05, 200.0, RideAction::Camera);
+            e
+        };
+        let gone = |e: &Engine| e.route_status().unwrap().gone_m;
+
+        let mut e = fresh();
+        let before = e.distance;
+        let (from, to) = e.skip(SkipTo::Junction).unwrap();
+        assert!(from < 1.0 && (to - 155.0).abs() < 0.1, "{from} {to}");
+        assert_eq!((e.seg, e.distance), (1, before));
+        assert!((gone(&e) - to).abs() < 0.1);
+        e.skip(SkipTo::Junction).unwrap();
+        assert_eq!(e.seg, 4);
+        // No junction is left: to near the end, and then no further.
+        e.skip(SkipTo::Junction).unwrap();
+        assert!((e.route_status().unwrap().remaining_m - LAST_M).abs() < 0.1);
+        assert!(e.skip(SkipTo::Metres { m: 500.0 }).is_none());
+
+        let mut e = fresh();
+        e.skip(SkipTo::Metres { m: 100.0 }).unwrap();
+        assert!((gone(&e) - 100.0).abs() < 1.0);
+        let near = |x, y| SkipTo::Near { position: [x, y] };
+        assert!(e.skip(near(220.0, -80.0)).is_some());
+        // Looked for in steps of 10 m.
+        assert!((e.pose().0[1] + 80.0).abs() < 15.0);
+        // Not back, and not to somewhere else.
+        assert!(e.skip(near(3000.0, 3000.0)).is_none());
+
+        // Having left the route, it leads back onto it, and it is followed.
+        let mut e = fresh();
+        e.press(RideAction::Teleport {
+            segment: 3,
+            at_m: 100.0,
+        });
+        e.step(0.05, 200.0, RideAction::Camera);
+        assert!(!e.route_status().unwrap().on_route);
+        e.skip(SkipTo::Junction).unwrap();
+        while !e.route_status().unwrap().done {
+            let snap = e.step(0.05, 200.0, RideAction::Camera);
+            assert!(snap.route.unwrap().on_route);
+        }
+        assert_eq!(e.seg, 4);
+    }
+
+    #[test]
+    fn skipping_never_stops_on_a_roundabout() {
+        let legs = [0, 1, 2, 3, 7].map(|s| (s, Dir::Forward)).to_vec();
+        let mut e = engine(ring(), 0, 50.0);
+        e.set_route(follow(&ring(), legs));
+        e.step(0.05, 200.0, RideAction::Camera);
+        e.skip(SkipTo::Junction).unwrap();
+        assert_eq!(e.seg, 7);
     }
 
     #[test]

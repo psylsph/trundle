@@ -19,6 +19,10 @@ vi.mock('./lib/bridge', () => ({
   demTiles: async () => ({ tiles_dir: '', max_zoom: 14 }),
   mapOverlays: async () => ({ geojson: { features: [] }, missing: 0, problem: null }),
   homeLine: async () => way,
+  skipAhead: async (to: unknown) => {
+    seen.sent.push(to)
+    return [4000, 3000]
+  },
   rideCommand: async (cmd: RideCmd) => {
     seen.sent.push(cmd)
   },
@@ -116,6 +120,32 @@ describe('ride screen', () => {
     await fireEvent.click(getByText('Finish the Ride'))
     expect(onFinish).toHaveBeenCalled()
   })
+  it('skips ahead by button, key or a click on the map, and greys that out', async () => {
+    const { getByText, getByTestId, queryByTestId } = ride()
+    const pick = () => (seen.map.onPick as (lon: number, lat: number) => void)(-1, 51)
+    pick()
+    expect(seen.sent).toEqual([])
+    await fireEvent.keyDown(window, { code: 'KeyN' })
+    await vi.waitFor(() => expect(seen.map.skipped).toEqual([[4000, 3000]]))
+    await fireEvent.click(getByTestId('skip'))
+    await fireEvent.click(getByText('1 km'))
+    await vi.waitFor(() => expect(queryByTestId('skip-choices')).toBeNull())
+    await fireEvent.click(getByTestId('skip'))
+    pick()
+    expect(seen.sent).toEqual([
+      { kind: 'junction' },
+      { kind: 'metres', m: 1000 },
+      { lon: -1, lat: 51 },
+    ])
+  })
+
+  it('offers no skipping on the way home or once the route is done', () => {
+    for (const screen of [ride(riding), ride(undefined, ended)]) {
+      expect(screen.queryByTestId('skip')).toBeNull()
+      screen.unmount()
+    }
+  })
+
   it('offers a choice at the end of a route, and drops it when riding on', async () => {
     const { getByText, queryByTestId, onFinish } = ride(undefined, ended)
     getByText('Finish the Ride')

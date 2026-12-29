@@ -234,7 +234,7 @@ jump to 100–300 W; `0` stop pedalling; `Space` hold to coast; `S` 5 s sprint a
 `,`/`.` time 1×/2×/5×/10×/20×.
 
 Ride keys (any trainer): `←`/`→` junction exit; `B` hold brake; `U` U-turn;
-`H` take me home; `P` pause; `C` camera; `F1` debug panel. Window blur
+`H` take me home; `N` skip to the next junction; `P` pause; `C` camera; `F1` debug panel. Window blur
 releases every held key; shortcuts ignored while typing in a text field.
 
 ### Debug panel and faults
@@ -644,11 +644,10 @@ the UI lint/tests/build. No CI step calls a live map service.
 - ~~Ride-end choice~~ (built 2026-12-29): at the end of a route, or home:
   finish, cool down, or keep riding. A cool-down lasts five minutes; the hills
   fade out of the trainer over the first, then the ride finishes by itself.
-- **Skip along route** (planned): while following a planned route (generated
-  or GPX), skip ahead — jump to the next junction segment or pick a point
-  further along; the route re-plans from the current position on the same
-  Dijkstra as "take me home", and the skipped part greys out on the map. The
-  in-route counterpart to leaving the route and "Return to route" (§8).
+- ~~Skip along route~~ (built 2026-12-29): `N` for the next junction, or Skip
+  Ahead for 1 km, 5 km or a click on the route. Off the route, it leads back
+  onto it. What is skipped turns grey and counts as neither distance nor
+  climbing. Not offered in a race.
 - ~~Mark FIT exports as indoor~~ (built 2026-12-29): a ride is exported as a
   virtual activity with a map, or, if ticked, as plain indoor cycling
   (`sub_sport = 6`) without positions. How Strava shows each: not checked.

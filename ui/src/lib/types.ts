@@ -166,6 +166,12 @@ export type RideCmd =
   | { kind: 'fault'; name: string }
   | { kind: 'override'; pct: number | null }
 
+/** Where to skip to along the route: a click is on the map. */
+export type SkipTo =
+  | { kind: 'junction' }
+  | { kind: 'metres'; m: number }
+  | { lon: number; lat: number }
+
 /** The six fault buttons (§5), in display order. */
 export const FAULTS: { name: string; label: string; expected: string }[] = [
   { name: 'drop_data', label: 'Drop Data 3 s', expected: 'power fades and recovers' },

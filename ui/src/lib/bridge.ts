@@ -16,6 +16,7 @@ import type {
   RideSummary,
   OpenRoute,
   RoutePreview,
+  SkipTo,
   RouteWish,
   Setup,
   SetupDraft,
@@ -179,6 +180,11 @@ export async function mapOverlays(download: boolean): Promise<Overlays> {
 
 export async function teleportAt(lon: number, lat: number): Promise<void> {
   await invoke('teleport_at', { lon, lat })
+}
+
+/** Skip ahead along the route: the metres left of it before and after. */
+export async function skipAhead(to: SkipTo): Promise<[number, number]> {
+  return invoke('skip_ahead', { to })
 }
 
 /** What the heart rate strap did this ride: [ride time, words], oldest first. */

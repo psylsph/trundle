@@ -7,10 +7,17 @@ use serde::Serialize;
 use crate::RecordError;
 use crate::log::{Ride, RideLog, Sample, ends_finished};
 
-/// Every rise added up.
+/// Every rise added up, but none where the rider skipped ahead: there they
+/// moved much further than they rode.
 pub(crate) fn climbing_m(samples: &[Sample]) -> f64 {
+    let ridden = |w: &&[Sample]| {
+        let [a, b] = [w[0].position, w[1].position];
+        let moved = (b[0] - a[0]).hypot(b[1] - a[1]);
+        moved <= w[1].distance_m - w[0].distance_m + 25.0
+    };
     samples
         .windows(2)
+        .filter(ridden)
         .map(|w| (w[1].elevation_m - w[0].elevation_m).max(0.0))
         .sum()
 }
@@ -168,6 +175,17 @@ mod tests {
         assert!(read_finished(dir.path(), "1.ride").is_err());
         assert!(save_unfinished(dir.path(), "2.ride").is_err());
         assert!(find_unfinished(dir.path(), "../1.ride").is_err());
+    }
+
+    #[test]
+    fn a_hill_skipped_is_not_a_hill_climbed() {
+        let mut samples: Vec<_> = (1..=100).map(sample).collect();
+        let climbed = climbing_m(&samples);
+        for s in &mut samples[50..] {
+            s.position[1] += 800.0;
+            s.elevation_m += 60.0;
+        }
+        assert!((climbing_m(&samples) - climbed).abs() < 0.11);
     }
 
     #[test]

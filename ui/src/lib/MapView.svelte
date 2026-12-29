@@ -52,6 +52,8 @@
     route?: { line: [number, number][]; distance_m: number } | null
     /** Metres of the route still to ride. */
     remaining?: number
+    /** Stretches of the route skipped: metres left of it at each end. */
+    skipped?: [number, number][]
     /** The other riders. */
     company?: Companion[]
     onPick?: (lon: number, lat: number) => void
@@ -69,6 +71,7 @@
     overlays = null,
     route = null,
     remaining = 0,
+    skipped = [],
     company = [],
     onPick,
   }: Props = $props()
@@ -483,6 +486,42 @@
         before,
       )
     }
+  })
+
+  // What was skipped of it, in grey; not worth painting at street level.
+  $effect(() => {
+    if (!ready || !map || !trail || !map.getLayer('trail')) return
+    const lines = mode === 'fp' ? [] : skipped.map(([from, to]) => trail.ahead(from, from - to))
+    const data = {
+      type: 'FeatureCollection',
+      features: lines
+        .filter((line) => line.length > 1)
+        .map((coordinates) => ({
+          type: 'Feature',
+          properties: {},
+          geometry: { type: 'LineString', coordinates },
+        })),
+    } as Roads
+    const source = map.getSource('skipped') as GeoJSONSource | undefined
+    if (source) {
+      source.setData(data)
+      return
+    }
+    if (!data.features.length) return
+    map.addSource('skipped', { type: 'geojson', data })
+    map.addLayer(
+      {
+        id: 'skipped',
+        type: 'line',
+        source: 'skipped',
+        layout: { 'line-cap': 'round', 'line-join': 'round' },
+        paint: {
+          'line-color': '#7d868b',
+          'line-width': ['interpolate', ['linear'], ['zoom'], 11, 2.5, 14, 3.5, 17, 6, 20, 14],
+        },
+      },
+      'trail',
+    )
   })
 
   // Trees and hedges (tilted and first-person views), rebuilt round the

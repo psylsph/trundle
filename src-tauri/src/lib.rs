@@ -20,7 +20,7 @@ use tokio::sync::Mutex as AsyncMutex;
 
 use ride_core::area::AreaPack;
 use ride_core::company::{Companion, Friends, Ghost, Pace};
-use ride_core::engine::{DebugInfo, Engine, RideAction, RideConfig, Snapshot, Start};
+use ride_core::engine::{DebugInfo, Engine, RideAction, RideConfig, SkipTo, Snapshot, Start};
 use ride_core::generate::Wish;
 use ride_core::gpx::{Matched, Route};
 use ride_core::graph::Dir;
@@ -1684,6 +1684,41 @@ async fn teleport_at(lon: f64, lat: f64, state: State<'_, AppState>) -> Result<(
     Ok(())
 }
 
+/// Where the screen asks to skip to; a click on the map comes in degrees.
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+enum SkipWish {
+    Click { lon: f64, lat: f64 },
+    To(SkipTo),
+}
+
+/// Skip ahead along the route: the metres left of it before and after.
+#[tauri::command]
+async fn skip_ahead(to: SkipWish, state: State<'_, AppState>) -> Result<(f64, f64), String> {
+    let to = match to {
+        SkipWish::To(to) => to,
+        SkipWish::Click { lon, lat } => {
+            let (e, n) = wgs84_to_bng(lat, lon).map_err(|e| e.to_string())?;
+            SkipTo::Near { position: [e, n] }
+        }
+    };
+    let mut guard = state.session.lock().await;
+    let s = guard.as_mut().ok_or("not connected")?;
+    if s.ghost.is_some() {
+        return Err("skipping ahead would spoil the race".into());
+    }
+    let (from_m, to_m) = s.engine.skip(to).ok_or(match to {
+        SkipTo::Near { .. } => "click on the part of the route still to come",
+        _ => "there is no more of the route to skip",
+    })?;
+    s.recorder.note(Note {
+        elapsed_s: s.elapsed_s,
+        text: format!("route: skipped from {from_m:.0} m to {to_m:.0} m"),
+    });
+    let left = s.engine.route_status().map_or(0.0, |r| r.remaining_m);
+    Ok((left + to_m - from_m, left))
+}
+
 /// Debug panel: what the heart rate strap did, newest last.
 #[tauri::command]
 fn strap_events(state: State<'_, AppState>) -> Vec<(f64, String)> {
@@ -1749,6 +1784,7 @@ pub fn run() {
             dem_tiles,
             map_overlays,
             teleport_at,
+            skip_ahead,
             messages,
             strap_events
         ])
@@ -1882,6 +1918,23 @@ mod tests {
         let moved = Recorder::start(RideLog::create(dir.path(), &header).unwrap());
         moved.push(sample(&demo_area().unwrap(), 1, 60.0));
         assert_eq!(save_ride(moved).unwrap().unwrap().distance_m, 400.0);
+    }
+
+    #[test]
+    fn skip_wishes_match_the_ui() {
+        let wish = |json| serde_json::from_str::<SkipWish>(json).unwrap();
+        assert!(matches!(
+            wish(r#"{"kind":"junction"}"#),
+            SkipWish::To(SkipTo::Junction)
+        ));
+        assert!(matches!(
+            wish(r#"{"kind":"metres","m":1000}"#),
+            SkipWish::To(SkipTo::Metres { m: 1000.0 })
+        ));
+        assert!(matches!(
+            wish(r#"{"lon":-1.0,"lat":51.0}"#),
+            SkipWish::Click { .. }
+        ));
     }
 
     /// Every payload the UI sends (ui/src/lib/types.ts) must deserialize.
