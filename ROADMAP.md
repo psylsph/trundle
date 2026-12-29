@@ -39,8 +39,8 @@ These need the rider and the trainer, not code. Until they pass, the app is
 
 - **Stage C, in steps** (PLAN.md §9; the rider said yes on 2026-12-29): step 1,
   the live world, is built and waits for a real ride. Step 2 is under way —
-  the route line on the road is built; junction turns, friends and ghost and
-  railway bridges remain. Then step 3 (settings, Windows check).
+  the route line on the road and turning at junctions are built; friends and
+  ghost and railway bridges remain. Then step 3 (settings, Windows check).
 
 ### P2 — backlog, in order
 

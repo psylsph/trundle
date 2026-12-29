@@ -53,6 +53,7 @@ function frame(home?: RouteStatus, along = riding, cooldown_left_s?: number): Fr
     position_wgs84: [-1, 51],
     bearing_deg: 0,
     ahead: [],
+    road: [],
     elapsed_s: 10,
     end_of_map: null,
     map_loading: false,

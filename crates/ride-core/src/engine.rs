@@ -768,6 +768,14 @@ impl Engine {
             .collect()
     }
 
+    /// Where that path runs: a place every `step_m`, the rider's own first.
+    pub fn road_ahead(&self, horizon_m: f64, step_m: f64) -> Vec<[f64; 2]> {
+        self.path_ahead(horizon_m, step_m)
+            .into_iter()
+            .map_while(|(_, at)| Some(self.area.graph.segment(at.segment)?.point_at(at.at_m).0))
+            .collect()
+    }
+
     /// The road `ahead_m` along that same path.
     pub fn place_ahead(&self, ahead_m: f64) -> Option<PlaceAhead> {
         let (_, at) = self.path_ahead(ahead_m, ahead_m.max(0.01)).pop()?;
@@ -1606,6 +1614,8 @@ mod tests {
     fn profile_ahead_follows_the_chosen_exit() {
         let mut e = engine(split_road(), 0, 0.0);
         let straight = e.profile_ahead(150.0, 10.0);
+        let road = e.road_ahead(150.0, 10.0);
+        assert_eq!((road.len(), road[0]), (16, e.pose().0));
         assert_eq!(straight.len(), 16);
         let j = e.step(0.05, 0.0, RideAction::Camera).junction.unwrap();
         let north = j.exits.iter().position(|x| x.segment == 2).unwrap();

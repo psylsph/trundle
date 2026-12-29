@@ -1,6 +1,7 @@
 // Where the rider's eyes are, and how much detail this computer can manage.
 import type { View } from '../camera'
 import type { Frame } from '../types'
+import type { Line } from './line'
 import type { Eye, Level } from './world'
 
 /** Height of a rider's eyes above the road, and how far out from its middle. */
@@ -18,14 +19,11 @@ export function heightAhead(ahead: [number, number][], d: number): number {
   return a[1] + ((b[1] - a[1]) * (d - a[0])) / (b[0] - a[0] || 1)
 }
 
-export function eyeOf(frame: Frame): Eye {
-  const [e, n] = frame.snap.position
+export function eyeOf(frame: Frame, line: Line): Eye {
   const here = heightAhead(frame.ahead, 0)
   return {
-    e,
-    n,
+    ...line.at(frame),
     up: here,
-    heading: frame.snap.heading,
     pitch: Math.atan((heightAhead(frame.ahead, LOOK_M) - here) / LOOK_M - 0.01),
   }
 }

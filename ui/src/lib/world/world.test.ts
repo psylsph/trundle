@@ -4,6 +4,8 @@ import { fromView, heightAhead, nextLevel, toView } from './eye'
 import { patch } from './hills'
 import { hourAt, sunAt } from './hour'
 import { along, headings } from './join'
+import { Line } from './line'
+import type { Frame } from '../types'
 import { buildLamps, lampsAlong } from './lamps'
 import { levelled, parse, skinOf, type Road } from './square'
 import { Mesher } from './util'
@@ -250,6 +252,51 @@ describe('the eye', () => {
     expect(nextLevel('high', 60)).toBe('high')
     expect(nextLevel('high', 25)).toBe('medium')
     expect(nextLevel('low', 10)).toBe('low')
+  })
+})
+
+describe('the line ridden', () => {
+  /** Ride east, then turn north at the origin, a metre at a time. */
+  const ride = (line: Line, way: (d: number) => [number, number], from: number, to: number) => {
+    const out = []
+    for (let d = from; d <= to; d++) {
+      const [p, q] = [way(d), way(d + 0.01)]
+      const road = Array.from({ length: 13 }, (_, k) => way(d + 2 * k))
+      const heading = Math.atan2(q[1] - p[1], q[0] - p[0])
+      out.push({ d, ...line.at({ snap: { position: p, heading, speed: 7 }, road } as unknown as Frame) })
+    }
+    return out
+  }
+
+  it('is the road itself where that is straight', () => {
+    for (const { d, e, n, heading } of ride(new Line(), (d) => [d, 0], 0, 40)) {
+      expect(e).toBeCloseTo(d)
+      expect(n).toBeCloseTo(0)
+      expect(heading).toBeCloseTo(0)
+    }
+  })
+
+  it('rounds a right angle, looking into it first', () => {
+    const seen = ride(new Line(), (d) => (d < 0 ? [d, 0] : [0, d]), -40, 40)
+    const at = (d: number) => seen.find((s) => s.d === d)!
+    expect(at(-25).heading).toBeCloseTo(0)
+    expect(at(-3).heading).toBeGreaterThan(0.5)
+    expect(at(10).heading).toBeCloseTo(Math.PI / 2)
+    // Never off the tarmac, and never a jerk.
+    expect(Math.hypot(at(0).e, at(0).n)).toBeLessThan(2.1)
+    seen.slice(1).forEach((s, i) => {
+      expect(s.heading - seen[i].heading).toBeGreaterThan(-1e-9)
+      expect(s.heading - seen[i].heading).toBeLessThan(0.2)
+      expect(Math.hypot(s.e - seen[i].e, s.n - seen[i].n)).toBeLessThan(1.01)
+    })
+  })
+
+  it('goes by the ride when that turns round or skips', () => {
+    const line = new Line()
+    const back = ride(line, (d) => (d < 0 ? [d, 0] : [-d, 0]), -20, 20)
+    expect(back.every((s) => Number.isFinite(s.e + s.heading))).toBe(true)
+    expect(Math.abs(back.at(-1)!.heading)).toBeCloseTo(Math.PI)
+    expect(ride(line, (d) => [500, d], 0, 0)[0]).toMatchObject({ e: 500, n: 0 })
   })
 })
 

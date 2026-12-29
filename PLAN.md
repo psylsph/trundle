@@ -464,8 +464,9 @@ Visual stages:
   30 fps on low. The rider judged a prototype and said yes (29 December 2026).
   Built in steps, each ridden before the next: (1) the live world, **built**;
   (2) under way — the route is now painted on the road in the detailed view
-  too, and it follows the way home; junction turns, friends and ghost and
-  railway bridges remain; (3) settings, and a check on Windows (the display
+  too, it follows the way home, and corners are ridden round (`line.ts`: the
+  road averaged 8 m either way, the eyes aimed further on the faster the ride);
+  friends and ghost and railway bridges remain; (3) settings, and a check on Windows (the display
   settings during a ride below are already built). It is a choice, "Rider's
   View", and the simple view stays for slower graphics and whenever the
   detailed one cannot draw.

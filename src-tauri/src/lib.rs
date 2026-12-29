@@ -70,6 +70,9 @@ const SPRINT_S: f64 = 5.0;
 /// The elevation strip: how far ahead, and how often it is sampled.
 const AHEAD_M: f64 = 1000.0;
 const AHEAD_STEP_M: f64 = 20.0;
+/// Enough road to round a corner by, and how closely it is followed.
+const ROAD_M: f64 = 24.0;
+const ROAD_STEP_M: f64 = 2.0;
 /// A dead end this close to unmapped ground is the end of the map.
 const EDGE_MARGIN_M: f64 = 60.0;
 /// An interrupted ride may be picked up on a road this close to where it
@@ -95,6 +98,8 @@ pub struct Frame {
     pub bearing_deg: f64,
     /// `[distance_m, elevation_m]` along the path ahead.
     pub ahead: Vec<[f64; 2]>,
+    /// The next few metres of that path, for taking corners: BNG metres.
+    pub road: Vec<[f64; 2]>,
     /// Ride time, excluding pauses.
     pub elapsed_s: f64,
     /// `[lon, lat]` of the edge of the map, when the road ahead runs out
@@ -884,6 +889,7 @@ async fn run_loop(state: AppState) {
                 position_wgs84: lonlat(snap.position),
                 bearing_deg: compass(snap.heading),
                 ahead: s.engine.profile_ahead(AHEAD_M, AHEAD_STEP_M),
+                road: s.engine.road_ahead(ROAD_M, ROAD_STEP_M),
                 elapsed_s: s.elapsed_s,
                 end_of_map: end_of_map(s, &snap),
                 map_loading: s.map_loading(),
