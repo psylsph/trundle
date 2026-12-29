@@ -61,6 +61,8 @@ export interface RideOptions {
   real: boolean
   feelPct: number
   heart: HeartChoice
+  /** The rider's highest heart rate, for the zones. */
+  maxHeartBpm?: number | null
   /** An unfinished ride to carry on with; it decides `demo` and `real`. */
   resume: string | null
   /** The name of a saved GPX route to follow. */

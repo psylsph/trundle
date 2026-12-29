@@ -11,7 +11,7 @@
     saveUnfinished,
   } from './lib/bridge'
   import { FRIENDS, pacesOf } from './lib/company'
-  import { describeRide, rideDate } from './lib/format'
+  import { describeRide, rideDate, readMaxHeart } from './lib/format'
   import Generate from './lib/Generate.svelte'
   import { POWER_WINDOWS, savedPowerWindow } from './lib/power'
   import Ride from './lib/Ride.svelte'
@@ -57,6 +57,7 @@
   let busy = $state(false)
   let real = $state(localStorage.getItem('trainer') === 'kickr')
   let heart = $state<HeartChoice>((localStorage.getItem('heart') as HeartChoice | null) ?? 'off')
+  let maxHeart = $state<number | null>(readMaxHeart(localStorage.getItem('maxHeart')))
   let friends = $state(localStorage.getItem('friends') ?? 'none')
   let feel = $state(50)
   let powerWindow = $state(savedPowerWindow(localStorage.getItem('powerWindow')))
@@ -112,6 +113,7 @@
           real,
           feelPct: feel,
           heart,
+          maxHeartBpm: heart === 'off' ? null : readMaxHeart(maxHeart),
           resume: resume ?? null,
           route: along,
           ghost,
@@ -364,6 +366,25 @@
           {/if}
         </select>
       </label>
+      {#if heart !== 'off'}
+        <label class="row">
+          Maximum Heart Rate
+          <input
+            type="number"
+            min="100"
+            max="230"
+            placeholder="For Zones"
+            bind:value={maxHeart}
+            onchange={() => {
+              // Anything that cannot be one is cleared, not quietly ignored.
+              maxHeart = readMaxHeart(maxHeart)
+              localStorage.setItem('maxHeart', String(maxHeart ?? ''))
+            }}
+            disabled={busy}
+            data-testid="max-heart"
+          />
+        </label>
+      {/if}
       <label class="row">
         Ride With
         <select

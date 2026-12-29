@@ -129,6 +129,8 @@ export interface Frame {
   record_problem: string | null
   /** Null when riding without a heart rate monitor. */
   heart: HeartStatus | null
+  /** 1 to 5, when there is a reading and the rider has set their maximum. */
+  heart_zone: number | null
   simulated: boolean
   time_scale: number
 }
@@ -236,6 +238,8 @@ export interface RideDetail extends RideSummary {
   max_power_w: number
   average_cadence_rpm: number
   max_heart_rate_bpm: number | null
+  /** Seconds in each of the five heart rate zones. */
+  zone_seconds: number[] | null
   line: [number, number][]
   profile: [number, number][]
 }

@@ -12,7 +12,7 @@ use ride_core::gpx::{self, Matched};
 use ride_core::graph::Dir;
 use ride_data::coords::{bng_to_wgs84, wgs84_to_bng};
 use ride_record::log::Ride;
-use ride_record::rides::Summary;
+use ride_record::rides::{self, Summary};
 
 /// As fine as the roads themselves, so the trail stays on them round bends.
 const STEP_M: f64 = 5.0;
@@ -37,6 +37,8 @@ pub struct RideDetail {
     pub max_power_w: f64,
     pub average_cadence_rpm: f64,
     pub max_heart_rate_bpm: Option<u8>,
+    /// Seconds in each heart rate zone.
+    pub zone_seconds: Option<[u32; 5]>,
     pub line: Vec<[f64; 2]>,
     pub profile: Vec<[f64; 2]>,
 }
@@ -263,6 +265,7 @@ pub fn detail(summary: Summary, ride: &Ride) -> RideDetail {
         max_speed_mps: max(|s| s.speed_mps),
         max_power_w: max(|s| s.power_w),
         average_cadence_rpm: pedalled.iter().sum::<f64>() / pedalled.len().max(1) as f64,
+        zone_seconds: rides::zone_seconds(ride),
         max_heart_rate_bpm: samples.iter().filter_map(|s| s.heart_rate_bpm).max(),
         line: samples
             .iter()

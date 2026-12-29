@@ -236,6 +236,23 @@ describe('company', () => {
   })
 })
 
+describe('heart rate zones', () => {
+  it('take a maximum, kept for next time, and clear one that cannot be', async () => {
+    const screen = await start()
+    await fireEvent.change(screen.getByTestId('heart-choice'), { target: { value: 'strap' } })
+    const box = screen.getByTestId('max-heart') as HTMLInputElement
+    const type = async (value: string) => {
+      await fireEvent.input(box, { target: { value } })
+      await fireEvent.change(box)
+    }
+    await type('185')
+    expect(localStorage.getItem('maxHeart')).toBe('185')
+    await type('185185')
+    expect(box.value).toBe('')
+    expect(localStorage.getItem('maxHeart')).toBe('')
+  })
+})
+
 describe('routes', () => {
   it('are previewed when added, kept for later, and deleted only when confirmed', async () => {
     const screen = await start()

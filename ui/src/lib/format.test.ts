@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { closestBearing, describeHeart, describeRide, fileLabel, formatDistance, formatSpeed, mToKm, mpsToKmh } from './format'
+import { closestBearing, describeHeart, describeRide, fileLabel, formatDistance, formatSpeed, mToKm, mpsToKmh, readMaxHeart } from './format'
 
 describe('describeRide', () => {
   it('sums a ride up in one line', () => {
@@ -76,5 +76,12 @@ describe('formatDistance', () => {
   it('formats with two decimals and unit', () => {
     expect(formatDistance(1234)).toBe('1.23 km')
     expect(formatDistance(500)).toBe('0.50 km')
+  })
+})
+
+describe('readMaxHeart', () => {
+  it('takes a believable maximum and nothing else', () => {
+    expect(['185', 200, '184.6'].map(readMaxHeart)).toEqual([185, 200, 185])
+    expect([null, '', 'fast', 60, 300].map(readMaxHeart)).toEqual([null, null, null, null, null])
   })
 })

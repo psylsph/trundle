@@ -32,6 +32,25 @@ pub(crate) fn heart_rate(samples: &[Sample]) -> Option<(f64, u8)> {
     ))
 }
 
+/// The zone, 1 to 5, of a heart at `bpm`: a tenth of `max_bpm` each from half
+/// of it up. Anything lower counts as the first, anything higher as the last.
+pub fn heart_zone(bpm: u8, max_bpm: u8) -> usize {
+    let tenths = usize::from(bpm) * 10 / usize::from(max_bpm.max(1));
+    tenths.clamp(5, 9) - 4
+}
+
+/// Seconds in each zone, if the ride knows the rider's highest heart rate and
+/// had a monitor.
+pub fn zone_seconds(ride: &Ride) -> Option<[u32; 5]> {
+    let max = ride.header.max_heart_bpm?;
+    let mut seconds = [0; 5];
+    // A sample is a second.
+    for bpm in ride.samples.iter().filter_map(|s| s.heart_rate_bpm) {
+        seconds[heart_zone(bpm, max) - 1] += 1;
+    }
+    (seconds != [0; 5]).then_some(seconds)
+}
+
 /// The figures for one ride.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Summary {
@@ -186,6 +205,20 @@ mod tests {
             s.elevation_m += 60.0;
         }
         assert!((climbing_m(&samples) - climbed).abs() < 0.11);
+    }
+
+    #[test]
+    fn zones_are_tenths_of_the_highest_heart_rate() {
+        let zones = [40, 100, 119, 120, 140, 160, 179, 180, 210].map(|b| heart_zone(b, 200));
+        assert_eq!(zones, [1, 1, 1, 2, 3, 4, 4, 5, 5]);
+
+        let dir = tempfile::tempdir().unwrap();
+        crashed(dir.path(), 1, 100);
+        let mut ride = Ride::read(&dir.path().join("1.ride")).unwrap();
+        assert_eq!(zone_seconds(&ride), None);
+        // 140 bpm, bar every fifth second without a reading.
+        ride.header.max_heart_bpm = Some(200);
+        assert_eq!(zone_seconds(&ride), Some([0, 0, 80, 0, 0]));
     }
 
     #[test]

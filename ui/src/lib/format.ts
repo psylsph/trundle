@@ -51,6 +51,15 @@ export function describeHeart(h: HeartStatus): string {
   return h.name ? 'Heart Rate Lost, Reconnecting' : 'Looking for Heart Rate'
 }
 
+/** Heart rate zones 1 to 5, easy to flat out; all take dark text. */
+export const ZONE_COLOURS = ['#b9c6cc', '#6db7f2', '#6fd08c', '#ffb03b', '#ff7d6e']
+
+/** A maximum heart rate as typed, or null if it cannot be one. */
+export function readMaxHeart(typed: unknown): number | null {
+  const bpm = Math.round(Number(typed))
+  return bpm >= 100 && bpm <= 230 ? bpm : null
+}
+
 /** When a ride started, e.g. "29 Dec 2026, 10:48". */
 export function rideDate(unixMs: number): string {
   return new Date(unixMs).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })

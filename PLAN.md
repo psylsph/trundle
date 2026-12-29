@@ -543,14 +543,13 @@ run, B the home-hill check. Everything code-side is built and committed.
    Reality check (§7) still to do.
 8. ⏳ Task 8: first run, loader, offline relaunch, 2D ride UI, junction panel,
    elevation strip, end-of-map U-turn all done. Stage 2 gate: ✅ 10 km /
-   10-turn ride (2026-12-29); **home-hill check open**. Not built: live area extension
-   mid-ride, cached-area viewer/delete.
+   10-turn ride (2026-12-29); **home-hill check open**. Live area extension mid-ride built.
+   Not built: cached-area viewer/delete.
 9. ✅ Task 9: `FtmsTrainer` + `BtleLink`, reconnect/fade/auto-pause, power
    sanity filter, trainer choice and feel slider; first real KICKR ride
    2026-12-29. ✅ Stage 3 gate: 45-minute ride (56 min, 2026-12-29).
 10. ⏳ Task 10 (v1): recorder + crash recovery, past rides + FIT export, heart
-    rate, summary screen and GPX routes done. **Not built:** take me home.
-    Stage 4 gate = v1.
+    rate, summary screen, GPX routes and take me home done. Stage 4 gate = v1.
 11. ⏳ Stage 5: Stage B live (see §9); Stage C not started.
 12. ⏳ Stage 6: packaging/rename/backlog — deferred, personal use.
 
@@ -558,7 +557,7 @@ run, B the home-hill check. Everything code-side is built and committed.
 
 1. Ride-gate items that need the bike: home-hill reality check, Wahoo power
    check.
-2. Remaining v1 code: take me home (and with it, riding to a route's start).
+2. The backlog (§14), each feature agreed with the rider first.
 3. Stage B lessons learned on real rides, then decide Stage C.
 
 ## 12. Testing
@@ -624,9 +623,10 @@ the UI lint/tests/build. No CI step calls a live map service.
   matters. Speed-driven like the gradient slider: a sound toggle and volume
   in settings, off by default. Never blocks or pauses the ride; the engine
   does not depend on it. Stage C (§9) companion to the 3D scene.
-- **Heart rate zones** (planned): five colour-coded zones from the strap with
-  a configurable max HR, shown on the ride screen and logged per second (log
-  format extension; older logs still read).
+- ~~Heart rate zones~~ (built 2026-12-29): with a maximum heart rate set on the
+  start screen, five zones (a tenth of it each, from half) are coloured on the
+  ride screen, and the summary shows the time in each. The maximum is kept with
+  the ride, and the heart rate each second, so zones are worked out, not stored.
 - **Route flyover preview** (planned): an animated rider's-eye flyover of a
   generated or GPX route over the Stage B terrain before committing; reuses
   the route-ahead line and the cached DEM tiles.

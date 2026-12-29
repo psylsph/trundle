@@ -45,6 +45,9 @@ pub struct Header {
     /// The earlier ride being raced, by file name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ghost: Option<String>,
+    /// The rider's highest heart rate, which sets their zones.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_heart_bpm: Option<u8>,
 }
 
 /// One second of riding.
@@ -327,6 +330,7 @@ pub(crate) mod tests {
             feel_pct: 50.0,
             route: None,
             ghost: None,
+            max_heart_bpm: None,
         }
     }
 

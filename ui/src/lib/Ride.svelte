@@ -16,7 +16,7 @@
   import DebugPanel from './DebugPanel.svelte'
   import { gradeColour, gradeInk } from './elevation'
   import ElevationStrip from './ElevationStrip.svelte'
-  import { describeHeart, formatDistance, formatDuration } from './format'
+  import { describeHeart, formatDistance, formatDuration, ZONE_COLOURS } from './format'
   import JunctionPanel from './JunctionPanel.svelte'
   import { keyCmd } from './keys'
   import MapView from './MapView.svelte'
@@ -250,7 +250,16 @@
           title={frame.heart.name ?? ''}
           data-testid="heart"
         >
-          {describeHeart(frame.heart)}
+          <!-- The zone takes the place of the unit: with both, the header wraps. -->
+          {frame.heart_zone ? frame.heart.bpm : describeHeart(frame.heart)}
+          {#if frame.heart_zone}
+            <span
+              class="zone"
+              style:background={ZONE_COLOURS[frame.heart_zone - 1]}
+              title="Heart Rate Zone"
+              data-testid="zone">Z{frame.heart_zone}</span
+            >
+          {/if}
         </dd>
       </div>
     {/if}
@@ -441,6 +450,11 @@
     margin: 0;
     font: 600 1.7rem/1.1 var(--figures);
     white-space: nowrap;
+  }
+  .zone {
+    padding: 0 0.35rem;
+    border-radius: 4px;
+    color: var(--ink);
   }
   .badge {
     background: var(--sign-yellow);

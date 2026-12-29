@@ -111,6 +111,8 @@ pub struct Frame {
     pub record_problem: Option<String>,
     /// `None` when riding without a heart rate monitor.
     pub heart: Option<HeartStatus>,
+    /// 1 to 5, when there is a reading and the rider has set their maximum.
+    pub heart_zone: Option<usize>,
     pub simulated: bool,
     pub time_scale: f64,
 }
@@ -203,6 +205,8 @@ struct RideOptions {
     real: bool,
     feel_pct: f64,
     heart: HeartChoice,
+    #[serde(default)]
+    max_heart_bpm: Option<u8>,
     resume: Option<String>,
     /// The name of a saved GPX route to follow.
     #[serde(default)]
@@ -298,6 +302,7 @@ struct Session {
     engine: Engine,
     bike: Bike,
     heart: Heart,
+    max_heart_bpm: Option<u8>,
     recorder: Recorder,
     /// Ride time of the next sample, once a second.
     next_record_s: f64,
@@ -682,6 +687,11 @@ async fn run_loop(state: AppState) {
                 simulated: matches!(s.bike, Bike::Sim(_)),
                 trainer_problem,
                 record_problem: s.recorder.problem(),
+                heart_zone: heart
+                    .as_ref()
+                    .and_then(|h| h.bpm)
+                    .zip(s.max_heart_bpm)
+                    .map(|(bpm, max)| rides::heart_zone(bpm, max)),
                 heart,
                 time_scale: TIME_SCALES[s.time_scale_idx],
             };
@@ -1211,6 +1221,7 @@ async fn connect(
         real,
         feel_pct,
         heart,
+        max_heart_bpm,
         resume,
         route,
         ghost,
@@ -1236,6 +1247,11 @@ async fn connect(
     let (route, ghost) = match &interrupted {
         Some((_, ride)) => (ride.header.route.clone(), ride.header.ghost.clone()),
         None => (route, ghost),
+    };
+    // A ride carried on with keeps its zones.
+    let max_heart_bpm = match &interrupted {
+        Some((_, ride)) => ride.header.max_heart_bpm,
+        None => max_heart_bpm,
     };
     let line = match Line::read(&state, route.as_ref(), ghost.as_ref()) {
         // A route deleted since is no reason to lose the ride.
@@ -1331,6 +1347,7 @@ async fn connect(
                 feel_pct,
                 route,
                 ghost,
+                max_heart_bpm,
             },
         ),
     };
@@ -1354,6 +1371,7 @@ async fn connect(
     let session = Session {
         engine,
         heart: Heart::start(heart, info.simulated),
+        max_heart_bpm,
         bike,
         recorder: Recorder::start(log),
         next_record_s: elapsed_s.floor() + 1.0,
@@ -1882,6 +1900,7 @@ mod tests {
             feel_pct: 50.0,
             route: None,
             ghost: None,
+            max_heart_bpm: None,
         };
         let recorder = Recorder::start(RideLog::create(dir.path(), &header).unwrap());
         recorder.push(sample(&demo_area().unwrap(), 1, 60.0));
@@ -1910,6 +1929,7 @@ mod tests {
             feel_pct: 50.0,
             route: None,
             ghost: None,
+            max_heart_bpm: None,
         };
         let still = Recorder::start(RideLog::create(dir.path(), &header).unwrap());
         assert_eq!(save_ride(still).unwrap(), None);

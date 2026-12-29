@@ -1,7 +1,14 @@
 <script lang="ts">
   // One finished ride: where it went, the figures, and the FIT export.
   import { exportRide, openStrava, rideDetail, showExport } from './bridge'
-  import { fileLabel, formatDistance, formatDuration, formatSpeed, rideDate } from './format'
+  import {
+    fileLabel,
+    formatDistance,
+    formatDuration,
+    formatSpeed,
+    rideDate,
+    ZONE_COLOURS,
+  } from './format'
   import RouteShape from './RouteShape.svelte'
   import type { RideDetail } from './types'
 
@@ -55,6 +62,8 @@
       : [],
   )
 
+  const longest = $derived(Math.max(1, ...(ride?.zone_seconds ?? [])))
+
   async function save() {
     if (!ride) return
     busy = true
@@ -82,6 +91,18 @@
         </div>
       {/each}
     </dl>
+    {#if ride.zone_seconds}
+      <div class="zones" data-testid="zones">
+        <h2>Heart Rate Zones</h2>
+        {#each ride.zone_seconds as seconds, i (i)}
+          <span>Zone {i + 1}</span>
+          <span class="bar">
+            <i style:width={`${(seconds / longest) * 100}%`} style:background={ZONE_COLOURS[i]}></i>
+          </span>
+          <span class="time">{formatDuration(seconds)}</span>
+        {/each}
+      </div>
+    {/if}
     <RouteShape line={ride.line} profile={ride.profile} />
     <label>
       <input type="checkbox" bind:checked={trim} />
@@ -141,6 +162,26 @@
   dd {
     margin: 0;
     font: 700 1.8rem/1.2 var(--figures);
+  }
+  .zones {
+    display: grid;
+    grid-template-columns: auto 1fr auto;
+    align-items: center;
+    gap: 0.3rem 0.8rem;
+  }
+  h2 {
+    grid-column: 1 / -1;
+    margin: 0;
+    font-size: 1rem;
+  }
+  .bar i {
+    display: block;
+    height: 0.9rem;
+    border-radius: 3px;
+  }
+  .time {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
   }
   .path {
     overflow-wrap: anywhere;
