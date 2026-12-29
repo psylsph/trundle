@@ -66,6 +66,12 @@ export function fileLabel(unixMs: number): string {
   )
 }
 
+/** The one of `bearings` nearest to `wanted`, going the short way round. */
+export function closestBearing(bearings: number[], wanted: number): number {
+  const off = (b: number) => Math.abs(((b - wanted + 540) % 360) - 180)
+  return bearings.reduce((best, b) => (off(b) < off(best) ? b : best), bearings[0] ?? 0)
+}
+
 /** A compass bearing in words. */
 export function compassName(deg: number): string {
   const names = ['north', 'north-east', 'east', 'south-east', 'south', 'south-west', 'west', 'north-west']

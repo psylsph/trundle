@@ -99,6 +99,18 @@ impl Store {
         Ok(())
     }
 
+    /// Change the weight alone, leaving home and any draft place as they are.
+    pub fn save_mass(&self, mass_kg: f64) -> Result<(), DataError> {
+        if let Some(setup) = self.setup()? {
+            let setup = Setup { mass_kg, ..setup };
+            self.put("setup", &serde_json::to_string(&setup).map_err(err)?)?;
+        }
+        if let Some(draft) = self.draft()? {
+            self.save_draft(&SetupDraft { mass_kg, ..draft })?;
+        }
+        Ok(())
+    }
+
     pub fn draft(&self) -> Result<Option<SetupDraft>, DataError> {
         match self.get("draft")? {
             Some(json) => serde_json::from_str(&json).map(Some).map_err(err),
@@ -162,6 +174,23 @@ mod tests {
             assert_eq!(store.setup().unwrap(), None);
             store.save_setup(&setup).unwrap();
         }
-        assert_eq!(Store::open(&path).unwrap().setup().unwrap(), Some(setup));
+        let store = Store::open(&path).unwrap();
+        assert_eq!(store.setup().unwrap(), Some(setup));
+
+        let draft = SetupDraft {
+            name: "elsewhere".into(),
+            lat: 54.5,
+            lon: -3.1,
+            mass_kg: 92.0,
+            radius_km: 5.0,
+        };
+        store.save_draft(&draft).unwrap();
+        store.save_mass(80.0).unwrap();
+        let mass_kg = 80.0;
+        assert_eq!(store.setup().unwrap(), Some(Setup { mass_kg, ..setup }));
+        assert_eq!(
+            store.draft().unwrap(),
+            Some(SetupDraft { mass_kg, ..draft })
+        );
     }
 }

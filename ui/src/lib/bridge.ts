@@ -39,6 +39,11 @@ export async function snapRoad(lon: number, lat: number): Promise<Snap> {
   return invoke('snap_road', { lon, lat })
 }
 
+/** Change the weight without going through the map again. */
+export async function saveMass(massKg: number): Promise<void> {
+  await invoke('save_mass', { massKg })
+}
+
 export async function saveSetup(setup: Setup): Promise<void> {
   await invoke('save_setup', { setup })
 }

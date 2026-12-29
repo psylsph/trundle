@@ -197,6 +197,7 @@ fn is_busy(e: &DataError) -> bool {
             ..
         } | DataError::Request { .. }
             | DataError::RoadsUnreachable
+            | DataError::RoadsBusy
     )
 }
 

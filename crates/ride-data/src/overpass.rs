@@ -129,6 +129,9 @@ impl OverpassSource {
             .await
             .map_err(|e| DataError::req("overpass", e))?;
         let status = resp.status();
+        if matches!(status.as_u16(), 429 | 502..=504) {
+            return Err(DataError::RoadsBusy);
+        }
         if !status.is_success() {
             return Err(DataError::Status {
                 service: "overpass".into(),
@@ -159,6 +162,11 @@ impl Source for OverpassSource {
             let at = (first + i) % self.servers.len();
             match self.ask(&self.servers[at], query.clone()).await {
                 Err(DataError::Request { .. }) => {}
+                Err(DataError::RoadsBusy) => {
+                    // Next time, see whether the main server is back.
+                    self.current.store(0, Ordering::Relaxed);
+                    return Err(DataError::RoadsBusy);
+                }
                 answer => {
                     self.current.store(at, Ordering::Relaxed);
                     return parse_overpass(&answer?);
@@ -245,6 +253,16 @@ mod tests {
             assert_eq!(source.roads(&tile()).await.is_ok(), ok);
             assert_eq!(hits.load(Ordering::Relaxed), 0);
         }
+    }
+
+    #[tokio::test]
+    async fn a_busy_backup_sends_the_next_try_back_to_the_main_server() {
+        let (backup, _) = server("504 Gateway Timeout").await;
+        let source = OverpassSource::with_servers(vec![dead().await, backup]).unwrap();
+        let err = source.roads(&tile()).await.unwrap_err();
+        assert!(matches!(err, DataError::RoadsBusy), "{err:?}");
+        assert!(err.to_string().contains("too busy"));
+        assert_eq!(source.current.load(Ordering::Relaxed), 0);
     }
 
     #[tokio::test]

@@ -56,6 +56,11 @@ pub enum DataError {
         "the road map service can't be reached: check your internet connection, or try again later"
     )]
     RoadsUnreachable,
+    /// A road map server answered that it is overloaded.
+    #[error(
+        "the road map service is too busy right now: try again in a few minutes (what has already downloaded is kept)"
+    )]
+    RoadsBusy,
     /// The service replied with a non-2xx status.
     #[error("{service}: HTTP {status}")]
     Status { service: String, status: u16 },

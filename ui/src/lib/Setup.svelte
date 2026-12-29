@@ -1,8 +1,8 @@
 <script lang="ts">
   // First run (implementation-plan §5.1): weight and area size, find home,
   // download the roads round it, click your own road and pick a direction.
-  import { prepareArea, saveSetup, searchPlace, snapRoad } from './bridge'
-  import { areaDownloadGb, compassName, parseLatLon } from './format'
+  import { prepareArea, saveMass, saveSetup, searchPlace, snapRoad } from './bridge'
+  import { areaDownloadGb, closestBearing, compassName, parseLatLon } from './format'
   import MapView from './MapView.svelte'
   import type { Place, Progress, Setup, SetupDraft, Snap } from './types'
 
@@ -64,15 +64,40 @@
     })
   }
 
+  function fetchArea({ name, lat, lon }: Place) {
+    const chosen = { name, lat, lon, mass_kg: mass, radius_km: radius }
+    return prepareArea(chosen, refresh, (p) => {
+      progress = p
+    })
+  }
+
   function download(place: Place) {
     known = place
     attempt(async () => {
-      const { name, lat, lon } = place
-      const chosen = { name, lat, lon, mass_kg: mass, radius_km: radius }
-      geojson = await prepareArea(chosen, refresh, (p) => {
-        progress = p
-      })
+      const area = await fetchArea(place)
+      snap = null
+      const home = previous?.home
+      if (home && home.lat === place.lat && home.lon === place.lon) {
+        // Already confirmed once: ready to save, or click to move it.
+        snap = await snapRoad(home.lon, home.lat)
+        bearing = closestBearing(snap.bearings, home.bearing_deg)
+      }
       centre = [place.lon, place.lat]
+      geojson = area
+    })
+  }
+
+  /** Keep the saved home and change the weight, and the area if it differs. */
+  function saveChanges(saved: Setup) {
+    attempt(async () => {
+      if (radius === saved.radius_km && !refresh) {
+        await saveMass(mass)
+      } else {
+        const { lat, lon } = saved.home
+        await fetchArea({ name: 'your saved home', lat, lon })
+        await saveSetup({ mass_kg: mass, radius_km: radius, home: saved.home })
+      }
+      onDone()
     })
   }
 
@@ -112,12 +137,35 @@
       About {areaDownloadGb(radius).toFixed(1)} GB of 1 m elevation data, downloaded once. England
       only.
     </p>
+    {#if previous}
+      {@const saved = previous}
+      <button
+        disabled={busy || !mass}
+        onclick={() => saveChanges(saved)}
+        data-testid="save-changes"
+      >
+        {radius === saved.radius_km && !refresh ? 'Save' : 'Save and download the map'}
+      </button>
+      <p class="muted small">Keeps your home where it is. To move it:</p>
+    {/if}
     {#if known}
       {@const place = known}
-      <button disabled={busy} onclick={() => download(place)} data-testid="known-place">
-        Carry on with {place.name}
+      <button
+        class={{ ghost: previous !== null }}
+        disabled={busy}
+        onclick={() => download(place)}
+        data-testid="known-place"
+      >
+        {place.lat === previous?.home.lat && place.lon === previous.home.lon
+          ? 'Move home on the map'
+          : `Carry on with ${place.name}`}
       </button>
       <p class="muted small">Map data already downloaded is kept. Or search for somewhere else:</p>
+    {/if}
+    {#if !previous}
+      <p class="muted small">
+        Next you'll click the road outside your door on the map, then press Save home.
+      </p>
     {/if}
     <form onsubmit={search}>
       <label>
@@ -155,7 +203,7 @@
       {#if snap}
         Start on <strong>{snap.name ?? 'unnamed road'}</strong>, heading
       {:else}
-        Click the road outside your door.
+        Click the road outside your door, then press Save home.
       {/if}
     </span>
     {#if snap}
@@ -164,8 +212,8 @@
           {compassName(b)}
         </button>
       {/each}
-      <button disabled={busy} onclick={save} data-testid="save-home">Save home</button>
     {/if}
+    <button disabled={busy || !snap} onclick={save} data-testid="save-home">Save home</button>
     {#if err}<span class="err">{err}</span>{/if}
     <span class="spacer"></span>
     <button class="ghost" onclick={() => (geojson = null)}>Back</button>

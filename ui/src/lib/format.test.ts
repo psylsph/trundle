@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { describeHeart, describeRide, fileLabel, formatDistance, formatSpeed, mToKm, mpsToKmh } from './format'
+import { closestBearing, describeHeart, describeRide, fileLabel, formatDistance, formatSpeed, mToKm, mpsToKmh } from './format'
 
 describe('describeRide', () => {
   it('sums a ride up in one line', () => {
@@ -20,6 +20,14 @@ describe('describeRide', () => {
     expect(describeRide({ ...ride, average_heart_rate_bpm: 141.6 })).toBe(
       '12.34 km in 41:05, 120 m climbed, 182 W average, 142 bpm average',
     )
+  })
+})
+
+describe('closestBearing', () => {
+  it('goes the short way round north', () => {
+    expect(closestBearing([170, 350], 5)).toBe(350)
+    expect(closestBearing([10, 190], 355)).toBe(10)
+    expect(closestBearing([], 90)).toBe(0)
   })
 })
 

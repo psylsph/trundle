@@ -751,12 +751,25 @@ async fn snap_road(lon: f64, lat: f64, state: State<'_, AppState>) -> Result<Sna
     loader::snap(&pack, lat, lon).map_err(|e| e.to_string())
 }
 
+fn check_mass(mass_kg: f64) -> Result<(), String> {
+    if (30.0..=250.0).contains(&mass_kg) {
+        Ok(())
+    } else {
+        Err("weight must be between 30 and 250 kg".into())
+    }
+}
+
+/// Change the weight without going through the map again.
+#[tauri::command]
+fn save_mass(mass_kg: f64, state: State<'_, AppState>) -> Result<(), String> {
+    check_mass(mass_kg)?;
+    state.store.save_mass(mass_kg).map_err(|e| e.to_string())
+}
+
 /// Confirm home: anchor it on the area, save both, ready to ride offline.
 #[tauri::command]
 async fn save_setup(setup: Setup, state: State<'_, AppState>) -> Result<(), String> {
-    if !(30.0..=250.0).contains(&setup.mass_kg) {
-        return Err("weight must be between 30 and 250 kg".into());
-    }
+    check_mass(setup.mass_kg)?;
     let (mut pack, coverage) = state.current_area().await?;
     let HomeChoice {
         lat,
@@ -1117,6 +1130,7 @@ pub fn run() {
             prepare_area,
             snap_road,
             save_setup,
+            save_mass,
             save_unfinished,
             list_rides,
             export_ride,
