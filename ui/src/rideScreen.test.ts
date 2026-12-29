@@ -26,7 +26,10 @@ vi.mock('./lib/bridge', () => ({
 
 const route = { distance_m: 5000, climbing_m: 0, matched_pct: 100, line: [], profile: [] }
 
-function frame(home?: RouteStatus): Frame {
+const riding: RouteStatus = { on_route: true, done: false, remaining_m: 4000 }
+const ended: RouteStatus = { on_route: true, done: true, remaining_m: 0 }
+
+function frame(home?: RouteStatus, along = riding, cooldown_left_s?: number): Frame {
   return {
     snap: {
       position: [0, 0],
@@ -37,8 +40,9 @@ function frame(home?: RouteStatus): Frame {
       gradient_ahead: 0,
       distance: 100,
       junction: null,
-      route: { on_route: true, done: false, remaining_m: 4000 },
+      route: along,
       home,
+      cooldown_left_s,
       trainer: { connected: true, simulated: true },
     },
     position_wgs84: [-1, 51],
@@ -60,10 +64,10 @@ function frame(home?: RouteStatus): Frame {
   } as unknown as Frame
 }
 
-function ride(home?: RouteStatus) {
+function ride(home?: RouteStatus, along?: RouteStatus, cooldown?: number) {
   const onFinish = vi.fn()
   const screen = render(Ride, {
-    frame: frame(home),
+    frame: frame(home, along, cooldown),
     info: { name: 'Sim', simulated: true },
     geojson: null,
     route,
@@ -105,15 +109,32 @@ describe('ride screen', () => {
   })
 
   it('offers to finish once home, or to ride on', async () => {
-    const { getByText, queryByTestId, onFinish } = ride({
-      on_route: true,
-      done: true,
-      remaining_m: 0,
-    })
+    const { getByText, queryByTestId, onFinish } = ride(ended)
     expect(queryByTestId('go-home')).toBeNull()
     await fireEvent.click(getByText('Keep Riding'))
     expect(seen.sent).toEqual([{ kind: 'goHome' }])
     await fireEvent.click(getByText('Finish the Ride'))
     expect(onFinish).toHaveBeenCalled()
+  })
+  it('offers a choice at the end of a route, and drops it when riding on', async () => {
+    const { getByText, queryByTestId, onFinish } = ride(undefined, ended)
+    getByText('Finish the Ride')
+    await fireEvent.click(getByText(/Cool Down/))
+    expect(seen.sent).toEqual([{ kind: 'coolDown', on: true }])
+    await fireEvent.click(getByText('Keep Riding'))
+    expect(queryByTestId('end-banner')).toBeNull()
+    expect(seen.sent).toHaveLength(1)
+    expect(onFinish).not.toHaveBeenCalled()
+  })
+
+  it('counts a cool-down down, then finishes once by itself', async () => {
+    const early = ride(undefined, ended, 61.2)
+    expect(early.getByTestId('cooldown-banner').textContent).toContain('1:02 left')
+    expect(early.onFinish).not.toHaveBeenCalled()
+    await fireEvent.click(early.getByText('Keep Riding'))
+    expect(seen.sent).toEqual([{ kind: 'coolDown', on: false }])
+    await early.rerender({ frame: frame(undefined, ended, 0) })
+    await early.rerender({ frame: frame(undefined, ended, 0) })
+    expect(early.onFinish).toHaveBeenCalledTimes(1)
   })
 })

@@ -44,6 +44,8 @@ export interface Snapshot {
   route?: RouteStatus
   /** Only while being taken home. */
   home?: RouteStatus
+  /** Seconds of the cool-down left, 0 once it is over. */
+  cooldown_left_s?: number
   trainer: { connected: boolean; simulated: boolean }
 }
 
@@ -160,6 +162,7 @@ export type RideCmd =
   | { kind: 'pauseToggle' }
   | { kind: 'camera' }
   | { kind: 'goHome' }
+  | { kind: 'coolDown'; on: boolean }
   | { kind: 'fault'; name: string }
   | { kind: 'override'; pct: number | null }
 

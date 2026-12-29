@@ -70,6 +70,22 @@
       })
       .catch(() => {})
   })
+  // At the end of a route or the way home: stop, wind down first, or ride on.
+  let rideOn = $state(false)
+  let arrived = $derived(home ? home.done : !!progress?.done && !rideOn)
+  let coolDown = $derived(frame?.snap.cooldown_left_s ?? null)
+  let over = false
+  $effect(() => {
+    // Finish by itself, so that nobody has to reach for the keyboard.
+    if (coolDown !== 0 || over) return
+    over = true
+    onFinish()
+  })
+  function keepRiding() {
+    rideOn = true
+    if (coolDown !== null) send({ kind: 'coolDown', on: false })
+    if (home?.done) send({ kind: 'goHome' })
+  }
   let grade = $derived(frame?.snap.gradient_ahead ?? 0)
 
   // Terrain and 3D overlays (§8 Stage B), fetched at the start and whenever the
@@ -263,11 +279,21 @@
     <button onclick={() => send({ kind: 'uturn' })}>U-Turn (U)</button>
   </div>
 {/if}
-{#if home?.done}
-  <div class="banner good" data-testid="home-banner">
-    You are home.
+{#if coolDown !== null}
+  <div class="banner good" data-testid="cooldown-banner">
+    Cooling down, {formatDuration(Math.ceil(coolDown))} left. The hills fade out, then the ride finishes
+    by itself.
+    <button onclick={onFinish}>Finish Now</button>
+    <button class="ghost" onclick={keepRiding}>Keep Riding</button>
+  </div>
+{:else if arrived}
+  <div class="banner good" data-testid="end-banner">
+    {home ? 'You are home.' : 'That is the end of the route.'}
     <button onclick={onFinish}>Finish the Ride</button>
-    <button class="ghost" onclick={() => send({ kind: 'goHome' })}>Keep Riding</button>
+    <button class="ghost" onclick={() => send({ kind: 'coolDown', on: true })}>
+      Cool Down for 5 Minutes
+    </button>
+    <button class="ghost" onclick={keepRiding}>Keep Riding</button>
   </div>
 {/if}
 {#if frame?.record_problem}

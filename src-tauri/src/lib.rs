@@ -170,6 +170,8 @@ pub enum RideCmd {
     Camera,
     /// `H`.
     GoHome,
+    /// At the end of a route: start winding down, or stop doing so.
+    CoolDown { on: bool },
     /// Debug panel fault buttons (§5).
     Fault { name: String },
     /// Debug panel gradient override (§4.4); `None` clears it.
@@ -1454,6 +1456,7 @@ async fn ride_command(cmd: RideCmd, state: State<'_, AppState>) -> Result<(), St
         RideCmd::Camera => {
             s.engine.press(RideAction::Camera);
         }
+        RideCmd::CoolDown { on } => s.engine.press(RideAction::CoolDown(on)),
         RideCmd::GoHome => {
             let going = s.engine.way_home().1.is_some();
             s.engine.press(RideAction::GoHome);
@@ -1887,6 +1890,7 @@ mod tests {
             r#"{"kind":"pauseToggle"}"#,
             r#"{"kind":"camera"}"#,
             r#"{"kind":"goHome"}"#,
+            r#"{"kind":"coolDown","on":true}"#,
             r#"{"kind":"fault","name":"x"}"#,
             r#"{"kind":"override","pct":null}"#,
         ] {

@@ -641,10 +641,9 @@ the UI lint/tests/build. No CI step calls a live map service.
   from the clock, so it can be tested and a season can also be picked by hand.
   Real crops are not in OSM, so the crop is a likely one, not the true one.
   Part of Stage C (§9), and needs a detail setting for slower graphics.
-- **Ride-end choice** (planned): when a planned route (generated or GPX)
-  runs out, offer to auto-finish or spin a cool-down first — the trainer
-  eases toward flat over the last stretch, then the summary. Builds on the
-  GPX "carry on or finish" ending (§8).
+- ~~Ride-end choice~~ (built 2026-12-29): at the end of a route, or home:
+  finish, cool down, or keep riding. A cool-down lasts five minutes; the hills
+  fade out of the trainer over the first, then the ride finishes by itself.
 - **Skip along route** (planned): while following a planned route (generated
   or GPX), skip ahead — jump to the next junction segment or pick a point
   further along; the route re-plans from the current position on the same

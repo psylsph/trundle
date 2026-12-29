@@ -66,6 +66,8 @@ pub enum RideAction {
     SelectExit(i32),
     UTurn,
     GoHome,
+    /// Start winding down after a route, or go back to the hills.
+    CoolDown(bool),
     Pause,
     Resume,
     Brake(bool),
@@ -138,7 +140,14 @@ pub struct Snapshot {
     /// Only while being taken home.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub home: Option<RouteStatus>,
+    /// Seconds of the cool-down left; 0 once it is over.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cooldown_left_s: Option<f64>,
 }
+
+/// How long a cool-down lasts, and how long the hills take to fade out of it.
+const COOLDOWN_S: f64 = 300.0;
+const EASE_S: f64 = 60.0;
 
 /// The gradient-feel pipeline (§4): rate limit, clamp to the machine's range,
 /// and send only when enough time has passed and the change is big enough.
@@ -214,6 +223,8 @@ pub struct Engine {
     home_version: u32,
     /// Where home is on a map that does not say: where the ride began.
     began: (SegmentId, f64),
+    /// Seconds into the cool-down.
+    cooling: Option<f64>,
     feel: FeelPipeline,
     trainer: TrainerStatus,
     /// Exponential moving average of elevation, seconds-scale; the debug
@@ -274,6 +285,7 @@ impl Engine {
             home: None,
             home_version: 0,
             began: (start.segment, start.at_m),
+            cooling: None,
             feel: FeelPipeline::new(),
             trainer: TrainerStatus::default(),
             elev_ema_m,
@@ -396,6 +408,7 @@ impl Engine {
         self.arrive_if_needed();
         self.follow();
         self.replan_home();
+        self.cooling = self.cooling.map(|s| s + dt);
         self.update_feel(dt);
         self.update_cadence();
         self.snapshot(junction)
@@ -466,6 +479,8 @@ impl Engine {
                     self.plan_home(true);
                 }
             }
+            // Asked for twice, it does not start again.
+            RideAction::CoolDown(on) => self.cooling = on.then(|| self.cooling.unwrap_or(0.0)),
             RideAction::SelectExit(i) => {
                 if let Some(view) = self.junction_view()
                     && !view.locked
@@ -750,7 +765,11 @@ impl Engine {
                 .area
                 .gradient_ahead(self.seg, self.dir, self.at_m, look),
         };
-        let target = true_pct * self.cfg.feel.scale();
+        // A cool-down is flat, whatever the road does.
+        let hills = self
+            .cooling
+            .map_or(1.0, |s| (1.0 - s / EASE_S).clamp(0.0, 1.0));
+        let target = true_pct * self.cfg.feel.scale() * hills;
         if let Some(sent) = self
             .feel
             .step(target, dt, &self.cfg.feel, self.cfg.trainer_range_pct)
@@ -891,6 +910,7 @@ impl Engine {
             junction,
             trainer: self.trainer.clone(),
             route: self.route_status(),
+            cooldown_left_s: self.cooling.map(|s| (COOLDOWN_S - s).max(0.0)),
             home: self
                 .home
                 .as_ref()
@@ -1124,6 +1144,15 @@ mod tests {
         assert!(e.at_m >= 10.0 && e.at_m < 11.0, "teleported then rode on");
     }
 
+    /// One long road, all of it at 5 %.
+    fn slope_area() -> AreaPack {
+        area(
+            vec![[0.0, 0.0], [9000.0, 0.0]],
+            vec![(0, 1, vec![[0.0, 0.0], [9000.0, 0.0]], named("Hill"))],
+            |p| p[0] * 0.05,
+        )
+    }
+
     /// A route over whole `legs`, bar the first and last 50 m.
     fn follow(area: &AreaPack, legs: Vec<(SegmentId, Dir)>) -> Route {
         let end = area.graph.segment(legs[legs.len() - 1].0).unwrap();
@@ -1236,6 +1265,34 @@ mod tests {
             }
             assert_eq!(e.seg, last);
         }
+    }
+
+    #[test]
+    fn a_cool_down_fades_the_hills_out_and_counts_down() {
+        let mut e = engine(slope_area(), 0, 50.0);
+        let ride = |e: &mut Engine, seconds: u32, action| {
+            e.press(action);
+            (0..seconds * 20)
+                .map(|_| e.step(0.05, 200.0, RideAction::Camera))
+                .last()
+                .unwrap()
+        };
+        let hill = ride(&mut e, 20, RideAction::Camera);
+        assert!(hill.cooldown_left_s.is_none() && hill.trainer.resistance_pct > 2.0);
+
+        let half = ride(&mut e, 30, RideAction::CoolDown(true));
+        let felt = half.trainer.resistance_pct / hill.trainer.resistance_pct;
+        assert!((0.35..0.65).contains(&felt), "{felt}");
+        let flat = ride(&mut e, 60, RideAction::CoolDown(true));
+        assert!(flat.trainer.resistance_pct.abs() < 0.3);
+        // The screen still shows the road, and time does not start again.
+        assert!(flat.gradient_ahead > 4.0);
+        assert!((flat.cooldown_left_s.unwrap() - 210.0).abs() < 0.2);
+        let over = ride(&mut e, 300, RideAction::Camera);
+        assert_eq!(over.cooldown_left_s, Some(0.0));
+
+        let back = ride(&mut e, 10, RideAction::CoolDown(false));
+        assert!(back.cooldown_left_s.is_none() && back.trainer.resistance_pct > 2.0);
     }
 
     #[test]
