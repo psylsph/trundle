@@ -7,11 +7,11 @@ in v1. Read `README`-style orientation here before changing anything.
 
 ## Plans and precedence
 
-One planning doc at the repo root — `PLAN.md` (merged from the old
-`local-ride-plan.md`, `implementation-plan.md` and `SPIKES.md`, which are
-deleted; history still has them). Read the relevant section before work:
-product shape, physics spec (§6), graph rules (§7), riding rules (§8),
-engineering conventions (§3), spike findings and live status (§11).
+Two docs at the repo root. `PLAN.md` is the stable spec: product shape,
+physics spec (§6), graph rules (§7), riding rules (§8), engineering
+conventions (§3). `ROADMAP.md` carries the priority order, live status, the
+stage table and the spike validation record. Read the relevant section
+before work.
 
 The app is **Trundle** (formerly local-ride). Its identifier is
 `local.trundle`; `src-tauri/src/migrate.rs` moves a data dir left under an
@@ -83,7 +83,7 @@ only.
 - Git: **always work on `main`** — make all changes directly on `main` unless
   specifically told not to (no feature branches unless asked).
 
-## Data routes (detail in PLAN.md §7/§11.1)
+## Data routes (detail in PLAN.md §7; validation record in ROADMAP.md)
 
 - EA LIDAR requests are capped at **50 MB**, so download 2.5 km blocks
   (26 MB), never a whole 5 km tile.
@@ -112,93 +112,14 @@ only.
   max grade +25.3 % (BBC's "25 %" figure); LiDAR strip-seam sawtooth fully
   removed by the cleaning pipeline.
 
-## Status (§11 task order)
+## Status (detail in ROADMAP.md)
 
-1. ✅ Workspace, toolchain, CI, UI scaffold.
-2. ⏳ Stage 0 spikes: B done on real EA data; A (BLE) sweep ran on the real KICKR
-   on 2026-12-29, rider confirmed the feel; **Wahoo app power check still open**; C
-   (Windows Tauri) not run. Tracked in `PLAN.md` §11.
-3. ✅ `ride-core`: physics, graph, nav, engine, area pack, settings. (`gpx`
-   lands with Task 10 per §11.)
-4. ✅ `ride-trainer`: FTMS codec both directions, simulator (DirectPower +
-   RiderModel + six faults), `Trainer` trait; `ride-cli run` scripted rides
-   with `fixtures/village` and an integration test that checks determinism.
-5. ✅ Stage 1 gate: `src-tauri/` shell (20 Hz loop, `RideCmd` IPC, message
-   ring, gradient override + fault injection) and the full UI (connection
-   screen with TEST MODE badge, keyboard map, junction banner, debug panel,
-   offline map). Golden-trace test compares serialised bytes — serde_json's
-   float parser is not correctly rounded, so struct round-trips lose a ULP.
-   (It also normalises CRLF→LF first: git checks the fixture out CRLF on
-   Windows, serde_json emits LF.)
-6. ✅ Task 6 `ride-data` data layer: `Source` trait (`roads`/`elevation`),
-   `OverpassSource` (all `highway` ways — needs `User-Agent` +
-   `Accept: application/json` or the server returns 406), `EaLidarSource`
-   (GeoServer WCS 2.0.1, `E`/`N` axis labels), the 5 km `tiles` grid with
-   prefetch decisions, `AreaCache` (`cache/areas/<tile-id>/` + SQLite DTM
-   catalogue: tile id, bbox, source, date) and `CachedSource` (write-through,
-   manual refresh, "next tile within 2 km of the edge" prefetch), and
-   `FixtureSource` for tests. Filtering (motorway/private/steps/footpath out,
-   bridleway opt-in) lives in `RoadFilter`, applied at graph-build time. No
-   test touches a live service.
-7. ✅ Task 7 graph build + elevation + `AreaPack` (`graphbuild`): split ways at
-   junctions/touches/crossings (same layer only — bridges pass over), carry
-   tags, `junction=roundabout` → one-way ring, resample 5 m, merge segments
-   under 10 m through degree-2 nodes (§5.3 step 4). `attach_elevation` (§5.4):
-   median-sample centre ±1.5 m, interpolate bridges/tunnels, drop spikes, smooth
-   along continuous roads (30 m window, unbiased ghost-point ends), equalise
-   junction heights, grade over ~20 m and clamp/flag >25 %. `build_area` is the
-   pure entry point that assembles and validates an `AreaPack`. The five §13
-   map fixtures (bridge, roundabout, dual carriageway, dead end, one-way pair)
-   plus elevation/merge tests are green. **Reality check still to do (§5.4):**
-   compare three known local hills against GPS/signs via the debug panel before
-   any 3D work.
-
-8. ⏳ Task 8 code done: first run (weight, radius, postcode/coords search,
-   click your road, direction), `loader` (2.5 km DTM blocks, saved pack,
-   offline relaunch), 2D ride UI, junction panel with look-ahead past
-   pass-through nodes and roundabout exit choice, elevation strip, end-of-map
-   U-turn. Stage 2 gate: 10 km / 10-turn ride done 2026-12-29; **open:** the home
-   hill check. Live extension of a running area is built (`grow_map` in the
-   shell: within 2 km of the edge more map is downloaded and swapped in
-   mid-ride). Not built: cached-area viewer/delete screen.
-
-9. ✅ Task 9 code done; first ride through the app on the real KICKR 2026-12-29,
-   including unplug and self-reconnect (see `PLAN.md` §11.1): `FtmsTrainer` +
-   `BtleLink`, reconnect/fade/auto-pause, power sanity filter, trainer choice
-   and feel slider in the app. Stage 3 gate met 2026-12-29
-   (56-minute ride).
-
-10. ⏳ Task 10 started: every ride is recorded at 1 Hz to `rides/` in the app
-   data dir (synced each second, no samples while paused); after a crash the start
-   screen offers to carry on or save. Checked on Windows by killing the app
-   mid-ride: under 1 s lost. Past rides screen exports FIT to Downloads (`exports/`
-   under `TRUNDLE_DATA`), by default without the first and last 200 m; tests read
-   it back with `fitparser`. Strava accepted an upload on 2026-12-29. Summary screen
-   (figures worked out from the log) and GPX routes (`ride-core::gpx`, saved in
-   `routes/`; what is left out is in `PLAN.md` §8) built. Also built:
-   take me home (`home`), generated routes (`generate`), riding friends and the
-   ghost of a past ride (`company`); see `PLAN.md` §8 and §14.
-
-11. ⏳ Stage B (§8) code done, first check due on the next ride: pitched MapLibre
-   with terrain rendered from the cached EA LIDAR DTM into Mapbox terrarium
-   DEM tiles (`ride-data::dem` → `dem_tiles`, served from the data dir),
-   building and woodland extrusions fetched from Overpass per 5 km tile
-   (`ride-data::overlays`; missing tiles are retried during a ride, with a
-   banner), sky, and a heading-up camera in both
-   flat and tilted views; 3D toggle on the ride screen. Trees, hedges and
-   real shadows are Stage C (Three.js) — a Blender glTF tree fits there.
-   The elevation strip's vertical scale eases instead of re-normalising every
-   frame, which stopped it flickering.
-
-Heart rate (backlog item, brought forward): ✅ matched the rider's watch
-on a 1:20 KICKR ride on 2026-12-29, with no trainer drop-outs. **Open:** readings
-stopped once from 0:16 to 0:44, cause unknown; strap events are now shown in the
-debug panel and saved as notes in the ride log to explain the next one. Optional on the start screen; `HeartMonitor` finds and reconnects the
-strap in its own task, so it never holds up a ride. Saved in the ride log (older
-logs without it still read) and FIT; the simulated bike can have a made-up heart.
-
-Setup saves the chosen place as a draft (`Store::save_draft`) before downloading, so
-a failed download or closed app does not lose it; confirming the road clears it.
+All v1 features are built and ridden (v0.1.3). `ROADMAP.md` carries the
+stage table, the priority order (P0 bike gates → P1 gaps → P2 backlog) and
+the spike validation record. Open right now: the home-hill reality check and
+the Wahoo app power check (P0); the cached-area viewer/delete screen and the
+GPX extras (P1); Stage C awaits the rider's decision after real Stage B
+rides.
 
 Never commit the rider's home location: it lives in the app data dir
 (`TRUNDLE_DATA` overrides) or gitignored `cache/`.

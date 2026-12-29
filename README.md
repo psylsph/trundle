@@ -70,5 +70,6 @@ cargo tauri build             # or: ./scripts/install-desktop.sh on Linux, scrip
 
 ## More
 
-- [PLAN.md](PLAN.md) — product shape, physics spec, road-graph rules, live status.
+- [PLAN.md](PLAN.md) — product shape, physics spec, road-graph rules.
+- [ROADMAP.md](ROADMAP.md) — priority order, live status, validation record.
 - [AGENTS.md](AGENTS.md) — contributor orientation.

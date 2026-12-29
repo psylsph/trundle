@@ -1,18 +1,19 @@
 # Trundle: the plan
 
-One document replacing `local-ride-plan.md`, `implementation-plan.md` and
-`SPIKES.md` (consolidated 29 December 2026). Where this document's product
-voice and its engineering voice used to live in separate files and disagree,
-the product question was settled by the build plan and the engineering detail
-by the implementation plan; both are folded in here as one plan.
+The stable spec: what the app is, the decisions behind it, and how it is
+built. What to do next, in priority order, plus live status and the spike
+validation record, lives in **ROADMAP.md**.
 
-Status is as of the working tree on 29 December 2026; §11 carries the live
-task order and what is left.
+(Consolidated 29 December 2026 from the old `local-ride-plan.md`,
+`implementation-plan.md` and `SPIKES.md`, which are deleted; history still has
+them. Where the product voice and the engineering voice used to disagree, the
+product question was settled by the build plan and the engineering detail by
+the implementation plan.)
 
 **The app is named Trundle** (renamed 29 December 2026), after the iOS app
-[LocalRide](https://apps.apple.com/app/id6756280821) conflict. A data dir
-under an earlier identifier is moved to
-`local.trundle` on first start.
+[LocalRide](https://apps.apple.com/app/id6756280821) conflict. Its identifier
+is `local.trundle`; a data dir left under an earlier identifier is moved on
+first start.
 
 ## 1. What it is
 
@@ -119,7 +120,7 @@ Conventions:
 | Floats | `f64` in the engine and recorder; `f32` in Three.js only |
 | Units | Metres, m/s and watts internally; the UI converts to km/h and km |
 | Time | `Duration` passed in; `ride-core` never reads a clock |
-| Errors | `thiserror` in libraries, typed variants the UI can match on (§4.4) |
+| Errors | `thiserror` in libraries, typed variants the UI can match on (§4) |
 | Determinism | Everything seeded. Same inputs plus same seed equals byte-identical outputs |
 
 Dependencies, kept short: `tokio` (trainer/data/record/tauri), `btleplug`,
@@ -234,8 +235,9 @@ jump to 100–300 W; `0` stop pedalling; `Space` hold to coast; `S` 5 s sprint a
 `,`/`.` time 1×/2×/5×/10×/20×.
 
 Ride keys (any trainer): `←`/`→` junction exit; `B` hold brake; `U` U-turn;
-`H` take me home; `N` skip to the next junction; `P` pause; `C` camera; `F1` debug panel. Window blur
-releases every held key; shortcuts ignored while typing in a text field.
+`H` take me home; `N` skip to the next junction; `P` pause; `C` camera; `F1`
+debug panel. Window blur releases every held key; shortcuts ignored while
+typing in a text field.
 
 ### Debug panel and faults
 
@@ -300,7 +302,7 @@ Steady-state unit tests (±0.2 km/h): 100 W/0 % → 25.3 km/h; 200 W/0 % →
 
 Rules: the bike never rolls backwards (it stops and holds); optional descent
 limit 70 km/h; automatic slowing for sharp bends off at first; rough surfaces
-may raise Crr, behind a setting.
+raise Crr by the surface tag (§7).
 
 ## 7. Map and elevation data
 
@@ -314,8 +316,7 @@ draft before downloading so a failed download loses nothing.
 ### Loading an area
 
 Default 10 km radius, 5–25 km changeable. ~5 km tiles; within 2 km of the
-edge the next tile prefetches in the background (decisions exist in
-`tiles`/`cache`; nothing merges new tiles mid-ride yet). If unavailable, clear
+edge the next tile prefetches in the background. If unavailable, clear
 end-of-map marker and a U-turn offer. Whole tiles requested, never a radius
 centred exactly on home (privacy).
 
@@ -380,9 +381,9 @@ of the old `SPIKES.md`.
 Map fixtures: bridge, roundabout, dual carriageway, dead end, one-way pair —
 all green as unit tests.
 
-**Reality check (still to do, before any deeper 3D work):** compare three
-known local hills against a GPS ride or signed gradient via the debug panel.
-Validated so far on Hardknott Pass only (see §11.1 spike B).
+Gradient data is validated on Hardknott Pass (ROADMAP.md, validation record).
+**Open gate:** compare three known local hills against a GPS ride or signed
+gradient via the debug panel before any deeper 3D work.
 
 ## 8. Riding and navigation
 
@@ -393,11 +394,10 @@ Validated so far on Hardknott Pass only (see §11.1 spike B).
   locks 10 m before the junction; riding on with no input always works.
 - Dead end: turn round automatically. Roundabout: choose exit, travel
   clockwise. One-ways obeyed.
-- "Take me home": Dijkstra on the graph, preselect each turn; a chosen
-  off-route exit reroutes; arriving at home offers to finish. **Built
-  2026-12-29** (`ride-core::home`, on the shared search in `path`): `H` or the
-  button; turning round, in the road or a dead end, must save 250 m; it is
-  not kept across a crash.
+- "Take me home" (`ride-core::home`, on the shared search in `path`): Dijkstra
+  on the graph, preselect each turn; a chosen off-route exit reroutes;
+  arriving at home offers to finish. `H` or the button; turning round, in the
+  road or a dead end, must save 250 m; it is not kept across a crash.
 
 ### GPX
 
@@ -409,13 +409,14 @@ at home: "Ride to the start" or "Start there". Unmatched sections become
 temporary polyline roads; turns preselected; choosing another way switches to
 free ride with "Return to route"; at the end, carry on or finish.
 
-**Built 2026-12-29** (`ride-core::gpx`, `src-tauri/src/routes.rs`): parse,
-Viterbi match, preview, saved routes (`routes/` in the data dir), turns
-preselected, out-and-back turns made in the road, rejoining by riding back onto
-the route, and the route ahead drawn in purple in every view. **Not built:**
-"Ride to the start" (it always starts at the route's start) and polyline roads
-for unmatched parts (the preview gives the matched share). The ride log names
-the route and how far along it was, so a ride cut short carries on along it.
+What is built (`ride-core::gpx`, `src-tauri/src/routes.rs`): parse, Viterbi
+match, preview, saved routes (`routes/` in the data dir), turns preselected,
+out-and-back turns made in the road, rejoining by riding back onto the route,
+and the route ahead drawn in purple in every view. The ride log names the
+route and how far along it was, so a ride cut short carries on along it.
+**Not built:** "Ride to the start" (it always starts at the route's start)
+and polyline roads for unmatched parts (the preview gives the matched share) —
+see ROADMAP.md.
 
 ## 9. Screens and visuals
 
@@ -427,52 +428,51 @@ readable from two metres: power, speed, gradient largest.
 
 Visual stages:
 
-- **Stage A — 2D map:** done. Rider marker, junction arrows, profile, offline
+- **Stage A — 2D map:** rider marker, junction arrows, profile, offline
   GeoJSON.
-- **Stage B — pitched map:** done and live. MapLibre with EA-DEM terrain,
-  hillshade trial (removed when it proved suspect under software GL),
-  Overpass buildings/woodland/water/parks overlays, first-person camera mode.
-  It is the cheap test of whether 3D adds enough.
-- **Stage C — local world:** a prototype was made on 2026-12-29 for the rider to
-  judge, outside the app; nothing goes in until they decide. Three.js: terrain chunks ~250 m with
-  LOD; road surfaces over smoothed terrain, rider on the left; buildings from
-  map outlines with estimated heights; hedges, verges, walls, trees, fields
+- **Stage B — pitched map:** MapLibre with EA-DEM terrain, Overpass
+  buildings/woodland/water/parks overlays, first-person camera mode. The cheap
+  test of whether 3D adds enough. (The hillshade trial was removed when it
+  proved suspect under software GL.)
+- **Stage C — local world:** Three.js: terrain chunks ~250 m with LOD; road
+  surfaces over smoothed terrain, rider on the left; buildings from map
+  outlines with estimated heights; hedges, verges, walls, trees, fields
   instanced from a fixed seed (Blender available for assets); fog; moving
   coordinate origin; low/medium/high presets. Recognisable from road shape,
   hills and building positions; not photoreal. Target 60 fps main machine,
-  30 fps on low.
+  30 fps on low. A prototype was made outside the app for the rider to judge;
+  nothing goes in until they decide.
 
-  Stage C look checklist (from Eric Michaud's "Claude Games Look INSANE When
-  You Set Them Up Right", youtube.com/watch?v=sZBHbOFP4QM — 13–15 effects
-  with measured fps costs; Three.js equivalents noted). Switch effects on
-  one at a time and measure against the fps targets; everything on at once
-  came out washed out, so tune each conservatively.
+Stage C look checklist (from Eric Michaud's "Claude Games Look INSANE When
+You Set Them Up Right", youtube.com/watch?v=sZBHbOFP4QM — 13–15 effects with
+measured fps costs; Three.js equivalents noted). Switch effects on one at a
+time and measure against the fps targets; everything on at once came out
+washed out, so tune each conservatively.
 
-  - Nearly free, take all: skylighting (hemisphere/ambient light tinted by
-    the sky and time of day); PBR materials (`MeshStandardMaterial` is PBR
-    out of the box); normal maps from Poly Haven (CC0) for asphalt grain and
-    wall texture; emissive windows and lamps with bloom; fog (measured at
-    ~15 % of the frame there); ACES tone mapping, sparingly.
-  - Costly, gate on the presets: soft shadows (the heaviest single item —
-    high preset only; real shadows were already deferred to Stage C);
-    ambient occlusion (scene-dependent — high only); volumetric sunbeams
-    through trees (skip or high only).
-  - Character: particles for rain, snow and leaves (pairs with the weather
-    backlog item); wet-road and water reflections optional. Motion blur is
-    out — the rider hates it.
+- Nearly free, take all: skylighting (hemisphere/ambient light tinted by the
+  sky and time of day); PBR materials (`MeshStandardMaterial` is PBR out of
+  the box); normal maps from Poly Haven (CC0) for asphalt grain and wall
+  texture; emissive windows and lamps with bloom; fog (measured at ~15 % of
+  the frame there); ACES tone mapping, sparingly.
+- Costly, gate on the presets: soft shadows (the heaviest single item — high
+  preset only); ambient occlusion (scene-dependent — high only); volumetric
+  sunbeams through trees (skip or high only).
+- Character: particles for rain, snow and leaves (pairs with the weather
+  backlog item); wet-road and water reflections optional. Motion blur is out
+  — the rider hates it.
 
 ## 10. Recording, storage, privacy, Strava
 
 - Append one checksummed record per ride per second to the app data dir;
-  crash recovery offers resume or save (Windows check: <1 s lost). Past-rides
-  screen; FIT export to Downloads with optional first/last 200 m trim; Strava
-  accepted an upload on 2026-12-29.
+  crash recovery offers resume or save (checked on Windows: <1 s lost).
+  Past-rides screen; FIT export to Downloads with optional first/last 200 m
+  trim.
 - Record time, position, elevation, distance, speed, power, cadence, gradient
   sent, trainer state; monotonic elapsed time, wall clock only for start;
   simulated time at test speeds. Heart rate saved in the log and FIT.
-- SQLite holds settings, the area catalogue and ride summaries. The
-  summary screen (after a ride, or from Past Rides) works its figures out from
-  the log; summaries in SQLite are not built and not needed so far.
+- SQLite holds settings, the area catalogue and ride summaries. The summary
+  screen (after a ride, or from Past Rides) works its figures out from the
+  log; summaries in SQLite are not built and not needed so far.
 - Privacy: no analytics or account; map downloads reveal the rough area to the
   services, so request whole tiles; offer to trim 200 m on export.
 - Strava v1: export FIT, button opens the upload page. Direct upload later,
@@ -481,90 +481,7 @@ Visual stages:
   sign-in, no embedded secret, and note `api-v3.strava.com` from 4 January
   2027.
 
-## 11. Build stages, spikes and status
-
-Each stage ends with something you can run. Don't start the next until its
-check passes.
-
-### 11.1 Stage 0 spikes — findings
-
-**Spike A — BLE control of the KICKR CORE** (`ride-cli spike ble`): scan FTMS
-`0x1826`, connect, subscribe, sweep −5…+10 % in 2.5 % steps reading power
-back, clean disconnect at 0 %. FTMS codec unit-tested against
-`fixtures/ftms/test-vectors.toml`.
-
-Hardware run 2026-12-29 (Windows 11, Realtek BT 5.3): scan ~4 s, connect +
-subscribe ~5 s; all Control responses Success; first sim write ~121 ms, rest
-66–79 ms; Bike Data ~1 Hz. Power rose with gradient (90 W at −5 % → 371 W at
-+10 % at ~60–75 rpm) — load real. 4 s holds are too short for settled power.
-Clean disconnect: pass. Resistance changes: pass. Power within ~5 % of the
-Wahoo app: **not tested (open)**.
-
-First ride through the app 2026-12-29: 50 % feel, ~4 min; sent gradient ramped
-correctly over crest and dip; trainer unplugged → power 0 W, banner ~9 s later,
-auto-pause at standstill; replugged → banner and pause cleared unaided ~25 s
-after; finish returned to start. One unexplained 12 s stale/zero-power window
-with no banner.
-
-Long ride 2026-12-29: a GPX route of 24 km, 56 min trimmed, 240 m climbed. The
-FIT has a sample and a heart rate for every second, about 20 sharp turns, and
-never leaves the route, which doubles back once.
-
-**Spike B — one real hill, real DTM** (`ride-cli spike hill <tile.tif>`):
-pipeline resamples every step, median of centre ±offset, moving average,
-central-difference grade. Hardknott Pass run: DTM summit 393.4 m vs published
-393 m; cleaned max grade +25.3 % vs BBC's 25 %; raw per-metre LiDAR strip-seam
-sawtooth (±0.5 m at 1–2 m period) fully removed by the cleaning pipeline;
-zero consecutive grade jumps >15 pp in output. Profile in
-`fixtures/dtm/hardknott-profile.svg`. The ±0.5 pp sign/GPS half of the pass
-criteria **needs a home hill (open)**. A first sign: on the long ride, the
-steepest 200 m was 7.0 % against 7.2 % in the route's own GPX heights, and the
-climbing 240 m against 231 m.
-
-**Spike C — Tauri + WebGL on Windows:** **not run** on the bike machine; the
-app has since run on Windows daily (rides, crash checks), which is de-facto
-evidence the shell works there.
-
-Gate: not formally closed — A needs the Wahoo app power check, C its Windows
-run, B the home-hill check. Everything code-side is built and committed.
-
-### 11.2 Stage status
-
-1. ✅ Workspace, toolchain, CI, UI scaffold.
-2. ✅ Stage 0 spikes (gates open as above).
-3. ✅ `ride-core`: physics, graph, nav, engine, area pack, settings.
-4. ✅ `ride-trainer`: FTMS both directions, simulator (DirectPower, RiderModel,
-   six faults), `Trainer` trait; `ride-cli run` with `fixtures/village` and a
-   determinism integration test.
-5. ✅ Stage 1: `src-tauri` shell (20 Hz loop, `RideCmd` IPC, message ring,
-   gradient override, fault injection) and full UI (connection screen with
-   TEST MODE badge, keyboard map, debug panel, offline map). Golden-trace test
-   normalises CRLF and tolerates serde_json's one-ULP float parser.
-6. ✅ Task 6 `ride-data`: `Source` trait, Overpass + EA LIDAR sources, tile
-   grid + prefetch, `AreaCache` + SQLite DTM catalogue, `CachedSource`,
-   `FixtureSource`; no test touches a live service.
-7. ✅ Task 7 graph build + elevation + `AreaPack`; §13 map fixtures green.
-   Reality check (§7) still to do.
-8. ⏳ Task 8: first run, loader, offline relaunch, 2D ride UI, junction panel,
-   elevation strip, end-of-map U-turn all done. Stage 2 gate: ✅ 10 km /
-   10-turn ride (2026-12-29); **home-hill check open**. Live area extension mid-ride built.
-   Not built: cached-area viewer/delete.
-9. ✅ Task 9: `FtmsTrainer` + `BtleLink`, reconnect/fade/auto-pause, power
-   sanity filter, trainer choice and feel slider; first real KICKR ride
-   2026-12-29. ✅ Stage 3 gate: 45-minute ride (56 min, 2026-12-29).
-10. ⏳ Task 10 (v1): recorder + crash recovery, past rides + FIT export, heart
-    rate, summary screen, GPX routes and take me home done. Stage 4 gate = v1.
-11. ⏳ Stage 5: Stage B live (see §9); Stage C not started.
-12. ⏳ Stage 6: packaging/rename/backlog — deferred, personal use.
-
-### 11.3 Next steps, in order
-
-1. Ride-gate items that need the bike: home-hill reality check, Wahoo power
-   check.
-2. The backlog (§14), each feature agreed with the rider first.
-3. Stage B lessons learned on real rides, then decide Stage C.
-
-## 12. Testing
+## 11. Testing
 
 | Level | Tooling | What |
 |---|---|---|
@@ -579,7 +496,7 @@ CI (`.github/workflows/ci.yml`) runs the automated levels on Windows, Ubuntu
 and macOS: `cargo fmt`, `clippy -D warnings`, `cargo test --workspace`, and
 the UI lint/tests/build. No CI step calls a live map service.
 
-## 13. Main risks
+## 12. Main risks
 
 | Risk | Response |
 |---|---|
@@ -589,91 +506,15 @@ the UI lint/tests/build. No CI step calls a live map service.
 | Map service limits | Cache now; replaceable source; no public release on Overpass |
 | 3D takes over the project | Version 1 is complete without it |
 | Linux/Windows graphics slow | 2D remains a permanent, supported option; software GL proved fragile for hillshade |
-| Name conflict | Rename before release |
+| Name conflict | Renamed to Trundle before release |
 
-## 14. Backlog
+## 13. Decisions settled at build time
 
-- ~~Generate route~~ (built 2026-12-29, `ride-core::generate`): distance,
-  terrain (flat, rolling, hilly) and shape (loop, one way) on the start
-  screen; a pure, seeded function on the same search as "take me home", scored
-  on distance error, climb per km, repeats and main roads. "Show Another" goes
-  through up to six, then uses a new seed. Saved in `routes/` only when ridden
-  or kept. Terrain is the nearest the map has: a hilly area has no flat 20 km
-  loop, and the preview shows the climbing.
-- **AI riding friends** (first step built 2026-12-29, `ride-core::company`):
-  Robin, Alex and Jo hold an easy, steady or brisk pace, wait or press on to
-  stay within sight, and say canned lines about the road. Or a group of three,
-  four or five (Sam and Kit join) matches the rider's pace: they go by the
-  rider's speed, not watts, so the group stays whole. Still to do, ask
-  first: small local models for conversation or pacing advice. Offline-first
-  like the map: no cloud, local model behind a trait, optional. Never blocks
-  the ride; the engine doesn't depend on the friend existing.
-- **Waypoints** (planned): pin points on the map — a summit, a café, a view —
-  that a generated or loaded route must pass through; routing runs
-  start → waypoint → … → end. The natural extension of Generate route, and
-  the same "via" points work on GPX routes.
-- **Quiet roads and surfaces** (planned): routing and generation that prefer
-  quiet lanes and known surfaces from the OSM `highway`/`surface` tags the
-  graph already carries; a "quiet roads" switch that accepts a longer route
-  to keep off main roads. Extends `RoadFilter`.
-- **Voice junction calls** (planned): spoken turn announcements ("in 150 m,
-  turn left onto …") over the junction banners, using the system TTS; no
-  audio assets, mute switch in settings.
-- **Ambient sound and bike noises** (planned): a low background layer so a
-  ride feels less silent — wind that grows with speed, tyre hum on tarmac,
-  and freehub/cassette clicks on coasting, mixed at a modest volume. Short
-  looped clips under the data dir (a few hundred KB each, downloaded once
-  alongside the area pack or bundled), generated procedurally if asset size
-  matters. Speed-driven like the gradient slider: a sound toggle and volume
-  in settings, off by default. Never blocks or pauses the ride; the engine
-  does not depend on it. Stage C (§9) companion to the 3D scene.
-- ~~Heart rate zones~~ (built 2026-12-29): with a maximum heart rate set on the
-  start screen, five zones (a tenth of it each, from half) are coloured on the
-  ride screen, and the summary shows the time in each. The maximum is kept with
-  the ride, and the heart rate each second, so zones are worked out, not stored.
-- **Route flyover preview** (planned): an animated rider's-eye flyover of a
-  generated or GPX route over the Stage B terrain before committing; reuses
-  the route-ahead line and the cached DEM tiles.
-- **Scenery that follows the seasons** (planned, not built): trees, hedges,
-  houses, grass, crops and farm animals generated by rule from the map's own
-  land use, and dressed for the time of year. Trees bud, fill out, turn and
-  go bare; verges and meadows grow and are mown; crop fields go from plough to
-  green to gold to stubble; lambs in spring, cattle out from spring to autumn.
-  Houses are built up from the OSM outlines (roof, chimney, windows, garden
-  hedge). The same place always gets the same trees and houses (seed taken from
-  its position), only their dress changes. The date is passed in, never read
-  from the clock, so it can be tested and a season can also be picked by hand.
-  Real crops are not in OSM, so the crop is a likely one, not the true one.
-  Part of Stage C (§9), and needs a detail setting for slower graphics.
-- ~~Ride-end choice~~ (built 2026-12-29): at the end of a route, or home:
-  finish, cool down, or keep riding. A cool-down lasts five minutes; the hills
-  fade out of the trainer over the first, then the ride finishes by itself.
-- ~~Skip along route~~ (built 2026-12-29): `N` for the next junction, or Skip
-  Ahead for 1 km, 5 km or a click on the route. Off the route, it leads back
-  onto it. What is skipped turns grey and counts as neither distance nor
-  climbing. Not offered in a race.
-- ~~Mark FIT exports as indoor~~ (built 2026-12-29): a ride is exported as a
-  virtual activity with a map, or, if ticked, as plain indoor cycling
-  (`sub_sport = 6`) without positions. How Strava shows each: not checked.
-- ~~ESP32 handlebar buttons~~ (not wanted, rider's decision 2026-12-29)
-- ~~Heart rate strap~~ (built: matched a watch 2026-12-29; one 28 s gap to
-  explain — strap events now shown in debug and saved as log notes)
-- ERG mode and structured workouts
-- ~~Ghost of a previous ride~~ (built 2026-12-29: "Race This Ride" on a past
-  ride's summary)
-- "Roads ridden" map
-- Real local weather and wind (particles for rain, snow and leaves tie into
-  the Stage C look checklist, §9)
-- Climb detection and personal bests
-- TV display with a phone remote
-
-## 15. Decisions deferred to build time
-
-| Decision | When | How |
-|---|---|---|
-| Area pack binary format | Stage 1 (done — bincode, `pack.bin`) | load speed on a 25 km area |
-| FTMS byte layout confirmation | Spike A (done on real hardware; §7 open questions remain) | spec + real trainer |
-| Gradient feel lookahead and rate | Stage 3 (done — tune on the bike) | values in settings |
-| FIT writer: hand-rolled vs crate | Stage 4 (done — hand-rolled, `fitparser` round-trip in tests) | CRC/decoder pain |
-| Stage B worth doing before C | Stage 5 (Stage B live; decide after real rides) | measure against Stage C effort |
-| Geocoder: Nominatim vs cached alternatives | Stage 2 (done — fine for personal use) | revisit if public |
+| Decision | Resolution |
+|---|---|
+| Area pack binary format | bincode, `pack.bin`; load speed fine on a 25 km area |
+| FTMS byte layout | Confirmed on real hardware; conformance open questions remain in `fixtures/ftms/byte-layout.md` §7 |
+| Gradient feel lookahead and rate | Tuned on the bike; values in settings |
+| FIT writer | Hand-rolled; `fitparser` round-trip in tests |
+| Geocoder | Nominatim, fine for personal use; revisit only if the app ever goes public |
+| Stage B before C | Stage B is live; the rider decides Stage C after real rides (ROADMAP.md, P1) |
