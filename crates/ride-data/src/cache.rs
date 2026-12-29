@@ -157,6 +157,25 @@ impl AreaCache {
         std::fs::write(dir.join("overlays.json"), overlays.to_string()).map_err(cache_err)
     }
 
+    /// Saved railway bridges for a tile, as lines of BNG points.
+    pub fn cached_rail_bridges(
+        &self,
+        tile: TileId,
+    ) -> Result<Option<Vec<Vec<[f64; 2]>>>, DataError> {
+        match std::fs::read(self.tile_dir(tile).join("rail_bridges.json")) {
+            Ok(bytes) => Ok(serde_json::from_slice(&bytes).ok()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(cache_err(e)),
+        }
+    }
+
+    pub fn put_rail_bridges(&self, tile: TileId, lines: &[Vec<[f64; 2]>]) -> Result<(), DataError> {
+        let dir = self.tile_dir(tile);
+        std::fs::create_dir_all(&dir).map_err(cache_err)?;
+        let text = serde_json::json!(lines).to_string();
+        std::fs::write(dir.join("rail_bridges.json"), text).map_err(cache_err)
+    }
+
     // ---- DTM ------------------------------------------------------------------
 
     /// The tile a box is filed under, and its file name. Rasters are cached

@@ -32,6 +32,7 @@
 //! build and save the area, snap home), `geocode` (postcode search) and
 //! `store` (settings in SQLite).
 
+pub mod bridges;
 pub mod cache;
 pub mod coords;
 pub mod dem;

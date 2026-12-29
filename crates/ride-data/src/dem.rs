@@ -163,6 +163,37 @@ fn nearest_edge(rasters: &[(PathBuf, Bbox)], e: f64, n: f64) -> Option<(usize, [
     (d > 0.0).then_some((i, place))
 }
 
+/// Heights from every cached raster, for a few places at a time.
+pub struct Ground {
+    rasters: Vec<(PathBuf, Bbox)>,
+    grids: Vec<Option<Option<DtmGrid>>>,
+}
+
+impl Ground {
+    pub fn open(cache: &AreaCache) -> Result<Self, DataError> {
+        let rasters: Vec<_> = cache
+            .catalogue()?
+            .into_iter()
+            .map(|entry| (dtm_file(cache, &entry), entry.bbox))
+            .collect();
+        let grids = rasters.iter().map(|_| None).collect();
+        Ok(Ground { rasters, grids })
+    }
+
+    /// `None` where there is no raster, or no reading.
+    pub fn at(&mut self, e: f64, n: f64) -> Option<f64> {
+        for (i, (path, bbox)) in self.rasters.iter().enumerate() {
+            if bbox.contains(e, n)
+                && let Some(grid) = self.grids[i].get_or_insert_with(|| DtmGrid::open(path).ok())
+                && let Ok(Some(height)) = grid.sample_bng(e, n)
+            {
+                return Some(height);
+            }
+        }
+        None
+    }
+}
+
 /// Half a road and its verge, metres.
 const VERGE_M: f64 = 4.0;
 /// From the edge of the levelled strip to untouched ground, metres.

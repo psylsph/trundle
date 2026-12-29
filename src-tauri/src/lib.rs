@@ -816,7 +816,12 @@ async fn prepare_area(
 async fn download_overlays(state: &AppState, coverage: &Coverage) -> Result<(), DataError> {
     let _one_at_a_time = state.fetching_overlays.lock().await;
     let cache = AreaCache::open(state.data_dir.join("areas"))?;
-    overlays::download(&cache, &coverage.road_tiles(), &OverpassSource::new()?).await
+    let (tiles, source) = (coverage.road_tiles(), OverpassSource::new()?);
+    overlays::download_rail_bridges(&cache, &tiles, &source).await?;
+    if state.area_dir().join("overlays_v2").exists() {
+        return Ok(());
+    }
+    overlays::download(&cache, &tiles, &source).await
 }
 
 /// Buildings, woodland, water and landuse for the pitched map.
@@ -832,20 +837,8 @@ struct Overlays {
 /// What the 3D map has for the area; with `download`, fetch the rest first.
 #[tauri::command]
 async fn map_overlays(download: bool, state: State<'_, AppState>) -> Result<Overlays, String> {
-    let dir = state.area_dir();
-    // Earlier versions kept the whole area in one file.
-    if dir.join("overlays_v2").exists()
-        && let Ok(text) = std::fs::read_to_string(dir.join("buildings.geojson"))
-        && let Ok(geojson) = serde_json::from_str(&text)
-    {
-        return Ok(Overlays {
-            geojson,
-            missing: 0,
-            problem: None,
-        });
-    }
     // The demo village without a home set up: nothing to fetch.
-    let Ok((_, coverage)) = state.current_area().await else {
+    let Ok((pack, coverage)) = state.current_area().await else {
         return Ok(Overlays {
             geojson: serde_json::json!({ "type": "FeatureCollection", "features": [] }),
             missing: 0,
@@ -859,13 +852,36 @@ async fn map_overlays(download: bool, state: State<'_, AppState>) -> Result<Over
         None
     };
     let cache = AreaCache::open(state.data_dir.join("areas")).map_err(|e| e.to_string())?;
-    let (geojson, missing) =
-        overlays::saved(&cache, &coverage.road_tiles()).map_err(|e| e.to_string())?;
-    Ok(Overlays {
-        geojson,
-        missing,
-        problem,
+    let dir = state.area_dir();
+    tauri::async_runtime::spawn_blocking(move || {
+        let tiles = coverage.road_tiles();
+        let (mut geojson, missing) = match one_file_overlays(&dir) {
+            Some(geojson) => (geojson, 0),
+            None => overlays::saved(&cache, &tiles)?,
+        };
+        let (lines, unasked) = overlays::saved_rail_bridges(&cache, &tiles)?;
+        let bridges = ride_data::bridges::features(&cache, &lines, &pack)?;
+        if let Some(all) = geojson["features"].as_array_mut() {
+            all.extend(bridges);
+        }
+        Ok(Overlays {
+            geojson,
+            missing: missing + unasked,
+            problem,
+        })
     })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e: DataError| e.to_string())
+}
+
+/// Earlier versions kept the buildings and woods of the whole area in one file.
+fn one_file_overlays(dir: &Path) -> Option<serde_json::Value> {
+    if !dir.join("overlays_v2").exists() {
+        return None;
+    }
+    let text = std::fs::read_to_string(dir.join("buildings.geojson")).ok()?;
+    serde_json::from_str(&text).ok()
 }
 
 /// Forget the one-file overlays of earlier versions if the area is changing.

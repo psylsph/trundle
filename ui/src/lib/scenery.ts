@@ -126,7 +126,7 @@ export function createScenery(roads: SourceFeature[], overlays: SourceFeature[])
   const footprints = new Grid<XY[]>()
   for (const f of overlays) {
     const kind = f.properties.kind
-    if (kind !== 'building' && kind !== 'wood') continue
+    if (kind !== 'building' && kind !== 'wood' && kind !== 'bridge') continue
     if (f.geometry.type !== 'Polygon') continue
     const ring = (f.geometry.coordinates as LonLat[][])[0].map(xy)
     const xs = ring.map((p) => p[0])

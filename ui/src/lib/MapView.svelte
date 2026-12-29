@@ -82,6 +82,8 @@
   // Where the trees and hedges were last built round.
   let planted: [number, number] | null = null
   let filteredFor: boolean | null = null
+  /** How much taller the ground is drawn at street level. */
+  const STREET_STRETCH = 1.2
   // Indexing a whole area takes a moment, so only when the data changes.
   let scenery = $derived.by(() => {
     planted = null
@@ -240,6 +242,37 @@
     }
   })
 
+  // Railway bridges over the roads. Their shape is exact: simplified, the walls
+  // would stand at the wrong height.
+  $effect(() => {
+    if (!ready || !map || !overlays) return
+    const all = overlays as { features: SourceFeature[] }
+    const data = {
+      type: 'FeatureCollection',
+      features: all.features.filter((f) => f.properties.kind === 'bridge'),
+    } as unknown as Roads
+    const existing = map.getSource('bridges') as GeoJSONSource | undefined
+    if (existing) {
+      existing.setData(data)
+      return
+    }
+    map.addSource('bridges', { type: 'geojson', data, tolerance: 0 })
+    map.addLayer({
+      id: 'bridges',
+      type: 'fill-extrusion',
+      source: 'bridges',
+      paint: { 'fill-extrusion-color': ['get', 'color'] },
+    })
+  })
+
+  // They meet the banks, so they stretch as the ground does.
+  $effect(() => {
+    if (!ready || !map || !overlays) return
+    const stretch = mode === 'fp' ? STREET_STRETCH : 1
+    map.setPaintProperty('bridges', 'fill-extrusion-base', ['*', ['get', 'base'], stretch])
+    map.setPaintProperty('bridges', 'fill-extrusion-height', ['*', ['get', 'height'], stretch])
+  })
+
   // Landuse and water sit under the roads; buildings extrude above them.
   // Declared after the roads so `roads-paths` exists to sit below.
   $effect(() => {
@@ -315,7 +348,7 @@
     // At true scale even a steep hill looks mild from the saddle, so the
     // picture stretches heights there by a fifth (by half was too much on a
     // real ride). Gradients and resistance stay real.
-    if (on) map.setTerrain({ source: 'dem', exaggeration: mode === 'fp' ? 1.2 : 1 })
+    if (on) map.setTerrain({ source: 'dem', exaggeration: mode === 'fp' ? STREET_STRETCH : 1 })
     else map.setTerrain(null)
     if (on && !map.getLayer('hill')) {
       // Above the roads, so a slope shades the tarmac as well as the fields.

@@ -98,6 +98,27 @@ pub fn overlays_query_for_bbox(box_: (f64, f64, f64, f64)) -> String {
     )
 }
 
+/// Query for bridges that carry a railway, in use or not.
+fn rail_bridges_query((min_lon, min_lat, max_lon, max_lat): (f64, f64, f64, f64)) -> String {
+    format!(
+        "[out:json][timeout:60];\nway[\"railway\"~\"^(rail|light_rail|narrow_gauge|preserved|subway|disused)$\"][\"bridge\"][\"bridge\"!=\"no\"]({min_lat},{min_lon},{max_lat},{max_lon});\nout geom;\n"
+    )
+}
+
+/// Railway bridges as lines of `[lon, lat]`.
+fn parse_rail_bridges(json: &str) -> Result<Vec<Vec<[f64; 2]>>, DataError> {
+    let resp: Response = serde_json::from_str(json).map_err(|e| DataError::Parse {
+        service: "overpass".into(),
+        message: e.to_string(),
+    })?;
+    Ok(resp
+        .elements
+        .iter()
+        .filter(|el| el.kind == "way" && el.geometry.len() > 1)
+        .map(|el| el.geometry.iter().map(|p| [p.lon, p.lat]).collect())
+        .collect())
+}
+
 /// Height in metres of a building way: the `height` tag, else storeys times
 /// 3 m, else a default two-storey house.
 fn building_height(tags: &std::collections::BTreeMap<String, String>) -> f64 {
@@ -270,7 +291,19 @@ impl OverpassSource {
         &self,
         box_: (f64, f64, f64, f64),
     ) -> Result<serde_json::Value, DataError> {
-        let query = overlays_query_for_bbox(box_);
+        parse_overlays(&self.answer(overlays_query_for_bbox(box_)).await?)
+    }
+
+    /// Bridges that carry a railway, as lines of `[lon, lat]`.
+    pub async fn rail_bridges(
+        &self,
+        box_: (f64, f64, f64, f64),
+    ) -> Result<Vec<Vec<[f64; 2]>>, DataError> {
+        parse_rail_bridges(&self.answer(rail_bridges_query(box_)).await?)
+    }
+
+    /// Ask each server in turn until one can be reached.
+    async fn answer(&self, query: String) -> Result<String, DataError> {
         let first = self.current.load(Ordering::Relaxed);
         for i in 0..self.servers.len() {
             let at = (first + i) % self.servers.len();
@@ -282,7 +315,7 @@ impl OverpassSource {
                 }
                 answer => {
                     self.current.store(at, Ordering::Relaxed);
-                    return parse_overlays(&answer?);
+                    return answer;
                 }
             }
         }
@@ -317,6 +350,20 @@ mod tests {
         assert_eq!(f[0]["properties"]["height_m"], 6.0);
         let ring = f[0]["geometry"]["coordinates"][0].as_array().unwrap();
         assert_eq!(ring.len(), 5, "the open way is closed into a ring");
+    }
+
+    #[test]
+    fn rail_bridges_are_lines_and_ask_for_bridges_only() {
+        let q = rail_bridges_query((-3.3, 54.4, -3.2, 54.5));
+        assert!(
+            q.contains("[\"bridge\"][\"bridge\"!=\"no\"](54.4,-3.3,54.5,-3.2)"),
+            "{q}"
+        );
+        let json = r#"{"elements":[
+            {"type":"way","id":1,"geometry":[{"lat":54.4,"lon":-3.2},{"lat":54.401,"lon":-3.2}],"tags":{}},
+            {"type":"way","id":2,"geometry":[{"lat":54.4,"lon":-3.2}],"tags":{}}]}"#;
+        let lines = parse_rail_bridges(json).unwrap();
+        assert_eq!(lines, [vec![[-3.2, 54.4], [-3.2, 54.401]]]);
     }
 
     #[test]
