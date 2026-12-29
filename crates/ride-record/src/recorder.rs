@@ -7,10 +7,11 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 
 use crate::RecordError;
-use crate::log::{RideLog, Sample};
+use crate::log::{Note, RideLog, Sample};
 
 enum Msg {
     Sample(Sample),
+    Note(Note),
     Finish,
 }
 
@@ -37,7 +38,15 @@ impl Recorder {
     }
 
     pub fn push(&self, sample: Sample) {
-        if self.tx.send(Msg::Sample(sample)).is_err() {
+        self.send(Msg::Sample(sample));
+    }
+
+    pub fn note(&self, note: Note) {
+        self.send(Msg::Note(note));
+    }
+
+    fn send(&self, msg: Msg) {
+        if self.tx.send(msg).is_err() {
             *self.problem.lock().unwrap() = Some(RecordError::Stopped.to_string());
         }
     }
@@ -68,6 +77,7 @@ fn run(
         for msg in std::iter::once(first).chain(rx.try_iter()) {
             match msg {
                 Msg::Sample(s) => wrote = wrote.and(log.append(&s)),
+                Msg::Note(n) => wrote = wrote.and(log.note(&n)),
                 Msg::Finish => return log.finish().map(Some),
             }
         }

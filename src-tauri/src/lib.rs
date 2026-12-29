@@ -25,7 +25,7 @@ use ride_data::live::LiveSource;
 use ride_data::loader::{self, Coverage, Progress, Snap, compass};
 use ride_data::store::{HomeChoice, Setup, Store};
 use ride_record::fit;
-use ride_record::log::{Header, Ride, RideLog, Sample};
+use ride_record::log::{Header, Note, Ride, RideLog, Sample};
 use ride_record::recorder::Recorder;
 use ride_record::rides::{self, Summary};
 use ride_trainer::ble::{BtleHeart, BtleLink};
@@ -233,6 +233,9 @@ struct Session {
 pub struct AppState {
     session: Arc<AsyncMutex<Option<Session>>>,
     messages: Arc<Mutex<VecDeque<MsgLog>>>,
+    /// What the heart rate strap did this ride: ride time and words. Apart
+    /// from `messages`, which trainer traffic flushes within a minute.
+    strap_events: Arc<Mutex<VecDeque<(f64, String)>>>,
     /// Built but not yet confirmed: waiting for the rider to click home.
     pending: Arc<Mutex<Option<(AreaPack, Coverage)>>>,
     /// Held for the length of a download, so two cannot run at once.
@@ -250,6 +253,7 @@ impl AppState {
         Ok(Self {
             session: Arc::default(),
             messages: Arc::default(),
+            strap_events: Arc::default(),
             pending: Arc::default(),
             preparing: Arc::default(),
             store: Arc::new(store),
@@ -278,6 +282,14 @@ impl AppState {
             return Ok(p);
         }
         loader::load(&self.area_dir()).map_err(|e| e.to_string())
+    }
+
+    fn strap_event(&self, at_s: f64, text: &str) {
+        let mut q = self.strap_events.lock().unwrap();
+        q.push_back((at_s, text.into()));
+        while q.len() > 20 {
+            q.pop_front();
+        }
     }
 
     fn log(&self, at_s: f64, to: bool, bytes: &[u8], decoded: String) {
@@ -399,6 +411,15 @@ async fn run_loop(state: AppState) {
                 s.elapsed_s += dt;
             }
             let heart = s.heart.latest(dt, tel.power_w);
+            if let Heart::Strap(monitor) = &mut s.heart {
+                while let Some(text) = monitor.next_event() {
+                    state.strap_event(s.elapsed_s, &text);
+                    s.recorder.note(Note {
+                        elapsed_s: s.elapsed_s,
+                        text: format!("heart rate: {text}"),
+                    });
+                }
+            }
             if s.elapsed_s >= s.next_record_s {
                 s.next_record_s = s.elapsed_s.floor() + 1.0;
                 let place = s.engine.place();
@@ -877,6 +898,7 @@ async fn connect(
         retry_control_s: 0.0,
     };
     state.messages.lock().unwrap().clear();
+    state.strap_events.lock().unwrap().clear();
     *state.session.lock().await = Some(session);
     Ok(info)
 }
@@ -1061,6 +1083,12 @@ async fn teleport_at(lon: f64, lat: f64, state: State<'_, AppState>) -> Result<(
     Ok(())
 }
 
+/// Debug panel: what the heart rate strap did, newest last.
+#[tauri::command]
+fn strap_events(state: State<'_, AppState>) -> Vec<(f64, String)> {
+    state.strap_events.lock().unwrap().iter().cloned().collect()
+}
+
 /// Debug panel: the message ring, newest last (§4.4).
 #[tauri::command]
 fn messages(state: State<'_, AppState>) -> Vec<MsgLog> {
@@ -1096,7 +1124,8 @@ pub fn run() {
             ride_command,
             graph_geojson,
             teleport_at,
-            messages
+            messages,
+            strap_events
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

@@ -148,11 +148,13 @@ only.
    screen offers to carry on or save. Checked on Windows by killing the app
    mid-ride: under 1 s lost. Past rides screen exports FIT to Downloads (`exports/`
    under `LOCAL_RIDE_DATA`), by default without the first and last 200 m; tests read
-   it back with `fitparser`. **Not yet uploaded to Strava.** Not built: SQLite
+   it back with `fitparser`. Strava accepted an upload on 2026-12-29. Not built: SQLite
    summaries (figures are worked out from the log), summary screen, GPX, take me home.
 
-Heart rate (backlog item, brought forward): ⏳ code done, **not yet tried with a
-real strap**. Optional on the start screen; `HeartMonitor` finds and reconnects the
+Heart rate (backlog item, brought forward): ✅ matched the rider's watch
+on a 1:20 KICKR ride on 2026-12-29, with no trainer drop-outs. **Open:** readings
+stopped once from 0:16 to 0:44, cause unknown; strap events are now shown in the
+debug panel and saved as notes in the ride log to explain the next one. Optional on the start screen; `HeartMonitor` finds and reconnects the
 strap in its own task, so it never holds up a ride. Saved in the ride log (older
 logs without it still read) and FIT; the simulated bike can have a made-up heart.
 

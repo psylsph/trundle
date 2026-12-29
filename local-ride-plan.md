@@ -528,7 +528,7 @@ CI runs the first five levels on macOS, Windows and Linux. No automated test cal
 ## 15. Backlog
 
 - ESP32 handlebar buttons for turns, braking and U-turn
-- Heart rate monitor support: a Bluetooth strap or watch (standard Heart Rate service, `0x180D`) connected alongside the trainer, shown on the ride screen and saved in the ride log and FIT file (built; still to be tried with a real strap)
+- Heart rate monitor support: a Bluetooth strap or watch (standard Heart Rate service, `0x180D`) connected alongside the trainer, shown on the ride screen and saved in the ride log and FIT file (built; matched a watch on a short ride, one 28 s gap still to explain)
 - ERG mode and structured workouts
 - Ghost of a previous ride
 - "Roads ridden" map, for completing every local road

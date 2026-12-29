@@ -15,9 +15,11 @@ use crate::TrainerError;
 /// A reading older than this is no longer shown or recorded.
 const STALE: Duration = Duration::from_secs(5);
 /// Silent for this many `STALE`s: the link is dead, whatever the radio says.
-const SILENT_LIMIT: u32 = 4;
-/// Between attempts to find the strap, leaving the radio to the trainer.
-const RETRY: Duration = Duration::from_secs(10);
+const SILENT_LIMIT: u32 = 2;
+/// Wait before looking for a lost strap again. Doubles each time it is not
+/// there, to leave the radio to the trainer.
+const RETRY_FIRST: Duration = Duration::from_secs(1);
+const RETRY_MAX: Duration = Duration::from_secs(10);
 
 /// Heart rate from a Heart Rate Measurement (0x2A37). `None` if the strap
 /// says it is off the skin, or the value or frame makes no sense.
@@ -60,6 +62,7 @@ pub struct HeartStatus {
 #[derive(Debug)]
 pub struct HeartMonitor {
     status: watch::Receiver<HeartStatus>,
+    events: mpsc::UnboundedReceiver<String>,
     stop: oneshot::Sender<()>,
     task: tokio::task::JoinHandle<()>,
 }
@@ -67,16 +70,23 @@ pub struct HeartMonitor {
 impl HeartMonitor {
     pub fn start(link: impl HeartLink) -> Self {
         let (tx, status) = watch::channel(HeartStatus::default());
+        let (events_tx, events) = mpsc::unbounded_channel();
         let (stop, stopped) = oneshot::channel();
         Self {
             status,
+            events,
             stop,
-            task: tokio::spawn(run(link, tx, stopped)),
+            task: tokio::spawn(run(link, tx, events_tx, stopped)),
         }
     }
 
     pub fn latest(&self) -> HeartStatus {
         self.status.borrow().clone()
+    }
+
+    /// The next thing that happened to the strap, in words, if any.
+    pub fn next_event(&mut self) -> Option<String> {
+        self.events.try_recv().ok()
     }
 
     /// Disconnect, giving up if the radio does not answer.
@@ -89,54 +99,89 @@ impl HeartMonitor {
 async fn run(
     mut link: impl HeartLink,
     tx: watch::Sender<HeartStatus>,
+    events: mpsc::UnboundedSender<String>,
     mut stopped: oneshot::Receiver<()>,
 ) {
+    let mut retry = RETRY_FIRST;
     loop {
-        let stopping = tokio::select! {
-            () = one_connection(&mut link, &tx) => false,
-            _ = &mut stopped => true,
+        let worked = tokio::select! {
+            worked = one_connection(&mut link, &tx, &events) => Some(worked),
+            _ = &mut stopped => None,
         };
         link.close().await;
         tx.send_modify(|s| {
             s.connected = false;
             s.bpm = None;
         });
-        if stopping {
+        let Some(worked) = worked else {
             return;
+        };
+        if worked {
+            retry = RETRY_FIRST;
         }
         tokio::select! {
-            () = sleep(RETRY) => {}
+            () = sleep(retry) => {}
             _ = &mut stopped => return,
         }
+        retry = (retry * 2).min(RETRY_MAX);
     }
 }
 
-/// Connect and read until the strap goes away.
-async fn one_connection(link: &mut impl HeartLink, tx: &watch::Sender<HeartStatus>) {
+/// Connect and read until the strap goes away. True if it gave any reading.
+async fn one_connection(
+    link: &mut impl HeartLink,
+    tx: &watch::Sender<HeartStatus>,
+    events: &mpsc::UnboundedSender<String>,
+) -> bool {
+    let note = |text: String| {
+        info!("heart rate: {text}");
+        let _ = events.send(text);
+    };
     let (name, mut readings) = match link.open().await {
         Ok(open) => open,
+        Err(TrainerError::NoDevice) => {
+            note("no strap found".into());
+            return false;
+        }
         Err(e) => {
-            info!("no heart rate monitor yet: {e}");
-            return;
+            note(format!("could not connect: {e}"));
+            return false;
         }
     };
+    note(format!("connected to {name}"));
     tx.send_modify(|s| {
         s.connected = true;
         s.name = Some(name);
     });
-    let mut silent = 0;
-    while silent < SILENT_LIMIT {
-        let bpm = match timeout(STALE, readings.recv()).await {
+    let (mut silent, mut worked, mut reading) = (0, false, false);
+    loop {
+        let (bpm, why) = match timeout(STALE, readings.recv()).await {
             Ok(Some(bytes)) => {
                 silent = 0;
-                decode_heart_rate(&bytes)
+                let why = format!("strap sent no usable reading: {bytes:02X?}");
+                (decode_heart_rate(&bytes), why)
             }
-            Ok(None) => return,
+            Ok(None) => {
+                note("connection lost".into());
+                return worked;
+            }
             Err(_) => {
                 silent += 1;
-                None
+                (None, "connected, but the strap went quiet".into())
             }
         };
+        if silent >= SILENT_LIMIT {
+            note("still quiet: reconnecting".into());
+            return worked;
+        }
+        // Only changes are worth a line.
+        if bpm.is_some() && !reading {
+            note("readings arriving".into());
+        } else if bpm.is_none() && (reading || !worked && silent == 1) {
+            note(why);
+        }
+        reading = bpm.is_some();
+        worked |= reading;
         tx.send_modify(|s| s.bpm = bpm);
     }
 }
@@ -231,11 +276,11 @@ mod tests {
     async fn reads_reconnects_and_never_shows_an_old_reading() {
         let (a, first) = mpsc::channel(8);
         let (b, second) = mpsc::channel(8);
-        let (m, _) = monitor([None, Some(first), Some(second)].into());
+        let (mut m, _) = monitor([None, Some(first), Some(second)].into());
         sleep(MOMENT).await;
         assert_eq!(m.latest(), HeartStatus::default());
 
-        sleep(RETRY).await;
+        sleep(RETRY_FIRST).await;
         a.send(vec![0, 140]).await.unwrap();
         sleep(MOMENT).await;
         assert_eq!(m.latest().bpm, Some(140));
@@ -248,10 +293,26 @@ mod tests {
         drop(a);
         sleep(MOMENT).await;
         assert!(!m.latest().connected);
-        sleep(RETRY).await;
+        sleep(RETRY_FIRST).await;
         b.send(vec![0, 150]).await.unwrap();
         sleep(MOMENT).await;
         assert_eq!(m.latest().bpm, Some(150));
+        b.send(vec![4, 150]).await.unwrap();
+        sleep(MOMENT).await;
+        let events: Vec<_> = std::iter::from_fn(|| m.next_event()).collect();
+        assert_eq!(
+            events,
+            [
+                "no strap found",
+                "connected to strap",
+                "readings arriving",
+                "connected, but the strap went quiet",
+                "connection lost",
+                "connected to strap",
+                "readings arriving",
+                "strap sent no usable reading: [04, 96]",
+            ]
+        );
     }
 
     #[tokio::test(start_paused = true)]
@@ -259,10 +320,19 @@ mod tests {
         let (_quiet, first) = mpsc::channel(8);
         let (b, second) = mpsc::channel(8);
         let (m, _) = monitor([Some(first), Some(second)].into());
-        sleep(STALE * SILENT_LIMIT + RETRY + MOMENT).await;
+        sleep(STALE * SILENT_LIMIT + RETRY_FIRST + MOMENT).await;
         b.send(vec![0, 99]).await.unwrap();
         sleep(MOMENT).await;
         assert_eq!(m.latest().bpm, Some(99));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_missing_strap_is_looked_for_less_and_less_often() {
+        let (mut m, closes) = monitor((0..10).map(|_| None).collect());
+        // Tries at 0, 1, 3, 7, 15, 25, 35 s.
+        sleep(Duration::from_secs(36)).await;
+        assert_eq!(*closes.lock().unwrap(), 7);
+        assert_eq!(std::iter::from_fn(|| m.next_event()).count(), 7);
     }
 
     #[tokio::test(start_paused = true)]

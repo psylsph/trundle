@@ -103,6 +103,11 @@ export async function teleportAt(lon: number, lat: number): Promise<void> {
   await invoke('teleport_at', { lon, lat })
 }
 
+/** What the heart rate strap did this ride: [ride time, words], oldest first. */
+export async function fetchStrapEvents(): Promise<[number, string][]> {
+  return invoke('strap_events')
+}
+
 export async function fetchMessages(): Promise<MsgLog[]> {
   return invoke('messages')
 }

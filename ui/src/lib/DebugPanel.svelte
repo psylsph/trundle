@@ -1,15 +1,17 @@
 <script lang="ts">
   // Debug panel (implementation-plan §4.4), opened with F1.
+  import { formatDuration } from './format'
   import { FAULTS, type Frame, type MsgLog, type RideCmd } from './types'
 
   interface Props {
     frame: Frame | null
     msgs: MsgLog[]
+    strapEvents: [number, string][]
     send: (cmd: RideCmd) => void
     onError: (message: string) => void
   }
 
-  let { frame, msgs, send, onError }: Props = $props()
+  let { frame, msgs, strapEvents, send, onError }: Props = $props()
 
   let overrideInput = $state('')
 
@@ -80,6 +82,16 @@
       </button>
     {/each}
   </div>
+  {#if frame?.heart}
+    <h3>Heart rate strap</h3>
+    <ul class="msgs" data-testid="strap-events">
+      {#each [...strapEvents].reverse() as [at, text], i (strapEvents.length - i)}
+        <li><span class="t">{formatDuration(at)}</span><span>{text}</span></li>
+      {:else}
+        <li>nothing yet</li>
+      {/each}
+    </ul>
+  {/if}
   <h3>Messages</h3>
   <ul class="msgs" data-testid="messages">
     {#each [...msgs].reverse() as m (m)}

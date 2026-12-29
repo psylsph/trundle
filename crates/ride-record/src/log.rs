@@ -19,6 +19,9 @@ const MAGIC: &[u8; 8] = b"LRIDE001";
 const HEADER: u8 = 1;
 const SAMPLE: u8 = 2;
 const FINISH: u8 = 3;
+const NOTE: u8 = 4;
+/// Longest note kept, in bytes.
+const NOTE_MAX: usize = 300;
 /// Samples written before heart rate was recorded are one byte shorter.
 const SAMPLE_LEN_NO_HEART: usize = 10 * 8 + 4 + 1;
 const SAMPLE_LEN: usize = SAMPLE_LEN_NO_HEART + 1;
@@ -105,6 +108,31 @@ impl Sample {
     }
 }
 
+/// Something that happened during the ride, in words.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Note {
+    /// Ride time.
+    pub elapsed_s: f64,
+    pub text: String,
+}
+
+impl Note {
+    fn encode(&self) -> Vec<u8> {
+        let mut out = self.elapsed_s.to_le_bytes().to_vec();
+        let end = self.text.floor_char_boundary(NOTE_MAX);
+        out.extend(&self.text.as_bytes()[..end]);
+        out
+    }
+
+    fn decode(b: &[u8]) -> Option<Self> {
+        let (at, text) = b.split_first_chunk()?;
+        Some(Self {
+            elapsed_s: f64::from_le_bytes(*at),
+            text: String::from_utf8_lossy(text).into_owned(),
+        })
+    }
+}
+
 fn frame(kind: u8, payload: &[u8]) -> Vec<u8> {
     let len = u16::try_from(payload.len()).expect("ride log records are small");
     let mut out = vec![kind];
@@ -127,6 +155,7 @@ fn unframe(b: &[u8]) -> Option<(u8, &[u8], usize)> {
 pub struct Ride {
     pub header: Header,
     pub samples: Vec<Sample>,
+    pub notes: Vec<Note>,
     pub finished: bool,
     /// Bytes up to the end of the last good record.
     good_len: u64,
@@ -140,7 +169,7 @@ impl Ride {
         };
         let header = serde_json::from_slice(json)?;
         rest = &rest[used..];
-        let (mut samples, mut finished) = (Vec::new(), false);
+        let (mut samples, mut notes, mut finished) = (Vec::new(), Vec::new(), false);
         while !finished && let Some((kind, payload, used)) = unframe(rest) {
             match kind {
                 SAMPLE => match Sample::decode(payload) {
@@ -148,13 +177,16 @@ impl Ride {
                     None => break,
                 },
                 FINISH => finished = true,
-                _ => break,
+                NOTE => notes.extend(Note::decode(payload)),
+                // Sound, but from a later version: not worth losing the ride.
+                _ => {}
             }
             rest = &rest[used..];
         }
         Ok(Self {
             header,
             samples,
+            notes,
             finished,
             good_len: (bytes.len() - rest.len()) as u64,
         })
@@ -232,6 +264,10 @@ impl RideLog {
 
     pub fn append(&mut self, sample: &Sample) -> Result<(), RecordError> {
         self.write(&frame(SAMPLE, &sample.encode()))
+    }
+
+    pub fn note(&mut self, note: &Note) -> Result<(), RecordError> {
+        self.write(&frame(NOTE, &note.encode()))
     }
 
     /// Make everything so far survive a crash or power cut.
@@ -332,6 +368,25 @@ pub(crate) mod tests {
         for cut in 0..samples_start {
             assert!(Ride::parse(&bytes[..cut]).is_err());
         }
+    }
+
+    #[test]
+    fn notes_and_unknown_records_do_not_disturb_the_samples() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut log = RideLog::create(dir.path(), &header()).unwrap();
+        let note = |text: String| Note {
+            elapsed_s: 1.5,
+            text,
+        };
+        log.append(&sample(1)).unwrap();
+        log.note(&note("♥ lost".into())).unwrap();
+        log.write(&frame(200, b"from the future")).unwrap();
+        log.note(&note("é".repeat(400))).unwrap();
+        log.append(&sample(2)).unwrap();
+        let ride = Ride::read(&log.finish().unwrap()).unwrap();
+        assert_eq!(ride.samples, [sample(1), sample(2)]);
+        assert_eq!(ride.notes, [note("♥ lost".into()), note("é".repeat(150))]);
+        assert!(ride.finished);
     }
 
     #[test]

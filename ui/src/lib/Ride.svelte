@@ -1,7 +1,7 @@
 <script lang="ts">
   // The ride screen (build plan §9): map, the three big figures, elevation
   // ahead, junction choices, keyboard map and debug panel.
-  import { fetchMessages, rideCommand, teleportAt } from './bridge'
+  import { fetchMessages, fetchStrapEvents, rideCommand, teleportAt } from './bridge'
   import DebugPanel from './DebugPanel.svelte'
   import ElevationStrip from './ElevationStrip.svelte'
   import { describeHeart, formatDistance, formatDuration } from './format'
@@ -20,6 +20,7 @@
   let { frame, info, geojson, onFinish }: Props = $props()
 
   let msgs = $state<MsgLog[]>([])
+  let strapEvents = $state<[number, string][]>([])
   let debugOpen = $state(false)
   let err = $state<string | null>(null)
 
@@ -64,6 +65,11 @@
       fetchMessages()
         .then((m) => {
           msgs = m
+        })
+        .catch(() => {})
+      fetchStrapEvents()
+        .then((e) => {
+          strapEvents = e
         })
         .catch(() => {})
     }, 500)
@@ -145,7 +151,7 @@
 <ElevationStrip ahead={frame?.ahead ?? []} />
 
 {#if debugOpen}
-  <DebugPanel {frame} {msgs} {send} onError={report} />
+  <DebugPanel {frame} {msgs} {strapEvents} {send} onError={report} />
 {/if}
 
 <style>
