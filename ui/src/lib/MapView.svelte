@@ -15,6 +15,8 @@
   import { roadLayers } from './mapLayers'
   import MiniMap from './MiniMap.svelte'
   import { createTrail, TRAIL } from './trail'
+  import { jersey, place, riderFromAbove, riderFromBehind, sizeFromSaddle } from './company'
+  import type { Companion } from './types'
   import { Map as MLMap, Marker, setWorkerUrl, type GeoJSONSource } from 'maplibre-gl'
   import 'maplibre-gl/dist/maplibre-gl.css'
   // MapLibre 6 parses GeoJSON in a worker it cannot locate once bundled;
@@ -50,6 +52,8 @@
     route?: { line: [number, number][]; distance_m: number } | null
     /** Metres of the route still to ride. */
     remaining?: number
+    /** The other riders. */
+    company?: Companion[]
     onPick?: (lon: number, lat: number) => void
   }
 
@@ -65,6 +69,7 @@
     overlays = null,
     route = null,
     remaining = 0,
+    company = [],
     onPick,
   }: Props = $props()
 
@@ -105,6 +110,53 @@
     el.className = className
     el.innerHTML = html
     return el
+  }
+
+  // The other riders as drawn, eased like the camera so they do not jitter.
+  const others: Record<string, { marker: Marker; street: boolean; shown: View | null }> = {}
+
+  function drawCompany(m: MLMap, dt: number, me: View) {
+    const street = mode === 'fp'
+    for (const [name, o] of Object.entries(others)) {
+      if (o.street === street && company.some((c) => c.name === name)) continue
+      o.marker.remove()
+      delete others[name]
+    }
+    company.forEach((c, i) => {
+      const o = (others[c.name] ??= {
+        marker: new Marker({
+          element: element(
+            'other',
+            street ? riderFromBehind(jersey(c)) : riderFromAbove(jersey(c)),
+          ),
+          anchor: street ? 'bottom' : 'center',
+          rotationAlignment: street ? 'viewport' : 'map',
+          opacity: c.ghost ? '0.55' : '1',
+        }),
+        street,
+        shown: null,
+      })
+      const [lon, lat] = place(c, i)
+      const to = { lon, lat, bearing: c.bearing_deg, pitch: 0, zoom: 0, ground: 0 }
+      const s = (o.shown = glide(o.shown, to, dt, street ? SWING.street : SWING.map))
+      if (street) {
+        const eye: [number, number] = [me.lon, me.lat]
+        const high = m.getContainer().clientHeight
+        // A ghost has no side of the road: any nearer and it fills the view.
+        const near = c.ghost ? 8 : 2.5
+        const tall = sizeFromSaddle(eye, me.bearing, [s.lon, s.lat], high, near)
+        const el = o.marker.getElement()
+        el.style.height = `${tall}px`
+        el.style.width = `${(tall * 60) / 105}px`
+        if (!tall) {
+          o.marker.remove()
+          return
+        }
+      } else {
+        o.marker.setRotation(s.bearing)
+      }
+      o.marker.setLngLat([s.lon, s.lat]).addTo(m)
+    })
   }
 
   function riderMarker(): Marker {
@@ -182,6 +234,7 @@
       dt,
       mode === 'fp' ? SWING.street : SWING.map,
     )
+    drawCompany(m, dt, next)
     if (next === shown) return
     shown = next
     const at: [number, number] = [next.lon, next.lat]
@@ -598,6 +651,10 @@
     top: 0.6rem;
     right: 0.6rem;
     pointer-events: none;
+  }
+  /* You, on top of anyone beside you. */
+  :global(.rider) {
+    z-index: 1;
   }
   :global(.map-end) {
     background: #b3261e;

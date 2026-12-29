@@ -42,6 +42,9 @@ pub struct Header {
     /// The saved GPX route being followed, by name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub route: Option<String>,
+    /// The earlier ride being raced, by file name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ghost: Option<String>,
 }
 
 /// One second of riding.
@@ -323,6 +326,7 @@ pub(crate) mod tests {
             mass_kg: 85.0,
             feel_pct: 50.0,
             route: None,
+            ghost: None,
         }
     }
 

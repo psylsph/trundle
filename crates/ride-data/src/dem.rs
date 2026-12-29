@@ -10,7 +10,6 @@
 //! the tile's mean, and a tile with no data at all is left out — MapLibre
 //! renders missing tiles as flat ground.
 
-use std::collections::HashMap;
 use std::path::PathBuf;
 
 use image::{ImageBuffer, ImageEncoder, codecs::png::PngEncoder};
@@ -164,7 +163,8 @@ pub fn render(cache: &AreaCache, bbox: &Bbox, max_zoom: u8) -> Result<DemTileset
         area_b.total_cmp(&area_a)
     });
 
-    let mut grids: HashMap<PathBuf, Option<DtmGrid>> = HashMap::new();
+    // Opened when first needed; `None` inside for one that cannot be read.
+    let mut grids: Vec<Option<Option<DtmGrid>>> = rasters.iter().map(|_| None).collect();
     let mut tiles = Vec::new();
     for zoom in min_zoom..=max_zoom {
         // Tile indices shrink by two per zoom level down from the top.
@@ -194,16 +194,22 @@ pub fn render(cache: &AreaCache, bbox: &Bbox, max_zoom: u8) -> Result<DemTileset
                 let step_e = (max_e - min_e) / 256.0;
                 let step_n = (max_n - min_n) / 256.0;
 
+                let tile_box = Bbox::new(min_e, min_n, max_e, max_n);
+                let here: Vec<usize> = (0..rasters.len())
+                    .filter(|&i| rasters[i].1.intersects(&tile_box))
+                    .collect();
                 let mut grid = vec![f64::NAN; 256 * 256];
                 for (py, row) in grid.chunks_mut(256).enumerate() {
                     let northing = max_n - (py as f64 + 0.5) * step_n;
                     for (px, cell) in row.iter_mut().enumerate() {
                         let easting = min_e + (px as f64 + 0.5) * step_e;
-                        for (path, _) in &rasters {
-                            let grid_opt = grids
-                                .entry(path.clone())
-                                .or_insert_with(|| DtmGrid::open(path).ok());
-                            let Some(dtm) = grid_opt else { continue };
+                        for &i in &here {
+                            let (path, bbox) = &rasters[i];
+                            if !bbox.contains(easting, northing) {
+                                continue;
+                            }
+                            let grid = grids[i].get_or_insert_with(|| DtmGrid::open(path).ok());
+                            let Some(dtm) = grid else { continue };
                             if let Ok(Some(elev)) = dtm.sample_bng(easting, northing) {
                                 *cell = elev;
                                 break;

@@ -1,6 +1,7 @@
 <script lang="ts">
   // Trundle main window: start screen, first-run setup, ride.
-  import { appInfo, connect, disconnect, rideMap, saveUnfinished } from './lib/bridge'
+  import { addRoute, appInfo, connect, disconnect, rideMap, saveUnfinished } from './lib/bridge'
+  import { FRIENDS, pacesOf } from './lib/company'
   import { describeRide, rideDate } from './lib/format'
   import { POWER_WINDOWS, savedPowerWindow } from './lib/power'
   import Ride from './lib/Ride.svelte'
@@ -13,6 +14,7 @@
     AppInfo,
     Frame,
     HeartChoice,
+    MadeRoute,
     OpenRoute,
     RideMap,
     RideSummary,
@@ -27,6 +29,9 @@
   let showRoutes = $state(false)
   /** The route open for a look before riding. */
   let route = $state.raw<OpenRoute | null>(null)
+  /** Routes just made up, and the one being looked at. */
+  let made = $state.raw<MadeRoute[]>([])
+  let look = $state(0)
   let frame = $state.raw<Frame | null>(null)
   let info = $state<TrainerInfo | null>(null)
   let map = $state.raw<RideMap | null>(null)
@@ -34,6 +39,7 @@
   let busy = $state(false)
   let real = $state(localStorage.getItem('trainer') === 'kickr')
   let heart = $state<HeartChoice>((localStorage.getItem('heart') as HeartChoice | null) ?? 'off')
+  let friends = $state(localStorage.getItem('friends') ?? 'none')
   let feel = $state(50)
   let powerWindow = $state(savedPowerWindow(localStorage.getItem('powerWindow')))
   let err = $state<string | null>(null)
@@ -52,7 +58,17 @@
   }
   load()
 
-  async function ride(demo: boolean, resume: string | null = null, along: string | null = null) {
+  interface Ride {
+    demo?: boolean
+    /** An unfinished ride to carry on with. */
+    resume?: string
+    /** A saved route to follow. */
+    route?: string
+    /** A finished ride to race. */
+    ghost?: string
+  }
+
+  async function ride({ demo = false, resume, route: along, ghost }: Ride = {}) {
     busy = true
     err = null
     saved = null
@@ -60,7 +76,17 @@
       if (!resume) localStorage.setItem('trainer', real ? 'kickr' : 'sim')
       localStorage.setItem('heart', heart)
       const trainer = await connect(
-        { seed: Number(seed) || 7, demo, real, feelPct: feel, heart, resume, route: along },
+        {
+          seed: Number(seed) || 7,
+          demo,
+          real,
+          feelPct: feel,
+          heart,
+          resume: resume ?? null,
+          route: along,
+          ghost,
+          friends: pacesOf(friends),
+        },
         (f) => {
           frame = f
         },
@@ -68,7 +94,25 @@
       map = await rideMap()
       info = trainer
       route = null
+      made = []
+      viewing = null
+      showRides = false
       showRoutes = false
+    } catch (e) {
+      err = String(e)
+    } finally {
+      busy = false
+    }
+  }
+
+  /** Keep the made-up route on show, then ride it if asked. */
+  async function keepMade(riding: boolean) {
+    busy = true
+    err = null
+    try {
+      const { name } = await addRoute(`${made[look].name}.gpx`, made[look].gpx)
+      if (riding) await ride({ route: name })
+      else made = []
     } catch (e) {
       err = String(e)
     } finally {
@@ -132,21 +176,52 @@
       onCancel={cancelSetup}
     />
   {:else if viewing}
-    <Summary file={viewing} onClose={() => (viewing = null)} />
+    {#if err}<p class="err" data-testid="connect-error">{err}</p>{/if}
+    <Summary
+      file={viewing}
+      starting={busy}
+      onRace={(ghost) => ride({ ghost })}
+      onClose={() => {
+        viewing = null
+        err = null
+      }}
+    />
   {:else if route}
     {#if err}<p class="err" data-testid="connect-error">{err}</p>{/if}
     <RoutePreview
       name={route.name}
       route={route.preview}
       {busy}
-      onRide={() => ride(false, null, route?.name)}
+      onRide={() => ride({ route: route?.name })}
       onCancel={() => {
         route = null
         err = null
       }}
     />
+  {:else if made.length}
+    {#if err}<p class="err" data-testid="connect-error">{err}</p>{/if}
+    <RoutePreview
+      name={made[look].name}
+      route={made[look].preview}
+      place={made.length > 1 ? `${look + 1} of ${made.length}` : undefined}
+      {busy}
+      onRide={() => keepMade(true)}
+      onSave={() => keepMade(false)}
+      onAnother={made.length > 1 ? () => (look = (look + 1) % made.length) : undefined}
+      onCancel={() => {
+        made = []
+        err = null
+      }}
+    />
   {:else if showRoutes}
-    <Routes onClose={() => (showRoutes = false)} onOpen={(r) => (route = r)} />
+    <Routes
+      onClose={() => (showRoutes = false)}
+      onOpen={(r) => (route = r)}
+      onMade={(routes) => {
+        made = routes
+        look = 0
+      }}
+    />
   {:else if showRides}
     <Rides onClose={() => (showRides = false)} onOpen={(file) => (viewing = file)} />
   {:else}
@@ -164,7 +239,7 @@
               ? `, following ${unfinished.route}`
               : ''}.
           </p>
-          <button class="ghost" onclick={() => ride(false, unfinished.file)} disabled={busy}>
+          <button class="ghost" onclick={() => ride({ resume: unfinished.file })} disabled={busy}>
             Carry On ({unfinished.simulated ? 'Simulated Bike' : 'KICKR'})
           </button>
           <button class="ghost" onclick={() => keep(unfinished.file)} disabled={busy}>
@@ -174,7 +249,7 @@
       {/if}
       <button
         class="go"
-        onclick={() => ride(false)}
+        onclick={() => ride()}
         disabled={busy || !app?.setup || !app.has_area}
         data-testid="ride-home"
       >
@@ -185,12 +260,12 @@
         onclick={() => (showRoutes = true)}
         disabled={busy || !app?.setup || !app.has_area}
       >
-        GPX Routes
+        Routes
       </button>
       <button class="ghost" onclick={() => (settingUp = true)} disabled={busy}>
         {app?.setup ? 'Change Home, Weight or Area' : 'Set Up Home'}
       </button>
-      <button class="ghost" onclick={() => ride(true)} disabled={busy} data-testid="connect-sim">
+      <button class="ghost" onclick={() => ride({ demo: true })} disabled={busy} data-testid="connect-sim">
         Try the Demo Village
       </button>
       <button class="ghost" onclick={() => (showRides = true)} disabled={busy}>
@@ -219,6 +294,19 @@
           {#if !real || heart === 'sim'}
             <option value="sim">Simulated (Test Mode)</option>
           {/if}
+        </select>
+      </label>
+      <label class="row">
+        Ride With
+        <select
+          bind:value={friends}
+          onchange={() => localStorage.setItem('friends', friends)}
+          disabled={busy}
+          data-testid="friends"
+        >
+          {#each FRIENDS as f (f.value)}
+            <option value={f.value}>{f.label}</option>
+          {/each}
         </select>
       </label>
       <label class="row">

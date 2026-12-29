@@ -48,6 +48,13 @@ describe('key map', () => {
     expect(keyCmd(down('KeyC'), realCtx)).toEqual({ kind: 'camera' })
   })
 
+  it('acts once on a ride key held down, but keeps changing the power', () => {
+    const held = (code: string) => ({ ...down(code), repeat: true })
+    for (const code of ['KeyU', 'KeyH', 'KeyP', 'KeyC', 'KeyB', 'ArrowLeft'])
+      expect(keyCmd(held(code), simCtx)).toBeNull()
+    expect(keyCmd(held('ArrowUp'), simCtx)).toEqual({ kind: 'powerDelta', watts: 10 })
+  })
+
   it('releases held keys on keyup', () => {
     expect(keyCmd(up('Space'), simCtx)).toEqual({ kind: 'coast', held: false })
   })

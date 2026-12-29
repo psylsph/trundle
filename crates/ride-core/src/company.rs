@@ -2,7 +2,7 @@
 //! and the ghost of an earlier ride. Pure and deterministic, like the engine;
 //! the engine does not know either of them exists.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::config::RiderParams;
 use crate::engine::{Engine, Snapshot};
@@ -23,6 +23,8 @@ pub struct Companion {
     pub ahead_m: f64,
     /// Ghosts: seconds the rider is ahead; behind is negative.
     pub lead_s: Option<f64>,
+    /// Ghosts: the rider has finished, and `lead_s` is the result.
+    pub finished: bool,
     /// What they are saying just now.
     pub says: Option<String>,
 }
@@ -41,7 +43,8 @@ const CLIMB_PCT: f64 = 4.0;
 const CREST_PCT: f64 = 1.0;
 
 /// Who can be asked along.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum Pace {
     Easy,
     Steady,
@@ -313,6 +316,7 @@ impl Friends {
                 heading,
                 ahead_m: f.ahead_m,
                 lead_s: None,
+                finished: false,
                 says,
             })
         });
@@ -371,11 +375,14 @@ impl Ghost {
         let share = ((t - a.0) / (b.0 - a.0).max(0.01)).clamp(0.0, 1.0);
         let mix = |x: f64, y: f64| x + (y - x) * share;
         let position = [mix(a.2[0], b.2[0]), mix(a.2[1], b.2[1])];
-        // Which way they are going: over the next few seconds.
-        let next = self.points[i.min(self.points.len() - 1)..]
-            .iter()
-            .find(|p| (p.2[0] - a.2[0]).hypot(p.2[1] - a.2[1]) > 1.0)
-            .map_or(b.2, |p| p.2);
+        // Which way they are going: over the next few seconds, or as they
+        // arrived.
+        let far = |p: &&(f64, f64, [f64; 2])| (p.2[0] - a.2[0]).hypot(p.2[1] - a.2[1]) > 1.0;
+        let (before, after) = self.points.split_at(i.min(self.points.len()));
+        let (from, to) = match after.iter().find(far) {
+            Some(next) => (a.2, next.2),
+            None => (before.iter().rev().find(far).map_or(a.2, |p| p.2), a.2),
+        };
         let lead = self.time_at(gone_m) - t;
         if done && self.result_s.is_none() {
             self.result_s = Some(lead);
@@ -384,11 +391,17 @@ impl Ghost {
             name: "Ghost".into(),
             ghost: true,
             position,
-            heading: (next[1] - a.2[1]).atan2(next[0] - a.2[0]),
+            heading: (to[1] - from[1]).atan2(to[0] - from[0]),
             ahead_m: mix(a.1, b.1) - gone_m,
             lead_s: Some(self.result_s.unwrap_or(lead)),
+            finished: done,
             says: None,
         })
+    }
+
+    /// The rider has reached the end, so the result will not change.
+    pub fn finished(&self) -> bool {
+        self.result_s.is_some()
     }
 
     /// When the ghost passed `gone_m`.
@@ -566,8 +579,12 @@ mod tests {
         );
         assert!(g.heading.abs() < 0.1);
 
-        // Once over the line the result stands.
+        // Home and waiting, still facing the way it came in.
         let end = old.last().unwrap();
+        let g = ghost.at(end.0 + 60.0, gone, false).unwrap();
+        assert!(g.heading.abs() < 0.1 && g.position == end.1);
+
+        // Once over the line the result stands.
         let far = end.1[0] - route.start_at_m;
         let won = ghost.at(end.0 - 20.0, far, true).unwrap().lead_s.unwrap();
         assert!((won - 20.0).abs() < 3.0, "{won}");

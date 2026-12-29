@@ -6,6 +6,7 @@ import type {
   AppInfo,
   Frame,
   HeartChoice,
+  MadeRoute,
   MsgLog,
   Place,
   Progress,
@@ -14,6 +15,7 @@ import type {
   RideMap,
   RideSummary,
   OpenRoute,
+  RoutePreview,
   Setup,
   SetupDraft,
   Snap,
@@ -61,6 +63,10 @@ export interface RideOptions {
   resume: string | null
   /** The name of a saved GPX route to follow. */
   route?: string | null
+  /** A finished ride to race, by file name; it decides `demo`. */
+  ghost?: string | null
+  /** Friends to ride with, by pace. */
+  friends?: string[]
 }
 
 export async function connect(
@@ -88,6 +94,11 @@ export async function rideDetail(file: string): Promise<RideDetail> {
 /** Fit a GPX file to the saved map, and keep it for later. */
 export async function addRoute(file: string, gpx: string): Promise<OpenRoute> {
   return invoke('add_route', { file, gpx })
+}
+
+/** Make up round trips from home, best first. */
+export async function makeRoutes(km: number): Promise<MadeRoute[]> {
+  return invoke('make_routes', { km })
 }
 
 /** Names of the saved routes, newest first. */
@@ -128,6 +139,11 @@ export async function rideCommand(cmd: RideCmd): Promise<void> {
 /** The roads and route of the ride in progress. */
 export async function rideMap(): Promise<RideMap> {
   return invoke('ride_map')
+}
+
+/** The way home; null unless being taken there. */
+export async function homeLine(): Promise<RoutePreview | null> {
+  return invoke('home_line')
 }
 
 /** Terrain for the pitched map (§8 Stage B): where the DEM tiles live. */

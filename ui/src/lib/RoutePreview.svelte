@@ -1,5 +1,5 @@
 <script lang="ts">
-  // A GPX route fitted to the roads, to check before riding it.
+  // A route on the roads, to check before riding it.
   import { formatDistance } from './format'
   import RouteShape from './RouteShape.svelte'
   import type { RoutePreview } from './types'
@@ -10,14 +10,19 @@
     busy: boolean
     onRide: () => void
     onCancel: () => void
+    /** For routes just made up: keep it without riding, or see the next. */
+    onSave?: () => void
+    onAnother?: () => void
+    /** Which of how many, for the next. */
+    place?: string
   }
 
-  let { name, route, busy, onRide, onCancel }: Props = $props()
+  let { name, route, busy, onRide, onCancel, onSave, onAnother, place }: Props = $props()
 </script>
 
 <section class="preview">
   <h1>Route Preview</h1>
-  <p class="muted">{name}</p>
+  <p class="muted">{name}{place ? ` (${place})` : ''}</p>
   <p class="figures">
     {formatDistance(route.distance_m)}, {Math.round(route.climbing_m)} m of climbing
   </p>
@@ -33,6 +38,12 @@
   </p>
   <div class="actions">
     <button class="ghost" onclick={onCancel} disabled={busy}>Cancel</button>
+    {#if onAnother}
+      <button class="ghost" onclick={onAnother} disabled={busy}>Show Another</button>
+    {/if}
+    {#if onSave}
+      <button class="ghost" onclick={onSave} disabled={busy}>Save for Later</button>
+    {/if}
     <button onclick={onRide} disabled={busy}>{busy ? 'Loading…' : 'Ride This Route'}</button>
   </div>
 </section>
@@ -60,6 +71,7 @@
   .actions {
     display: flex;
     justify-content: flex-end;
+    flex-wrap: wrap;
     gap: 0.6rem;
   }
 </style>

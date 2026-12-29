@@ -97,7 +97,7 @@ fn heading(a: [f64; 2], b: [f64; 2]) -> f64 {
 
 /// Which end of a segment the rider entered/exited, and whether the rider
 /// travels in point order.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Dir {
     Forward,
     Reverse,

@@ -1,0 +1,48 @@
+//! `home` — the shortest way back by road (build plan §8, "take me home").
+
+use crate::engine::Start;
+use crate::gpx::Matched;
+use crate::graph::{Dir, Graph, SegmentId};
+use crate::path::{From, cheapest};
+
+/// Turning round on the spot is worth it only to save this much.
+const TURN_M: f64 = 250.0;
+
+/// The shortest way from `here` to `home_at` along `home`, as a route to
+/// follow. Nobody turns round in the road, except at a dead end and, if
+/// `may_turn`, once at the very start.
+pub fn way_home(
+    graph: &Graph,
+    here: Start,
+    home: SegmentId,
+    home_at: f64,
+    may_turn: bool,
+) -> Option<Matched> {
+    let first = graph.segment(here.segment)?;
+    let start = (here.segment, here.dir);
+    let mut starts = vec![From {
+        leg: start,
+        at_m: here.at_m,
+        cost: 0.0,
+    }];
+    if may_turn && !(first.tags.one_way && here.dir == Dir::Forward) {
+        starts.push(From {
+            leg: (here.segment, here.dir.flipped()),
+            at_m: here.at_m,
+            cost: TURN_M,
+        });
+    }
+    let mut legs = cheapest(graph, &starts, (home, home_at), |_| 1.0)?;
+    let mut turns = Vec::new();
+    if legs[0] != start {
+        legs.insert(0, start);
+        turns.push((0, here.at_m));
+    }
+    Some(Matched {
+        legs,
+        start_at_m: here.at_m,
+        end_at_m: home_at,
+        turns,
+        matched: 1.0,
+    })
+}

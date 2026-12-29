@@ -11,8 +11,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::area::AreaPack;
 use crate::config::FeelSettings;
-use crate::gpx::{Route, RouteStatus};
+use crate::gpx::{Matched, Route, RouteStatus};
 use crate::graph::{Dir, NodeId, SegmentId};
+use crate::home;
 use crate::nav::{self, Exit, LOCK_M, LOOKAHEAD_M};
 use crate::physics;
 
@@ -134,6 +135,9 @@ pub struct Snapshot {
     /// Only on a GPX ride.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub route: Option<RouteStatus>,
+    /// Only while being taken home.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub home: Option<RouteStatus>,
 }
 
 /// The gradient-feel pipeline (§4): rate limit, clamp to the machine's range,
@@ -204,8 +208,12 @@ pub struct Engine {
     /// The second turn of a staggered crossroads, taken at the next junction.
     then: Option<(SegmentId, Dir)>,
     route: Option<Route>,
-    #[allow(dead_code)] // "take me home" routing lands with Stage 4 (§7.4)
-    want_home: bool,
+    /// The way home while being taken there; it comes before `route`.
+    home: Option<(Matched, Route)>,
+    /// Goes up each time the way home changes.
+    home_version: u32,
+    /// Where home is on a map that does not say: where the ride began.
+    began: (SegmentId, f64),
     feel: FeelPipeline,
     trainer: TrainerStatus,
     /// Exponential moving average of elevation, seconds-scale; the debug
@@ -263,7 +271,9 @@ impl Engine {
             ring_exit: None,
             then: None,
             route: None,
-            want_home: false,
+            home: None,
+            home_version: 0,
+            began: (start.segment, start.at_m),
             feel: FeelPipeline::new(),
             trainer: TrainerStatus::default(),
             elev_ema_m,
@@ -357,6 +367,11 @@ impl Engine {
         self.dir = at.dir;
         self.at_m = at.at_m;
         self.route = route;
+        // The old plan is in the old map's roads.
+        let going = self.home.as_ref().map(|(_, r)| r.done());
+        if going == Some(true) || (going == Some(false) && !self.plan_home(false)) {
+            self.set_home(None);
+        }
         self.chosen = None;
         self.ring_exit = None;
         self.then = None;
@@ -379,12 +394,62 @@ impl Engine {
         self.integrate(dt, power_w);
         self.turn_back_with_route();
         self.arrive_if_needed();
-        if let Some(route) = &mut self.route {
-            route.follow(&self.area.graph, (self.seg, self.dir), self.at_m);
-        }
+        self.follow();
+        self.replan_home();
         self.update_feel(dt);
         self.update_cadence();
         self.snapshot(junction)
+    }
+
+    fn follow(&mut self) {
+        let home = self.home.iter_mut().map(|(_, route)| route);
+        for route in self.route.iter_mut().chain(home) {
+            route.follow(&self.area.graph, (self.seg, self.dir), self.at_m);
+        }
+    }
+
+    /// What picks the turns: the way home, if asked for, else the GPX route.
+    fn guide(&self) -> Option<&Route> {
+        self.home.as_ref().map(|(_, r)| r).or(self.route.as_ref())
+    }
+
+    fn set_home(&mut self, way: Option<Matched>) {
+        self.home = way.map(|m| {
+            let route = Route::new(&m, &self.area.graph);
+            (m, route)
+        });
+        self.home_version += 1;
+    }
+
+    /// False, and nothing changes, when no road leads there.
+    fn plan_home(&mut self, may_turn: bool) -> bool {
+        let (segment, at_m) = match &self.area.home {
+            Some(h) => (h.segment, h.at_m),
+            None => self.began,
+        };
+        let way = home::way_home(&self.area.graph, self.place(), segment, at_m, may_turn);
+        let found = way.is_some();
+        if found {
+            self.set_home(way);
+        }
+        found
+    }
+
+    /// The rider went another way: find the way home from there, without
+    /// undoing what they chose by turning them straight round.
+    fn replan_home(&mut self) {
+        let lost = self.home.as_ref().is_some_and(|(_, r)| {
+            let s = r.status(&self.area.graph, self.at_m);
+            !s.on_route && !s.done
+        });
+        if lost && !self.plan_home(false) && !self.plan_home(true) {
+            self.set_home(None);
+        }
+    }
+
+    /// The way home as planned, and a number that changes when it does.
+    pub fn way_home(&self) -> (u32, Option<&Matched>) {
+        (self.home_version, self.home.as_ref().map(|(m, _)| m))
     }
 
     fn apply(&mut self, action: RideAction) {
@@ -393,7 +458,14 @@ impl Engine {
             RideAction::Resume => self.paused = false,
             RideAction::Brake(b) => self.braking = b,
             RideAction::Camera => {}
-            RideAction::GoHome => self.want_home = true,
+            RideAction::GoHome => {
+                // The same key calls it off, or rides on once home.
+                if self.home.is_some() {
+                    self.set_home(None);
+                } else {
+                    self.plan_home(true);
+                }
+            }
             RideAction::SelectExit(i) => {
                 if let Some(view) = self.junction_view()
                     && !view.locked
@@ -508,9 +580,7 @@ impl Engine {
                 Dir::Forward => overshoot,
                 Dir::Reverse => new_len - overshoot,
             };
-            if let Some(route) = &mut self.route {
-                route.follow(&self.area.graph, (segment, dir), self.at_m);
-            }
+            self.follow();
         }
         let len = self
             .area
@@ -714,8 +784,7 @@ impl Engine {
     /// Where an out-and-back route turns round in the road, so does the rider.
     fn turn_back_with_route(&mut self) {
         let turns = self
-            .route
-            .as_ref()
+            .guide()
             .is_some_and(|r| r.turns_here(&self.area.graph, (self.seg, self.dir), self.at_m));
         if turns {
             // One long step can pass the turn and the end of the road at once.
@@ -736,12 +805,12 @@ impl Engine {
                 ((c.hop.segment, c.hop.dir), then)
             })
             .collect();
-        self.route.as_ref()?.pick(arriving, &ways)
+        self.guide()?.pick(arriving, &ways)
     }
 
     fn route_ring(&self, arriving: (SegmentId, Dir), ring: &[Exit]) -> Option<usize> {
         let exits: Vec<_> = ring.iter().map(|e| (e.segment, e.dir)).collect();
-        self.route.as_ref()?.ring_pick(arriving, &exits)
+        self.guide()?.ring_pick(arriving, &exits)
     }
 
     fn distance_to_node(&self) -> f64 {
@@ -820,6 +889,10 @@ impl Engine {
             junction,
             trainer: self.trainer.clone(),
             route: self.route_status(),
+            home: self
+                .home
+                .as_ref()
+                .map(|(_, r)| r.status(&self.area.graph, self.at_m)),
         }
     }
 }
@@ -1398,5 +1471,101 @@ mod tests {
             }
             assert_eq!(e.seg, seg, "{want}");
         }
+    }
+
+    /// Ride until home, or fail; the roads taken.
+    fn ride_home(e: &mut Engine) -> Vec<(SegmentId, Dir)> {
+        let mut taken = vec![(e.seg, e.dir)];
+        for _ in 0..20_000 {
+            let snap = e.step(0.05, 200.0, RideAction::Camera);
+            if taken.last() != Some(&(e.seg, e.dir)) {
+                taken.push((e.seg, e.dir));
+            }
+            let home = snap.home.expect("still going home");
+            if home.done {
+                assert_eq!(home.remaining_m, 0.0);
+                return taken;
+            }
+        }
+        panic!("never got home: {taken:?}");
+    }
+
+    #[test]
+    fn take_me_home_goes_round_or_turns_back_whichever_is_shorter() {
+        // Out along the main road, home behind: turn round and go back.
+        let area = staggered();
+        let mut e = Engine::new(
+            RideConfig::default(),
+            area.clone(),
+            Start {
+                segment: 0,
+                dir: Dir::Forward,
+                at_m: 50.0,
+            },
+        );
+        for _ in 0..20 * 45 {
+            e.step(0.05, 200.0, RideAction::Camera);
+        }
+        assert_ne!(e.seg, 0);
+        e.press(RideAction::GoHome);
+        let taken = ride_home(&mut e);
+        assert_eq!(taken.last(), Some(&(0, Dir::Reverse)));
+        assert!((e.at_m - 50.0).abs() < 15.0, "{}", e.at_m);
+
+        // A roundabout is quicker than turning in the road.
+        let mut area = ring();
+        area.home = Some(crate::area::Home {
+            position: [0.0, 0.0],
+            segment: 0,
+            at_m: 100.0,
+        });
+        let mut e = engine(area, 0, 150.0);
+        e.press(RideAction::GoHome);
+        let taken = ride_home(&mut e);
+        assert_eq!(
+            taken,
+            [0, 1, 2, 3, 4, 0]
+                .map(|s| {
+                    let last = s == 0;
+                    (s, if last { Dir::Reverse } else { Dir::Forward })
+                })
+                .into_iter()
+                .enumerate()
+                .map(|(i, l)| if i == 0 { (0, Dir::Forward) } else { l })
+                .collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn choosing_another_way_home_is_respected() {
+        let mut area = staggered();
+        area.home = Some(crate::area::Home {
+            position: [390.0, 0.0],
+            segment: 2,
+            at_m: 170.0,
+        });
+        let mut e = engine(area, 0, 50.0);
+        e.press(RideAction::GoHome);
+        let (planned, way) = e.way_home();
+        assert_eq!(way.unwrap().legs.len(), 3);
+        // Up North Lane instead: a dead end, so back again and home.
+        let view = e.step(0.05, 200.0, RideAction::Camera).junction.unwrap();
+        let north = names(&view)
+            .iter()
+            .position(|&n| n == "North Lane")
+            .unwrap();
+        e.press(RideAction::SelectExit(north as i32));
+        let taken = ride_home(&mut e);
+        assert!(taken.contains(&(3, Dir::Forward)) && taken.contains(&(3, Dir::Reverse)));
+        assert_eq!(taken.last(), Some(&(2, Dir::Forward)));
+        assert!(e.way_home().0 > planned);
+
+        // A U-turn is not undone on the spot, and the key calls it all off.
+        let mut e = engine(staggered(), 0, 50.0);
+        e.step(0.05, 200.0, RideAction::Camera);
+        e.press(RideAction::GoHome);
+        e.press(RideAction::GoHome);
+        let snap = e.step(0.05, 200.0, RideAction::Camera);
+        assert!(snap.home.is_none() && snap.route.is_none());
     }
 }

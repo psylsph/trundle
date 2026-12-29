@@ -111,6 +111,9 @@ export function keyCmd(
     }
   }
 
+  // Held down, these must not fire again and again: U would spin the bike.
+  if (ev.repeat) return null
+
   // Ride keys — any trainer (§5).
   switch (ev.code) {
     case 'ArrowLeft':

@@ -3,6 +3,7 @@ import { fireEvent, render } from '@testing-library/svelte'
 import { describe, expect, it, vi } from 'vitest'
 
 import App from './App.svelte'
+import type { RideOptions } from './lib/bridge'
 
 vi.mock('./lib/bridge', async (original) => ({
   ...(await original<typeof import('./lib/bridge')>()),
@@ -13,6 +14,10 @@ vi.mock('./lib/bridge', async (original) => ({
     feel_pct: 50,
     unfinished: [],
   }),
+  connect: async (options: RideOptions) => {
+    asked.push(options)
+    throw new Error('no trainer in tests')
+  },
   listRides: async () => [ride],
   rideDetail: async () => detail,
   listRoutes: async () => [...saved],
@@ -21,12 +26,17 @@ vi.mock('./lib/bridge', async (original) => ({
     saved.push(name)
     return { name, preview }
   },
+  makeRoutes: async (km: number) => {
+    if (km > 100) throw new Error('No round trip')
+    return ['North', 'South'].map((n) => ({ name: `${km} km ${n} Loop`, gpx: n, preview }))
+  },
   openRoute: async (name: string) => ({ name, preview }),
   deleteRoute: async (name: string) => {
     saved.splice(saved.indexOf(name), 1)
   },
 }))
 
+const asked = vi.hoisted((): RideOptions[] => [])
 const ride = vi.hoisted(() => ({
   file: '1.ride',
   started_unix_ms: 0,
@@ -147,10 +157,28 @@ describe('ride summary', () => {
   })
 })
 
-describe('GPX routes', () => {
+describe('company', () => {
+  it('races a past ride with the friends chosen, and says why if it cannot', async () => {
+    const screen = await start()
+    await fireEvent.change(screen.getByTestId('friends'), { target: { value: 'all' } })
+    await fireEvent.click(screen.getByText('Past Rides'))
+    await fireEvent.click(await screen.findByText('View'))
+    await screen.findByText('Top Power')
+    await fireEvent.click(screen.getByText('Race This Ride'))
+    expect((await screen.findByTestId('connect-error')).textContent).toContain('no trainer')
+    expect(asked.at(-1)).toMatchObject({
+      ghost: '1.ride',
+      friends: ['easy', 'steady', 'brisk'],
+      demo: false,
+      resume: null,
+    })
+  })
+})
+
+describe('routes', () => {
   it('are previewed when added, kept for later, and deleted only when confirmed', async () => {
     const screen = await start()
-    await fireEvent.click(screen.getByText('GPX Routes'))
+    await fireEvent.click(screen.getByText('Routes'))
     const file = new File(['<gpx/>'], 'Loop.gpx')
     // jsdom's File has no `text`.
     file.text = async () => '<gpx/>'
@@ -173,5 +201,33 @@ describe('GPX routes', () => {
     await fireEvent.click(screen.getByText('Delete for Good'))
     await screen.findByText(/No saved routes yet/)
     expect(saved).toEqual([])
+  })
+
+  it('are made up to a distance, looked through, and saved or ridden', async () => {
+    const screen = await start()
+    await fireEvent.click(screen.getByText('Routes'))
+    const km = await screen.findByTestId('route-km')
+    await fireEvent.input(km, { target: { value: '200' } })
+    await fireEvent.click(screen.getByText('Make Routes'))
+    expect((await screen.findByTestId('routes-error')).textContent).toContain('No round trip')
+    await fireEvent.input(km, { target: { value: '30' } })
+    await vi.waitFor(() => screen.getByText('Make Routes'))
+    await fireEvent.click(screen.getByText('Make Routes'))
+
+    await screen.findByText('30 km North Loop (1 of 2)')
+    await fireEvent.click(screen.getByText('Show Another'))
+    screen.getByText('30 km South Loop (2 of 2)')
+    expect(labels(screen.container).filter((l) => lowerCased(l).length)).toEqual([])
+    // Only looking keeps nothing.
+    expect(saved).toEqual([])
+    await fireEvent.click(screen.getByText('Save for Later'))
+    await screen.findByText('30 km South Loop')
+    expect(saved).toEqual(['30 km South Loop'])
+
+    await fireEvent.click(screen.getByText('Make Routes'))
+    await fireEvent.click(await screen.findByText('Ride This Route'))
+    expect((await screen.findByTestId('connect-error')).textContent).toContain('no trainer')
+    expect(asked.at(-1)).toMatchObject({ route: '30 km North Loop' })
+    saved.length = 0
   })
 })

@@ -2,7 +2,8 @@
   // The ride screen (build plan §9): map, the three big figures, elevation
   // ahead, junction choices, keyboard map and debug panel.
   import { convertFileSrc } from '@tauri-apps/api/core'
-  import { demTiles, fetchMessages, fetchStrapEvents, overlays, rideCommand, teleportAt } from './bridge'
+  import { demTiles, fetchMessages, fetchStrapEvents, homeLine, overlays, rideCommand, teleportAt } from './bridge'
+  import Company from './Company.svelte'
   import DebugPanel from './DebugPanel.svelte'
   import { gradeColour, gradeInk } from './elevation'
   import ElevationStrip from './ElevationStrip.svelte'
@@ -39,9 +40,22 @@
   let debugOpen = $state(false)
   let err = $state<string | null>(null)
   let dem = $state<{ url: string; maxZoom: number } | null>(null)
-  let view = $state<'2d' | '3d' | 'fp'>('3d')
+  const VIEWS = ['2d', '3d', 'fp'] as const
+  let view = $state<(typeof VIEWS)[number]>('3d')
   let overlaysGeo = $state<unknown>(null)
-  let progress = $derived(frame?.snap.route ?? null)
+  // The way home comes before the GPX route while being taken there.
+  let home = $derived(frame?.snap.home ?? null)
+  let progress = $derived(home ?? frame?.snap.route ?? null)
+  let wayHome = $state.raw<RoutePreview | null>(null)
+  let homeVersion = $derived(frame?.home_version ?? 0)
+  $effect(() => {
+    if (!homeVersion) return
+    homeLine()
+      .then((line) => {
+        wayHome = line
+      })
+      .catch(() => {})
+  })
   let grade = $derived(frame?.snap.gradient_ahead ?? 0)
 
   // Terrain and 3D overlays (§8 Stage B), fetched at the start and whenever the
@@ -66,7 +80,11 @@
   }
 
   function send(cmd: RideCmd) {
-    rideCommand(cmd).catch(report)
+    rideCommand(cmd)
+      .then(() => {
+        err = null
+      })
+      .catch(report)
   }
 
   function onKey(ev: KeyboardEvent) {
@@ -85,7 +103,8 @@
       ev.preventDefault()
     } else if (cmd) {
       ev.preventDefault()
-      send(cmd)
+      if (cmd.kind === 'camera') view = VIEWS[(VIEWS.indexOf(view) + 1) % VIEWS.length]
+      else send(cmd)
     }
   }
 
@@ -141,7 +160,7 @@
     </div>
     {#if progress}
       <div data-testid="route-status">
-        <dt>{progress.done || progress.on_route ? 'Route Left' : 'Off Route'}</dt>
+        <dt>{home ? 'To Home' : progress.done || progress.on_route ? 'Route Left' : 'Off Route'}</dt>
         <dd>{progress.done ? 'Done' : formatDistance(progress.remaining_m)}</dd>
       </div>
     {/if}
@@ -202,6 +221,13 @@
     <button onclick={() => send({ kind: 'uturn' })}>U-Turn (U)</button>
   </div>
 {/if}
+{#if home?.done}
+  <div class="banner good" data-testid="home-banner">
+    You are home.
+    <button onclick={onFinish}>Finish the Ride</button>
+    <button class="ghost" onclick={() => send({ kind: 'goHome' })}>Keep Riding</button>
+  </div>
+{/if}
 {#if frame?.record_problem}
   <div class="banner" data-testid="record-banner">
     This ride is not being saved: {frame.record_problem}
@@ -219,19 +245,27 @@
     {dem}
     mode={view}
     overlays={overlaysGeo}
-    {route}
-    remaining={frame?.snap.route?.remaining_m ?? 0}
+    route={home ? wayHome : route}
+    remaining={progress?.remaining_m ?? 0}
+    company={frame?.company ?? []}
     onPick={(lon, lat) => {
       if (debugOpen) teleportAt(lon, lat).catch(report)
     }}
   />
-  <button
-    class="uturn"
-    onclick={() => send({ kind: 'uturn' })}
-    data-testid="uturn"
-    title="Turn Round (U)"
-    >⟲ U-Turn</button
-  >
+  {#if frame?.company.length}<Company company={frame.company} />{/if}
+  <div class="ways">
+    {#if !home?.done}
+      <button
+        onclick={() => send({ kind: 'goHome' })}
+        data-testid="go-home"
+        title={home ? 'Choose Your Own Way Again (H)' : 'Follow the Shortest Way Home (H)'}
+        >{home ? '✕ Stop Going Home' : '⌂ Take Me Home'}</button
+      >
+    {/if}
+    <button onclick={() => send({ kind: 'uturn' })} data-testid="uturn" title="Turn Round (U)"
+      >⟲ U-Turn</button
+    >
+  </div>
   {#if frame?.snap.junction}
     <JunctionPanel
       junction={frame.snap.junction}
@@ -314,10 +348,19 @@
     flex: 1;
     min-height: 12rem;
   }
-  .ride :global(button.uturn) {
+  .banner.good {
+    background: var(--sign-green);
+  }
+  .ways {
     position: absolute;
     right: 0.6rem;
     bottom: 0.6rem;
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0.5rem;
+  }
+  .ride .ways button {
     padding: 0.6rem 1rem;
     font-size: 1.1rem;
     color: var(--ink);

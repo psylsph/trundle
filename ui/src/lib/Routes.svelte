@@ -1,9 +1,18 @@
 <script lang="ts">
-  // Saved GPX routes: ride one again, add one from a file, or delete it.
-  import { addRoute, deleteRoute, listRoutes, openRoute } from './bridge'
-  import type { OpenRoute } from './types'
+  // Routes: make one up from home, ride a saved one again, add one from a GPX
+  // file, or delete it.
+  import { addRoute, deleteRoute, listRoutes, makeRoutes, openRoute } from './bridge'
+  import type { MadeRoute, OpenRoute } from './types'
 
-  let { onClose, onOpen }: { onClose: () => void; onOpen: (route: OpenRoute) => void } = $props()
+  interface Props {
+    onClose: () => void
+    onOpen: (route: OpenRoute) => void
+    onMade: (routes: MadeRoute[]) => void
+  }
+
+  let { onClose, onOpen, onMade }: Props = $props()
+
+  let km = $state(Number(localStorage.getItem('routeKm')) || 20)
 
   let names = $state<string[] | null>(null)
   let busy = $state(false)
@@ -29,6 +38,15 @@
   }
   attempt(refresh)
 
+  function make(e: SubmitEvent) {
+    e.preventDefault()
+    attempt(async () => {
+      const made = await makeRoutes(km)
+      localStorage.setItem('routeKm', String(km))
+      onMade(made)
+    })
+  }
+
   function choose(input: HTMLInputElement) {
     const file = input.files?.[0]
     if (!file) return
@@ -50,10 +68,19 @@
 </script>
 
 <section class="routes">
-  <h1>GPX Routes</h1>
+  <h1>Routes</h1>
   {#if err}<p class="err" data-testid="routes-error">{err}</p>{/if}
+  <form onsubmit={make}>
+    <label>
+      Make a Round Trip from Home of About
+      <input type="number" bind:value={km} min="1" max="300" step="any" required data-testid="route-km" />
+      km
+    </label>
+    <button disabled={busy}>{busy ? 'Working…' : 'Make Routes'}</button>
+  </form>
+  <h2>Saved Routes</h2>
   {#if names?.length === 0}
-    <p class="muted">No saved routes yet. A GPX file you add is kept here for next time.</p>
+    <p class="muted">No saved routes yet. Routes you make or add from a GPX file are kept here.</p>
   {/if}
   <ul>
     {#each names ?? [] as name (name)}
@@ -101,8 +128,25 @@
     gap: 0.8rem;
   }
   h1,
+  h2,
   p {
     margin: 0;
+  }
+  h2 {
+    font-size: 1.25rem;
+  }
+  form {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.6rem;
+    padding: 0.9rem 1rem;
+    background: var(--panel);
+    border-radius: 10px;
+  }
+  input {
+    margin: 0 0.2rem;
   }
   ul {
     list-style: none;

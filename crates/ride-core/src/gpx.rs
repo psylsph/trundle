@@ -404,6 +404,10 @@ impl Route {
             .find_map(|l| exits.iter().position(|e| e == l))
     }
 
+    pub fn done(&self) -> bool {
+        self.done
+    }
+
     pub fn status(&self, graph: &Graph, at_m: f64) -> RouteStatus {
         let gone_m = if self.done {
             self.total_m

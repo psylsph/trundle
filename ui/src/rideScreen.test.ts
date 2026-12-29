@@ -1,0 +1,119 @@
+// The ride screen: which view is up, and being taken home.
+import { fireEvent, render } from '@testing-library/svelte'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+import Ride from './lib/Ride.svelte'
+import type { Frame, RideCmd, RouteStatus } from './lib/types'
+
+const seen = vi.hoisted(() => ({ map: {} as Record<string, unknown>, sent: [] as unknown[] }))
+const way = vi.hoisted(() => ({ distance_m: 900, line: [[-1, 51]] }))
+
+// jsdom cannot draw a map; what it was told is what matters.
+vi.mock('./lib/MapView.svelte', () => ({
+  default: (_: unknown, props: Record<string, unknown>) => {
+    seen.map = props
+  },
+}))
+vi.mock('@tauri-apps/api/core', () => ({ convertFileSrc: (p: string) => p, invoke: vi.fn() }))
+vi.mock('./lib/bridge', () => ({
+  demTiles: async () => ({ tiles_dir: '', max_zoom: 14 }),
+  overlays: async () => null,
+  homeLine: async () => way,
+  rideCommand: async (cmd: RideCmd) => {
+    seen.sent.push(cmd)
+  },
+}))
+
+const route = { distance_m: 5000, climbing_m: 0, matched_pct: 100, line: [], profile: [] }
+
+function frame(home?: RouteStatus): Frame {
+  return {
+    snap: {
+      position: [0, 0],
+      heading: 0,
+      speed: 5,
+      power: 150,
+      cadence: 80,
+      gradient_ahead: 0,
+      distance: 100,
+      junction: null,
+      route: { on_route: true, done: false, remaining_m: 4000 },
+      home,
+      trainer: { connected: true, simulated: true },
+    },
+    position_wgs84: [-1, 51],
+    bearing_deg: 0,
+    ahead: [],
+    elapsed_s: 10,
+    end_of_map: null,
+    map_loading: false,
+    map_version: 0,
+    home_version: home ? 1 : 0,
+    company: [],
+    debug: { paused: false, braking: false },
+    tel: { power_w: 150, cadence_rpm: 80, speed_mps: 5, connected: true },
+    trainer_problem: null,
+    record_problem: null,
+    heart: null,
+    simulated: true,
+    time_scale: 1,
+  } as unknown as Frame
+}
+
+function ride(home?: RouteStatus) {
+  const onFinish = vi.fn()
+  const screen = render(Ride, {
+    frame: frame(home),
+    info: { name: 'Sim', simulated: true },
+    geojson: null,
+    route,
+    powerWindow: 0,
+    onFinish,
+    onMapGrown: () => {},
+  })
+  return { ...screen, onFinish }
+}
+
+beforeEach(() => {
+  seen.sent = []
+})
+
+describe('ride screen', () => {
+  it('goes round the views with C', async () => {
+    ride()
+    const views = [seen.map.mode]
+    for (let i = 0; i < 3; i++) {
+      await fireEvent.keyDown(window, { code: 'KeyC' })
+      views.push(seen.map.mode)
+    }
+    expect(views).toEqual(['3d', 'fp', '2d', '3d'])
+    expect(seen.sent).toEqual([])
+  })
+
+  it('offers the way home, then shows it in place of the route', async () => {
+    const before = ride()
+    expect(seen.map.route).toBe(route)
+    await fireEvent.click(before.getByText(/Take Me Home/))
+    expect(seen.sent).toEqual([{ kind: 'goHome' }])
+    before.unmount()
+
+    const { getByText, getByTestId } = ride({ on_route: true, done: false, remaining_m: 850 })
+    await vi.waitFor(() => expect(seen.map.route).toBe(way))
+    expect(seen.map.remaining).toBe(850)
+    expect(getByTestId('route-status').textContent).toContain('To Home')
+    getByText(/Stop Going Home/)
+  })
+
+  it('offers to finish once home, or to ride on', async () => {
+    const { getByText, queryByTestId, onFinish } = ride({
+      on_route: true,
+      done: true,
+      remaining_m: 0,
+    })
+    expect(queryByTestId('go-home')).toBeNull()
+    await fireEvent.click(getByText('Keep Riding'))
+    expect(seen.sent).toEqual([{ kind: 'goHome' }])
+    await fireEvent.click(getByText('Finish the Ride'))
+    expect(onFinish).toHaveBeenCalled()
+  })
+})
