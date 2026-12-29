@@ -3,6 +3,7 @@ import { boxes, buildHouses, stepped } from './houses'
 import { fromView, heightAhead, nextLevel, toView } from './eye'
 import { patch } from './hills'
 import { hourAt, sunAt } from './hour'
+import { along, headings } from './join'
 import { buildLamps, lampsAlong } from './lamps'
 import { levelled, parse, skinOf, type Road } from './square'
 import { Mesher } from './util'
@@ -71,6 +72,29 @@ describe('the ground', () => {
 
   it('carries on below a bridge', () => {
     expect(flat(road({ bridge: true })).height(120, 100)).toBe(60)
+  })
+})
+
+describe('where roads meet', () => {
+  const [w, e, side] = [
+    road({ id: 1, pts: [[0, 0, 0], [50, 0, 0]] }),
+    // Drawn towards the meeting place, as the first is.
+    road({ id: 2, pts: [[90, 30, 0], [50, 0, 0]] }),
+    road({ id: 3, cls: 'service', pts: [[50, 0, 0], [100, 0, 0]] }),
+  ]
+  const heading = headings([side, w, e], (r) => (r.cls === 'service' ? 1 : 3))
+
+  it('one that runs on as another is cut along the same line', () => {
+    const [a, b] = [heading(w, 1), heading(e, 1)]
+    expect(a[0]).toBeCloseTo(-b[0])
+    expect(a[1]).toBeCloseTo(-b[1])
+    // Half way round the bend.
+    expect(Math.atan2(a[1], a[0])).toBeCloseTo(Math.atan2(30, 40) / 2)
+  })
+
+  it('a lesser road and a loose end stay as they are', () => {
+    expect(heading(side, 0)).toEqual(along(side.pts, 0))
+    expect(heading(w, 0)).toEqual([1, 0])
   })
 })
 

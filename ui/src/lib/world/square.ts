@@ -6,6 +6,7 @@
 // x is east and y north, in metres from the square's south-west corner; in the
 // meshes, as in Three.js, y is up and z is south.
 import { buildHouses } from './houses'
+import { along, headings } from './join'
 import { buildLamps } from './lamps'
 import { buildPavement, PAVED } from './pavement'
 import {
@@ -102,6 +103,7 @@ const RANK: Record<string, number> = {
   motorway: 8,
 }
 const VERGE = 2.4
+const LAP = 0.04
 const classOf = (road: Road) => (road.cls ?? 'unclassified').replace(/_link$/, '')
 export const halfOf = (road: Road) => HALF[classOf(road)] ?? 1.2
 const rankOf = (road: Road) => RANK[classOf(road)] ?? 0
@@ -226,7 +228,9 @@ function strokeRoads(g: Pen, roads: Road[], extra: number) {
   }
 }
 
-function strokePavements(g: Pen, roads: Road[]) {
+type Heading = (road: Road, i: number) => Point
+
+function strokePavements(g: Pen, roads: Road[], heading: Heading) {
   g.lineWidth = PAVED + 0.3
   for (const road of roads)
     for (const k of [0, 1]) {
@@ -234,7 +238,7 @@ function strokePavements(g: Pen, roads: Road[]) {
       if (road.rough || !road.pavement[k]) continue
       const o = (k ? -1 : 1) * (halfOf(road) + PAVED / 2)
       const line = pts.map((p, i) => {
-        const [ux, uy] = along(pts, i)
+        const [ux, uy] = heading(road, i)
         return [p[0] - uy * o, p[1] + ux * o]
       })
       trace(g, line, false)
@@ -243,7 +247,7 @@ function strokePavements(g: Pen, roads: Road[]) {
 }
 
 /** Yes or no for every half metre, painted once and looked up. */
-function stencils({ roads, shapes }: Source) {
+function stencils({ roads, shapes }: Source, heading: Heading) {
   const size = (SQUARE + 2 * MARGIN) * 2
   const g = new OffscreenCanvas(size, size).getContext('2d', { willReadFrequently: true })
   if (!g) throw new Error('no canvas to draw on')
@@ -254,7 +258,7 @@ function stencils({ roads, shapes }: Source) {
     g.setTransform(2, 0, 0, 2, 2 * MARGIN, 2 * MARGIN)
     g.fillStyle = g.strokeStyle = '#fff'
     g.lineJoin = g.lineCap = 'round'
-    if (kind === 'pavement') strokePavements(g, roads)
+    if (kind === 'pavement') strokePavements(g, roads, heading)
     else if (kind) {
       g.lineWidth = outline
       for (const s of shapes) {
@@ -345,13 +349,6 @@ function paint({ roads, shapes }: Source, [ox, oy]: Point): ImageBitmap {
   return canvas.transferToImageBitmap()
 }
 
-/** Which way the road runs at point `i`: a unit vector. */
-function along(pts: Point[], i: number): Point {
-  const [a, b] = [pts[Math.max(0, i - 1)], pts[Math.min(pts.length - 1, i + 1)]]
-  const l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1
-  return [(b[0] - a[0]) / l, (b[1] - a[1]) / l]
-}
-
 const isIn = (x: number, y: number, margin = 0) =>
   x >= -margin && y >= -margin && x < SQUARE + margin && y < SQUARE + margin
 
@@ -367,7 +364,8 @@ interface HedgePiece {
 export function buildSquare(source: Source, ox: number, oy: number): Built {
   const { roads, shapes } = source
   const { H, height } = levelled(source)
-  const stencil = stencils(source)
+  const heading = headings(roads, rankOf)
+  const stencil = stencils(source, heading)
   const isWood = stencil('wood', 0)
   const isTown = stencil('urban', 0)
   const isWater = stencil('water', 0)
@@ -398,8 +396,10 @@ export function buildSquare(source: Source, ox: number, oy: number): Built {
     const verge = part('verge')
     const lift = liftOf(road)
     const row = (i: number, far: number) => {
-      const p = pts[i]
-      const [ux, uy] = along(pts, i)
+      const [ux, uy] = heading(road, i)
+      // A touch past each end, so that no light shows through where two meet.
+      const past = i === 0 ? -LAP : i === pts.length - 1 ? LAP : 0
+      const p = [pts[i][0] + ux * past, pts[i][1] + uy * past, pts[i][2]]
       const y = p[2] + lift
       const at = (o: number, drop = 0): Point => [p[0] - uy * o, y - drop, -(p[1] + ux * o)]
       const side = (o: number) => {
@@ -437,10 +437,28 @@ export function buildSquare(source: Source, ox: number, oy: number): Built {
       for (const k of [0, 1]) surface.quad(from.road[k], from.road[k + 1], to.road[k + 1], to.road[k])
       const [ux, uy] = [(b[0] - a[0]) / l, (b[1] - a[1]) / l]
       for (const k of [0, 2]) {
-        // No verge across the mouth of another road.
+        // No verge across the mouth of another road, which may be anywhere
+        // along this piece.
         const o = (k ? -1 : 1) * (half + 0.7)
-        if (onRoad((a[0] + b[0]) / 2 - uy * o, (a[1] + b[1]) / 2 + ux * o)) continue
-        verge.quad(from.green[k], from.green[k + 1], to.green[k + 1], to.green[k])
+        const count = Math.ceil(l / 0.6)
+        const open = Array.from({ length: count + 1 }, (_, n) =>
+          onRoad(a[0] + ux * l * (n / count) - uy * o, a[1] + uy * l * (n / count) + ux * o),
+        )
+        const at = (n: number) =>
+          n === 0
+            ? [from.green[k], from.green[k + 1]]
+            : n === count
+              ? [to.green[k], to.green[k + 1]]
+              : [k, k + 1].map((c) => verge.between(from.green[c], to.green[c], n / count))
+        for (let n = 0; n < count; ) {
+          let end = n
+          while (end < count && !open[end] && !open[end + 1]) end++
+          if (end > n) {
+            const [p, q] = [at(n), at(end)]
+            verge.quad(p[0], p[1], q[1], q[0])
+          }
+          n = end + 1
+        }
       }
       if (road.bridge) continue
 
@@ -469,7 +487,13 @@ export function buildSquare(source: Source, ox: number, oy: number): Built {
 
   for (const road of roads)
     if (!road.rough && road.pavement.some(Boolean))
-      buildPavement(road, halfOf(road), liftOf(road), { isIn, onRoad }, part('pavement'))
+      buildPavement(
+        road,
+        halfOf(road),
+        liftOf(road),
+        { isIn, onRoad, heading: (i) => heading(road, i) },
+        part('pavement'),
+      )
 
   // ---- Street lamps, where people live ----
   for (const road of roads)

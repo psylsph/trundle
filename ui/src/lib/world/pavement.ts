@@ -1,4 +1,5 @@
 // Pavements: a kerb, and paving behind it, dropped where another road joins.
+import { along } from './join'
 import type { Road } from './square'
 import { lerp, type Mesher, type Point } from './util'
 
@@ -19,6 +20,8 @@ const OFF = 0.8
 interface Ground {
   isIn: (x: number, y: number) => boolean
   onRoad: (x: number, y: number) => boolean
+  /** Which way the road runs at a point, if not just as its points do. */
+  heading?: (i: number) => Point
 }
 
 /** Both sides that have one. In the picture, u is across, kerb first, v along. */
@@ -26,15 +29,14 @@ export function buildPavement(
   { pts, pavement }: Pick<Road, 'pts' | 'pavement'>,
   half: number,
   lift: number,
-  { isIn, onRoad }: Ground,
+  { isIn, onRoad, heading = (i) => along(pts, i) }: Ground,
   mesh: Mesher,
 ) {
   // Points close together, each with the way to its left.
   const line: { p: Point; left: Point; far: number }[] = []
   const turn = (i: number): Point => {
-    const [a, b] = [pts[Math.max(0, i - 1)], pts[Math.min(pts.length - 1, i + 1)]]
-    const l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1
-    return [-(b[1] - a[1]) / l, (b[0] - a[0]) / l]
+    const [ux, uy] = heading(i)
+    return [-uy, ux]
   }
   let far = 0
   for (let i = 1; i < pts.length; i++) {
@@ -109,7 +111,9 @@ export function buildPavement(
       const from: number[] = last?.i === i - 1 ? last.row : row(i - 1)
       const to = row(i)
       last = { i, row: to }
-      for (const n of [0, 2, 3, 5, 7]) {
+      // Its back would stand up out of the other road at a mouth.
+      const mouth = clear[i - 2] === false || clear[i] === false
+      for (const n of mouth ? [0, 2, 3, 7] : [0, 2, 3, 5, 7]) {
         if (side > 0) mesh.quad(from[n], to[n], to[n + 1], from[n + 1])
         else mesh.quad(from[n], from[n + 1], to[n + 1], to[n])
       }

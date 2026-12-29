@@ -71,6 +71,12 @@ export class Mesher {
     this.c.push(c[0], c[1], c[2])
     return this.p.length / 3 - 1
   }
+  /** One part of the way from `a` to `b`, already in. */
+  between(a: number, b: number, t: number): number {
+    const mix = (v: number[], size: number) =>
+      Array.from({ length: size }, (_, k) => lerp(v[a * size + k], v[b * size + k], t))
+    return this.vert(mix(this.p, 3), mix(this.n, 3), mix(this.u, 2), mix(this.c, 3))
+  }
   quad(a: number, b: number, c: number, d: number) {
     this.i.push(a, b, c, a, c, d)
   }
