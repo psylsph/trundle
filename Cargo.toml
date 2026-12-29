@@ -20,7 +20,7 @@ bincode = "1"
 toml = "0.8"
 thiserror = "2"
 tracing = "0.1"
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync", "signal"] }
 clap = { version = "4", features = ["derive"] }
 btleplug = "0.13"
 tokio-stream = "0.1"

@@ -32,8 +32,10 @@ use crate::ftms::{
 pub enum SpikeError {
     #[error("no Bluetooth adapter found")]
     NoAdapter,
-    #[error("no FTMS device found while scanning (is the trainer on?)")]
+    #[error("no KICKR found while scanning (turn the pedals to wake it)")]
     NoDevice,
+    #[error("stopped by Ctrl+C")]
+    Interrupted,
     #[error("device is missing the {0:#06x} characteristic")]
     MissingCharacteristic(u16),
     #[error("control point did not answer op {op:#04x} within {timeout_s}s")]
@@ -85,28 +87,54 @@ impl Default for SpikeOptions {
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Run the whole spike: scan → connect → subscribe → control → sweep.
+///
+/// Once a trainer is found, every way out (success, error, Ctrl+C) parks it
+/// at 0 % and disconnects.
 pub async fn run(opts: &SpikeOptions) -> Result<(), SpikeError> {
-    info!("scanning for FTMS trainers for {}s", opts.scan_secs);
+    let device = find_kickr(opts.scan_secs).await?;
+    let result = tokio::select! {
+        r = sweep(&device, opts) => r,
+        _ = tokio::signal::ctrl_c() => Err(SpikeError::Interrupted),
+    };
+    park(&device, opts).await;
+    device.disconnect().await?;
+    info!("disconnected");
+    result?;
+    info!("spike A complete");
+    Ok(())
+}
+
+/// Scan until a device named KICKR turns up, for at most `scan_secs`.
+///
+/// Matches on the name, not the FTMS service: other gym machines speak FTMS
+/// too, and the name can arrive in a packet that a service filter drops.
+async fn find_kickr(scan_secs: u64) -> Result<Peripheral, SpikeError> {
+    info!("scanning for a KICKR for up to {scan_secs}s");
     let manager = Manager::new().await?;
     let adapters = manager.adapters().await?;
     let Some(adapter) = adapters.into_iter().next() else {
         return Err(SpikeError::NoAdapter);
     };
-    adapter
-        .start_scan(ScanFilter {
-            services: vec![uuid_from_u16(uuid16::FITNESS_MACHINE_SERVICE)],
-        })
-        .await?;
-    tokio::time::sleep(Duration::from_secs(opts.scan_secs)).await;
+    adapter.start_scan(ScanFilter::default()).await?;
+    let deadline = Instant::now() + Duration::from_secs(scan_secs);
+    let mut found = None;
+    while found.is_none() && Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        for p in adapter.peripherals().await? {
+            let name = p.properties().await?.and_then(|props| props.local_name);
+            if let Some(name) = name.filter(|n| n.contains("KICKR")) {
+                info!(name, "found trainer");
+                found = Some(p);
+                break;
+            }
+        }
+    }
     adapter.stop_scan().await?;
+    found.ok_or(SpikeError::NoDevice)
+}
 
-    let device = adapter
-        .peripherals()
-        .await?
-        .into_iter()
-        .next()
-        .ok_or(SpikeError::NoDevice)?;
-    info!(device = %device.id(), "connecting to FTMS device");
+/// Connect, take control and step through the gradients.
+async fn sweep(device: &Peripheral, opts: &SpikeOptions) -> Result<(), SpikeError> {
     device.connect().await?;
     device.discover_services().await?;
 
@@ -129,7 +157,7 @@ pub async fn run(opts: &SpikeOptions) -> Result<(), SpikeError> {
     info!("subscribed to Bike Data, Machine Status and Control Point");
 
     let resp = send_command(
-        &device,
+        device,
         &control_point,
         ControlCommand::RequestControl,
         &mut notifications,
@@ -144,7 +172,7 @@ pub async fn run(opts: &SpikeOptions) -> Result<(), SpikeError> {
         });
     }
     send_command(
-        &device,
+        device,
         &control_point,
         ControlCommand::Start,
         &mut notifications,
@@ -161,7 +189,7 @@ pub async fn run(opts: &SpikeOptions) -> Result<(), SpikeError> {
             cw_kg_per_m: opts.cw,
         };
         let resp = send_command(
-            &device,
+            device,
             &control_point,
             ControlCommand::SetSimulation(params),
             &mut notifications,
@@ -189,6 +217,7 @@ pub async fn run(opts: &SpikeOptions) -> Result<(), SpikeError> {
                             power_w = ?data.instantaneous_power_w,
                             speed_kmh = ?data.speed_kmh,
                             cadence_rpm = ?data.instantaneous_cadence_rpm,
+                            raw = %format_args!("{:02x?}", notification.value),
                             "bike data"
                         );
                     }
@@ -210,22 +239,39 @@ pub async fn run(opts: &SpikeOptions) -> Result<(), SpikeError> {
         grade += opts.sweep_step_pct;
     }
 
-    // Park at 0 % so the trainer isn't left loading a hill.
-    let _ = send_command(
-        &device,
-        &control_point,
-        ControlCommand::SetSimulation(SimParams {
-            wind_mps: 0.0,
-            grade_pct: 0.0,
-            crr: opts.crr,
-            cw_kg_per_m: opts.cw,
-        }),
-        &mut notifications,
-    )
-    .await;
-    device.disconnect().await?;
-    info!("spike A complete");
     Ok(())
+}
+
+/// Set 0 % so the trainer isn't left loading a hill. Best effort: the link
+/// may already be gone, so failures are only logged.
+async fn park(device: &Peripheral, opts: &SpikeOptions) {
+    let Some(control_point) = device
+        .characteristics()
+        .into_iter()
+        .find(|c| c.uuid == uuid_from_u16(uuid16::CONTROL_POINT))
+    else {
+        return;
+    };
+    let flat = ControlCommand::SetSimulation(SimParams {
+        wind_mps: 0.0,
+        grade_pct: 0.0,
+        crr: opts.crr,
+        cw_kg_per_m: opts.cw,
+    });
+    // Twice: an interrupted sweep can leave one command still unanswered.
+    for _ in 0..2 {
+        let outcome = match device.notifications().await {
+            Ok(mut n) => send_command(device, &control_point, flat, &mut n).await,
+            Err(e) => Err(e.into()),
+        };
+        match outcome {
+            Ok(resp) if resp.result == ResultCode::Success => {
+                info!("trainer set to 0 %");
+                return;
+            }
+            other => warn!(?other, "could not confirm 0 %"),
+        }
+    }
 }
 
 /// Write one control command and wait for its `0x80` response indication.
