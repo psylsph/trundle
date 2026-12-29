@@ -45,6 +45,7 @@ cargo run -p ride-cli -- build-area "lat,lon" --radius-km 10   # live services, 
 cargo run -p ride-data --example tilebox -- --margin-m 300 <lat,lon ...>
 cd ui && npm run lint && npm run test:run && npm run build
 cd ui && npm run test:layout   # measures the screens in WebKitGTK (python3-gi, xvfb)
+./scripts/run.sh               # Linux: rebuild and start this checkout
 ./scripts/install-desktop.sh   # Linux: build + desktop icon / menu entry
 powershell -ExecutionPolicy Bypass -File scripts/install-desktop.ps1   # Windows: build + desktop shortcut
 ```
@@ -151,16 +152,16 @@ only.
    click your road, direction), `loader` (2.5 km DTM blocks, saved pack,
    offline relaunch), 2D ride UI, junction panel with look-ahead past
    pass-through nodes and roundabout exit choice, elevation strip, end-of-map
-   U-turn. **Stage 2 gate open:** needs a 10 km / 10-turn ride and the home
+   U-turn. Stage 2 gate: 10 km / 10-turn ride done 2026-12-29; **open:** the home
    hill check. Not built: live extension of a running area (prefetch decisions
    exist in `tiles`/`cache`, nothing merges new tiles mid-ride), cached-area
    viewer/delete screen.
 
-9. ⏳ Task 9 code done; first ride through the app on the real KICKR 2026-12-29,
+9. ✅ Task 9 code done; first ride through the app on the real KICKR 2026-12-29,
    including unplug and self-reconnect (see `PLAN.md` §11.1): `FtmsTrainer` +
    `BtleLink`, reconnect/fade/auto-pause, power sanity filter, trainer choice
-   and feel slider in the app. **Stage 3 gate open** (needs a 45-minute
-   ride).
+   and feel slider in the app. Stage 3 gate met 2026-12-29
+   (56-minute ride).
 
 10. ⏳ Task 10 started: every ride is recorded at 1 Hz to `rides/` in the app
    data dir (synced each second, no samples while paused); after a crash the start

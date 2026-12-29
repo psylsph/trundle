@@ -219,6 +219,13 @@ noise; a fixed seed gives identical results. The simulator sits behind the FTMS
 codec: it reads the bytes the app would send to the KICKR and encodes Bike
 Data back, so test mode exercises everything except the radio.
 
+### Route
+
+Test mode follows a saved GPX route when there is one, so that it has real hills
+and turns to ride. It is picked on the start screen; the one last ridden is kept.
+Routes stay in the app data dir, never in the repo: they show where the rider
+lives.
+
 ### Keyboard
 
 Simulator keys (test mode only): `↑`/`↓` power ±10 W (Shift ±50 W); `1`–`5`
@@ -491,6 +498,10 @@ auto-pause at standstill; replugged → banner and pause cleared unaided ~25 s
 after; finish returned to start. One unexplained 12 s stale/zero-power window
 with no banner.
 
+Long ride 2026-12-29: a GPX route of 24 km, 56 min trimmed, 240 m climbed. The
+FIT has a sample and a heart rate for every second, about 20 sharp turns, and
+never leaves the route, which doubles back once.
+
 **Spike B — one real hill, real DTM** (`ride-cli spike hill <tile.tif>`):
 pipeline resamples every step, median of centre ±offset, moving average,
 central-difference grade. Hardknott Pass run: DTM summit 393.4 m vs published
@@ -498,7 +509,9 @@ central-difference grade. Hardknott Pass run: DTM summit 393.4 m vs published
 sawtooth (±0.5 m at 1–2 m period) fully removed by the cleaning pipeline;
 zero consecutive grade jumps >15 pp in output. Profile in
 `fixtures/dtm/hardknott-profile.svg`. The ±0.5 pp sign/GPS half of the pass
-criteria **needs a home hill (open)**.
+criteria **needs a home hill (open)**. A first sign: on the long ride, the
+steepest 200 m was 7.0 % against 7.2 % in the route's own GPX heights, and the
+climbing 240 m against 231 m.
 
 **Spike C — Tauri + WebGL on Windows:** **not run** on the bike machine; the
 app has since run on Windows daily (rides, crash checks), which is de-facto
@@ -525,12 +538,12 @@ run, B the home-hill check. Everything code-side is built and committed.
 7. ✅ Task 7 graph build + elevation + `AreaPack`; §13 map fixtures green.
    Reality check (§7) still to do.
 8. ⏳ Task 8: first run, loader, offline relaunch, 2D ride UI, junction panel,
-   elevation strip, end-of-map U-turn all done. **Stage 2 gate open:** 10 km /
-   10-turn ride and the home-hill check. Not built: live area extension
+   elevation strip, end-of-map U-turn all done. Stage 2 gate: ✅ 10 km /
+   10-turn ride (2026-12-29); **home-hill check open**. Not built: live area extension
    mid-ride, cached-area viewer/delete.
-9. ⏳ Task 9: `FtmsTrainer` + `BtleLink`, reconnect/fade/auto-pause, power
+9. ✅ Task 9: `FtmsTrainer` + `BtleLink`, reconnect/fade/auto-pause, power
    sanity filter, trainer choice and feel slider; first real KICKR ride
-   2026-12-29. **Stage 3 gate open:** 45-minute ride.
+   2026-12-29. ✅ Stage 3 gate: 45-minute ride (56 min, 2026-12-29).
 10. ⏳ Task 10 (v1): recorder + crash recovery, past rides + FIT export, heart
     rate, summary screen and GPX routes done. **Not built:** take me home.
     Stage 4 gate = v1.
@@ -539,8 +552,8 @@ run, B the home-hill check. Everything code-side is built and committed.
 
 ### 11.3 Next steps, in order
 
-1. Ride-gate items that need the bike: Stage 2 (10 km / 10 turns), Stage 3
-   (45 min), home-hill reality check, Wahoo power check.
+1. Ride-gate items that need the bike: home-hill reality check, Wahoo power
+   check.
 2. Remaining v1 code: take me home (and with it, riding to a route's start).
 3. Stage B lessons learned on real rides, then decide Stage C.
 
