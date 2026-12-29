@@ -493,6 +493,23 @@ washed out, so tune each conservatively.
   backlog item); wet-road and water reflections optional. Motion blur is out
   — the rider hates it.
 
+Built from it (29 December 2026), with frame rates on Ryzen built-in graphics
+at 1920x1000:
+
+- **Every level:** light by time of day (`world/hour.ts`; a display setting,
+  afternoon by default, or as the sun is outside); tarmac with real grain and
+  relief (`road.ts`, Poly Haven Asphalt 02, CC0); brick, render and tile relief
+  and glass that reflects the sky (`materials.ts`); windows and street lamps
+  (`lamps.ts`, where the map says town, or a pavement passes houses) that light
+  up in the evening, and a bike light at dusk.
+- **Medium and up:** glow round lights once lamps are lit (`post.ts`), and a
+  few leaves near trees (`leaves.ts`). 57 fps by day and at dusk, against 60
+  with none of this; 48-62 in a window on the rider's own desktop.
+- **High only:** softer shadows and shade in corners (made from the depth
+  picture; Three.js no longer ships a pass for it). 36 fps, 40 before.
+- **Left out:** sunbeams through trees (costly), wet roads and water
+  reflections; rain and snow wait for the weather backlog item.
+
 ## 10. Recording, storage, privacy, Strava
 
 - Append one checksummed record per ride per second to the app data dir;

@@ -6,6 +6,7 @@ import BuildWorker from './build.worker?worker'
 import { geometry, picture, wind } from './draw'
 import { farTrees, treeMaterial } from './far-trees'
 import { LIGHTS, type Hour } from './hour'
+import { createLeaves } from './leaves'
 import { createMaterials, ground, NEAR, WINDOWS } from './materials'
 import { distanceTo, squaresNear } from './near'
 import { createPlants } from './plants'
@@ -116,6 +117,7 @@ export class World {
   private materials = createMaterials()
   private behind: THREE.Material
   private beyond: THREE.Material
+  private leaves = createLeaves()
   private squares = new Builder()
   private hillsBuilder = new Builder()
   private plots = new Map<string, Plot>()
@@ -153,7 +155,7 @@ export class World {
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping
     host.append(this.renderer.domElement)
     this.sky = createSky(this.scene, this.renderer)
-    this.scene.add(this.torch, this.torch.target)
+    this.scene.add(this.leaves.mesh, this.torch, this.torch.target)
     this.plants = createPlants(this.renderer)
     this.behind = treeMaterial(this.plants, false)
     this.beyond = treeMaterial(this.plants, true)
@@ -271,6 +273,7 @@ export class World {
     this.unpaint()
     this.paint.dispose()
     this.sky.dispose()
+    this.leaves.dispose()
     this.post?.dispose()
     this.squares.stop()
     this.hillsBuilder.stop()
@@ -428,6 +431,7 @@ export class World {
   // ---- Whole plants, close by ----
   private tend(e: number, n: number) {
     const q = LEVELS[this.level]
+    let trees = 0
     const wanted: { plot: Plot; cell: Plot['cells'][number]; d: number }[] = []
     for (const plot of this.plots.values()) {
       if (distanceTo(plot.x, plot.y, e, n) > q.tree[1] + CELL) {
@@ -437,6 +441,7 @@ export class World {
       for (const cell of plot.cells) {
         const [x, y] = [plot.x * SQUARE + cell.x, plot.y * SQUARE + cell.y]
         const d = Math.hypot(x - e, y - n) - CELL * 0.71
+        if (d < 25) trees += cell.trees.length / TREE
         if (d > q.tree[1] + CELL) this.uproot(plot, cell)
         if (d < q.tree[1] && !cell.planted) wanted.push({ plot, cell, d })
         if (!cell.planted) continue
@@ -444,6 +449,7 @@ export class World {
       }
     }
     wanted.sort((a, b) => a.d - b.d)
+    this.leaves.near(this.level === 'low' ? 0 : trees)
     for (const { plot, cell } of wanted.slice(0, CELLS_A_FRAME)) this.plant(plot, cell)
   }
 
