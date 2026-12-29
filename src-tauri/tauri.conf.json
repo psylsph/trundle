@@ -14,8 +14,8 @@
     "windows": [
       {
         "title": "Trundle",
-        "width": 1600,
-        "height": 900,
+        "width": 1920,
+        "height": 1000,
         "minWidth": 800,
         "minHeight": 560,
         "resizable": true,

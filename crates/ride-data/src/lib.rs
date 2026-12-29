@@ -29,8 +29,9 @@
 //!
 //! Task 8 adds what first run needs: `loader` (which blocks to download,
 //! build and save the area, grow it near the edge, snap home), `geocode` (postcode search) and
-//! `store` (settings in SQLite).
+//! `store` (settings in SQLite); `areas` lists and deletes what is kept.
 
+pub mod areas;
 pub mod bridges;
 pub mod cache;
 pub mod coords;

@@ -59,6 +59,25 @@ fn square_of(tile: TileId) -> Option<String> {
     )
 }
 
+/// Delete the files of 100 km squares that none of `tiles` is in.
+pub fn drop_unused(cache: &AreaCache, tiles: &BTreeSet<TileId>) -> Result<(), DataError> {
+    let used: BTreeSet<String> = tiles
+        .iter()
+        .filter_map(|&t| square_of(t))
+        .map(|square| format!("os_buildings_{square}.bin"))
+        .collect();
+    let gone = |e: std::io::Error| DataError::Cache {
+        message: e.to_string(),
+    };
+    for entry in std::fs::read_dir(cache.root()).map_err(gone)?.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.starts_with("os_buildings_") && !used.contains(&name) {
+            std::fs::remove_file(entry.path()).map_err(gone)?;
+        }
+    }
+    Ok(())
+}
+
 /// Fetch the buildings of the tiles without them (of all, with `refresh`).
 pub async fn download(
     cache: &AreaCache,

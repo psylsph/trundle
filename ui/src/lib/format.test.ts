@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { closestBearing, describeHeart, describeRide, fileLabel, formatDistance, formatSpeed, mToKm, mpsToKmh, readMaxHeart } from './format'
+import { areaName, closestBearing, dataSize, describeHeart, describeRide, fileLabel, formatDistance, formatSpeed, mToKm, mpsToKmh, readMaxHeart } from './format'
 
 describe('describeRide', () => {
   it('sums a ride up in one line', () => {
@@ -83,5 +83,22 @@ describe('readMaxHeart', () => {
   it('takes a believable maximum and nothing else', () => {
     expect(['185', 200, '184.6'].map(readMaxHeart)).toEqual([185, 200, 185])
     expect([null, '', 'fast', 60, 300].map(readMaxHeart)).toEqual([null, null, null, null, null])
+  })
+})
+
+describe('downloaded maps', () => {
+  it('names an area by where it is from home', () => {
+    const area = {
+      id: 'a', kind: 'away' as const, away: [41.6, 44] as [number, number], bytes: 1, km2: 1,
+      fetched_at: null, on_map: false, tiles: [],
+    }
+    expect(areaName(area)).toBe('42 km North-East of Home')
+    expect(areaName({ ...area, kind: 'home' })).toBe('Round Home')
+    expect(areaName({ ...area, on_map: true })).toBe('Added as You Rode')
+    expect(areaName({ ...area, away: null })).toBe('Not Near a Home')
+  })
+
+  it('gives sizes in the unit that suits', () => {
+    expect([dataSize(1.64e9), dataSize(3.2e8), dataSize(10)]).toEqual(['1.6 GB', '320 MB', '1 MB'])
   })
 })

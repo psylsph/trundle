@@ -103,6 +103,29 @@ impl Coverage {
         }
     }
 
+    /// The blocks these boxes are, leaving out any of another size.
+    pub fn of_boxes(boxes: impl Iterator<Item = Bbox>) -> Self {
+        let blocks = boxes
+            .map(|b| (b, block_key(b.centre().0, b.centre().1)))
+            .filter(|&(b, key)| block_bbox(key) == b)
+            .map(|(_, key)| key)
+            .collect();
+        Self {
+            blocks,
+            revision: REVISION,
+        }
+    }
+
+    /// This without the ground in `tiles`; `None` if that takes nothing away.
+    pub fn without(&self, tiles: &BTreeSet<TileId>) -> Option<Self> {
+        let keep = |&key: &BlockKey| {
+            let (e, n) = block_bbox(key).centre();
+            !tiles.contains(&TileId::from_bng(e, n))
+        };
+        let blocks: BTreeSet<_> = self.blocks.iter().copied().filter(keep).collect();
+        (blocks.len() < self.blocks.len()).then_some(Self { blocks, ..*self })
+    }
+
     /// The same ground, if its map was built by an older version.
     pub fn outdated(&self) -> Option<Self> {
         (self.revision < REVISION).then(|| Self {

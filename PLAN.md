@@ -435,7 +435,8 @@ see ROADMAP.md.
 Screens: first run (home, weight, trainer or sim); start (Free ride / Load
 GPX, trainer status, recent rides, crash-recovery offer); ride (world,
 essential figures, elevation strip, junction panel); summary (map, distance,
-time, climbing, average power, export); settings. The ride screen must be
+time, climbing, average power, export); settings; downloaded maps (where they
+are, delete, move home to one offline: `ride-data::areas`). The ride screen must be
 readable from two metres: power, speed, gradient largest.
 
 Visual stages:

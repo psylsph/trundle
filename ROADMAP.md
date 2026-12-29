@@ -37,8 +37,6 @@ These need the rider and the trainer, not code. Until they pass, the app is
 
 ### P1 — close the small gaps
 
-- **Cached-area viewer/delete screen** — the last piece of Task 8: see what is
-  downloaded, delete areas, ride them offline.
 - **GPX extras** (PLAN.md §8): "Ride to the start", and temporary polyline
   roads for unmatched sections instead of only the matched share.
 - **Stage C, in steps** (PLAN.md §9; the rider said yes on 2026-12-29): step 1,

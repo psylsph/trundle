@@ -4,6 +4,8 @@
 import { Channel, invoke } from '@tauri-apps/api/core'
 import type {
   AppInfo,
+  OpenArea,
+  SavedAreas,
   Frame,
   HeartChoice,
   MadeRoute,
@@ -44,6 +46,20 @@ export async function areaBlocks(
   radiusKm: number,
 ): Promise<{ total: number; missing: number }> {
   return invoke('area_blocks', { lat, lon, radiusKm })
+}
+
+/** The map data kept on this computer. */
+export async function savedAreas(): Promise<SavedAreas> {
+  return invoke('saved_areas')
+}
+
+export async function deleteArea(id: string): Promise<void> {
+  await invoke('delete_area', { id })
+}
+
+/** The map of an area already kept, to pick a new home on. */
+export async function openArea(id: string): Promise<OpenArea> {
+  return invoke('open_area', { id })
 }
 
 export async function prepareArea(
@@ -129,12 +145,12 @@ export async function sceneSquare(x: number, y: number): Promise<ArrayBuffer> {
   return invoke('scene_square', { x, y })
 }
 
-/** Heights of the hills round a place, for `world/hills.ts`. */
 /** The way being followed: east, north, height and metres from its start. */
 export async function sceneWay(): Promise<number[][]> {
   return invoke('scene_way')
 }
 
+/** Heights of the hills round a place, for `world/hills.ts`. */
 export async function sceneHills(e: number, n: number): Promise<ArrayBuffer> {
   return invoke('scene_hills', { e, n })
 }

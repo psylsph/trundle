@@ -36,7 +36,7 @@ use ride_data::source::DataError;
 use ride_data::store::{HomeChoice, Setup, SetupDraft, Store};
 use ride_data::tiles::Bbox;
 use ride_data::tiles::TileId;
-use ride_data::{openmap, overlays};
+use ride_data::{areas, openmap, overlays};
 use ride_record::fit;
 use ride_record::log::{Header, Note, Ride, RideLog, Sample};
 use ride_record::recorder::Recorder;
@@ -468,6 +468,151 @@ async fn grow_map(state: &AppState, wanted: Coverage, line: Option<Line>) -> Res
     s.map_version += 1;
     Ok(())
 }
+
+/// What Trundle keeps in the way of downloaded map.
+#[derive(Serialize)]
+struct SavedAreas {
+    areas: Vec<SavedAreaInfo>,
+    /// Home, in 5 km tiles from the grid's corner.
+    home: Option<[f64; 2]>,
+}
+
+#[derive(Serialize)]
+struct SavedAreaInfo {
+    id: String,
+    kind: areas::Kind,
+    /// From home: kilometres and compass bearing.
+    away: Option<(f64, f64)>,
+    bytes: u64,
+    /// Ground with heights, square kilometres.
+    km2: f64,
+    fetched_at: Option<i64>,
+    /// Some of it is on the map in use.
+    on_map: bool,
+    tiles: Vec<[i32; 2]>,
+}
+
+/// The areas kept, and home in BNG metres.
+fn areas_kept(state: &AppState) -> Result<(Vec<areas::SavedArea>, Option<[f64; 2]>), String> {
+    let cache = AreaCache::open(state.data_dir.join("areas")).map_err(|e| e.to_string())?;
+    // A map lost or deleted leaves home's downloads like any other.
+    let setup = state.store.setup().map_err(|e| e.to_string())?;
+    let mut home = None;
+    let mut ground = None;
+    if let Some(s) = setup.filter(|_| state.has_area()) {
+        let (e, n) = wgs84_to_bng(s.home.lat, s.home.lon).map_err(|e| e.to_string())?;
+        home = Some([e, n]);
+        ground = Some(coverage_of(s.home.lat, s.home.lon, s.radius_km)?);
+    }
+    let kept = areas::saved(&cache, ground.as_ref()).map_err(|e| e.to_string())?;
+    Ok((kept, home))
+}
+
+#[tauri::command]
+async fn saved_areas(state: State<'_, AppState>) -> Result<SavedAreas, String> {
+    let (kept, home) = areas_kept(&state)?;
+    let on_map = loader::load(&state.area_dir()).ok().map(|m| m.1);
+    let areas = kept
+        .iter()
+        .map(|a| {
+            let [e, n] = a.centre();
+            SavedAreaInfo {
+                id: a.id(),
+                kind: a.kind,
+                away: home.map(|[he, hn]| {
+                    let (x, y) = (e - he, n - hn);
+                    (x.hypot(y) / 1000.0, loader::compass(y.atan2(x)))
+                }),
+                bytes: a.bytes,
+                km2: a.ground.blocks.len() as f64 * (loader::BLOCK_M / 1000.0).powi(2),
+                fetched_at: a.fetched_at,
+                on_map: on_map
+                    .as_ref()
+                    .is_some_and(|m| m.blocks.intersection(&a.ground.blocks).next().is_some()),
+                tiles: a.tiles.iter().map(|t| [t.tx, t.ty]).collect(),
+            }
+        })
+        .collect();
+    Ok(SavedAreas {
+        areas,
+        home: home.map(|p| p.map(|v| v / ride_data::tiles::TILE_M)),
+    })
+}
+
+fn area_named(state: &AppState, id: &str) -> Result<areas::SavedArea, String> {
+    let (kept, _) = areas_kept(state)?;
+    kept.into_iter()
+        .find(|a| a.id() == id)
+        .ok_or_else(|| "that area is no longer kept".into())
+}
+
+/// Delete an area's downloads. Ground that was on the map comes off it first;
+/// without home there is no map, and setup starts over.
+#[tauri::command]
+async fn delete_area(id: String, state: State<'_, AppState>) -> Result<(), String> {
+    let _one_at_a_time = state.preparing.try_lock().map_err(|_| MAP_BUSY)?;
+    if state.session.lock().await.is_some() {
+        return Err("finish the ride first".into());
+    }
+    let area = area_named(&state, &id)?;
+    let dir = state.area_dir();
+    if area.kind == areas::Kind::Home {
+        for file in [
+            "pack.bin",
+            "coverage.json",
+            "overlays_v2",
+            "buildings.geojson",
+        ] {
+            match std::fs::remove_file(dir.join(file)) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.to_string()),
+                _ => {}
+            }
+        }
+    } else if let Ok((_, had)) = loader::load(&dir)
+        && let Some(left) = had.without(&area.tiles)
+    {
+        let (pack, left, _) = rebuild(&state, left, None).await?;
+        drop_old_overlays(&dir, &left);
+        loader::save(&dir, &pack, &left).map_err(|e| e.to_string())?;
+    }
+    *state.pending.lock().unwrap() = None;
+    *state.scene.lock().unwrap() = None;
+    let root = state.data_dir.join("areas");
+    tauri::async_runtime::spawn_blocking(move || {
+        areas::remove(&AreaCache::open(root)?, &area.tiles)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())
+}
+
+/// The map of an area already kept, for the rider to pick a new home on.
+#[tauri::command]
+async fn open_area(id: String, state: State<'_, AppState>) -> Result<OpenArea, String> {
+    let _one_at_a_time = state.preparing.try_lock().map_err(|_| MAP_BUSY)?;
+    let area = area_named(&state, &id)?;
+    let (pack, coverage, _) = rebuild(&state, area.ground.clone(), None).await?;
+    let roads = geojson_of(&pack);
+    // The middle of an odd shape can be a place with no roads at all.
+    let centre = area.centre();
+    let road = pack.graph.nearest(centre).and_then(|(id, at_m, _)| {
+        let segment = pack.graph.segment(id)?;
+        Some(segment.point_at(at_m).0)
+    });
+    *state.pending.lock().unwrap() = Some((pack, coverage));
+    Ok(OpenArea {
+        roads,
+        centre: lonlat(road.unwrap_or(centre)),
+    })
+}
+
+#[derive(Serialize)]
+struct OpenArea {
+    roads: serde_json::Value,
+    centre: [f64; 2],
+}
+
+const MAP_BUSY: &str = "still working on the map: try again in a moment";
 
 /// Shared shell state; cheap to clone (all `Arc`s), so the ride loop and the
 /// commands share one instance. Nothing awaits inside a std-mutex section.
@@ -1120,10 +1265,7 @@ async fn prepare_area(
     progress: Channel<Progress>,
     state: State<'_, AppState>,
 ) -> Result<serde_json::Value, String> {
-    let _one_at_a_time = state
-        .preparing
-        .try_lock()
-        .map_err(|_| "still working on the map: try again in a moment")?;
+    let _one_at_a_time = state.preparing.try_lock().map_err(|_| MAP_BUSY)?;
     let coverage = coverage_of(place.lat, place.lon, place.radius_km)?;
     // Before the download, which can fail or be cut short.
     state.store.save_draft(&place).map_err(|e| e.to_string())?;
@@ -1383,6 +1525,8 @@ async fn connect(
         .store
         .put("feel", &config.feel.slider_pct.to_string())
         .map_err(|e| e.to_string())?;
+    // A move of home that was not finished.
+    *state.pending.lock().unwrap() = None;
     // Let go of any earlier ride's trainer first.
     end_session(&state).await?;
     let interrupted = match &resume {
@@ -1951,6 +2095,9 @@ pub fn run() {
             app_info,
             search_place,
             area_blocks,
+            saved_areas,
+            delete_area,
+            open_area,
             full_screen,
             prepare_area,
             snap_road,

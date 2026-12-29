@@ -14,6 +14,7 @@
   import { display, fillScreen } from './lib/display.svelte'
   import DisplaySettings from './lib/DisplaySettings.svelte'
   import { describeRide, rideDate, readMaxHeart } from './lib/format'
+  import Areas from './lib/Areas.svelte'
   import Generate from './lib/Generate.svelte'
   import Ride from './lib/Ride.svelte'
   import RoutePreview from './lib/RoutePreview.svelte'
@@ -26,6 +27,7 @@
     Frame,
     HeartChoice,
     MadeRoute,
+    OpenArea,
     OpenRoute,
     RideMap,
     RideSummary,
@@ -36,6 +38,9 @@
   let app = $state<AppInfo | null>(null)
   let settingUp = $state(false)
   let showRides = $state(false)
+  let showAreas = $state(false)
+  /** A kept area being moved to. */
+  let opened = $state.raw<OpenArea | null>(null)
   /** The ride whose summary is open. */
   let viewing = $state<string | null>(null)
   let showRoutes = $state(false)
@@ -81,6 +86,7 @@
       feel = app.feel_pct
       // First run goes straight to setup.
       settingUp = !app.setup || !app.has_area
+      opened = null
       routes = await listRoutes()
     } catch (e) {
       err = String(e)
@@ -197,6 +203,7 @@
   /** Back to the start screen, keeping a place chosen but not yet confirmed. */
   async function cancelSetup() {
     settingUp = false
+    opened = null
     try {
       app = await appInfo()
     } catch (e) {
@@ -250,6 +257,7 @@
     <Setup
       previous={app?.setup ?? null}
       draft={app?.draft ?? null}
+      {opened}
       onDone={load}
       onCancel={cancelSetup}
     />
@@ -294,6 +302,19 @@
     <Routes
       onClose={closeRoutes}
       onOpen={(r) => (route = r)}
+    />
+  {:else if showAreas}
+    <Areas
+      onClose={() => {
+        showAreas = false
+        // Without its map, home has to be set up again.
+        load()
+      }}
+      onMove={(area) => {
+        opened = area
+        showAreas = false
+        settingUp = true
+      }}
     />
   {:else if showRides}
     <Rides onClose={() => (showRides = false)} onOpen={(file) => (viewing = file)} />
@@ -350,6 +371,9 @@
       </button>
       <button class="ghost" onclick={() => (showRides = true)} disabled={busy}>
         Past Rides
+      </button>
+      <button class="ghost" onclick={() => (showAreas = true)} disabled={busy}>
+        Downloaded Maps
       </button>
       </div>
       <div class="column kit">

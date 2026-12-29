@@ -4,17 +4,19 @@
   import { areaBlocks, prepareArea, saveMass, saveSetup, searchPlace, snapRoad } from './bridge'
   import { areaDownload, closestBearing, compassName, parseLatLon } from './format'
   import MapView from './MapView.svelte'
-  import type { Place, Progress, Setup, SetupDraft, Snap } from './types'
+  import type { OpenArea, Place, Progress, Setup, SetupDraft, Snap } from './types'
 
   interface Props {
     previous: Setup | null
     /** An earlier go at this that was not finished. */
     draft: SetupDraft | null
+    /** A map already kept, to pick home on straight away. */
+    opened?: OpenArea | null
     onDone: () => void
     onCancel: () => void
   }
 
-  let { previous, draft, onDone, onCancel }: Props = $props()
+  let { previous, draft, opened = null, onDone, onCancel }: Props = $props()
 
   // The form starts from the saved values and is the rider's from then on. An
   // unfinished try at another area must not look like what is saved.
@@ -34,8 +36,10 @@
   let busy = $state(false)
   let err = $state<string | null>(null)
 
-  let geojson = $state.raw<unknown>(null)
-  let centre = $state<[number, number] | null>(null)
+  // svelte-ignore state_referenced_locally
+  let geojson = $state.raw<unknown>(opened?.roads ?? null)
+  // svelte-ignore state_referenced_locally
+  let centre = $state<[number, number] | null>(opened?.centre ?? null)
   let snap = $state<Snap | null>(null)
   let bearing = $state(0)
 
@@ -240,7 +244,7 @@
     <button disabled={busy || !snap} onclick={save} data-testid="save-home">Save Home</button>
     {#if err}<span class="err">{err}</span>{/if}
     <span class="spacer"></span>
-    <button class="ghost" onclick={() => (geojson = null)}>Back</button>
+    <button class="ghost" onclick={() => (opened ? onCancel() : (geojson = null))}>Back</button>
   </header>
   <div class="map">
     <MapView {geojson} {centre} position={snap?.position ?? null} {bearing} onPick={pick} />

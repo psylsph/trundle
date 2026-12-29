@@ -281,6 +281,32 @@ export interface MadeRoute extends OpenRoute {
   gpx: string
 }
 
+/** Map data kept on this computer: neighbouring 5 km squares. */
+export interface SavedArea {
+  id: string
+  kind: 'home' | 'away' | 'roads_only'
+  /** Kilometres and compass bearing from home. */
+  away: [number, number] | null
+  bytes: number
+  /** Ground with heights. */
+  km2: number
+  fetched_at: number | null
+  on_map: boolean
+  tiles: [number, number][]
+}
+
+export interface SavedAreas {
+  areas: SavedArea[]
+  /** Home, in the same squares. */
+  home: [number, number] | null
+}
+
+/** A kept area's roads and middle, [lon, lat]. */
+export interface OpenArea {
+  roads: unknown
+  centre: [number, number]
+}
+
 export interface Place {
   name: string
   lat: number

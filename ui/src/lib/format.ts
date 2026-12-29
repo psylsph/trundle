@@ -4,7 +4,7 @@
 // metres/second internally; the UI converts to km/h and km at the edges.
 // These helpers are the single place those conversions happen.
 
-import type { HeartStatus, RideSummary } from './types'
+import type { HeartStatus, RideSummary, SavedArea } from './types'
 
 /** Metres per second to km/h, rounded to one decimal place. */
 export function mpsToKmh(mps: number): number {
@@ -65,6 +65,11 @@ export function rideDate(unixMs: number): string {
   return new Date(unixMs).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })
 }
 
+/** A date without its time, e.g. "29 Dec 2026". */
+export function dayOf(unixMs: number): string {
+  return new Date(unixMs).toLocaleDateString('en-GB', { dateStyle: 'medium' })
+}
+
 /** Local start time for a file name, e.g. "2026-12-29-1048". */
 export function fileLabel(unixMs: number): string {
   const d = new Date(unixMs)
@@ -85,6 +90,20 @@ export function closestBearing(bearings: number[], wanted: number): number {
 export function compassName(deg: number): string {
   const names = ['North', 'North-East', 'East', 'South-East', 'South', 'South-West', 'West', 'North-West']
   return names[((Math.round(deg / 45) % 8) + 8) % 8]
+}
+
+export function areaName({ kind, away, on_map }: SavedArea): string {
+  if (kind === 'home') return 'Round Home'
+  if (kind === 'roads_only') return 'Roads Without Hills'
+  if (!away) return 'Not Near a Home'
+  // All round home, more or less, so far as the map has grown.
+  if (on_map) return 'Added as You Rode'
+  return `${Math.round(away[0])} km ${compassName(away[1])} of Home`
+}
+
+export function dataSize(bytes: number): string {
+  const mb = bytes / 1e6
+  return mb >= 1000 ? `${(mb / 1000).toFixed(1)} GB` : `${Math.max(1, Math.round(mb))} MB`
 }
 
 /** Rough download for an area: 26 MB per 2.5 km block touching the circle. */

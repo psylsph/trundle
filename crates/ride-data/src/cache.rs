@@ -20,6 +20,7 @@
 //! The SQLite connection is wrapped in a mutex so `CachedSource` stays `Sync`
 //! (the [`Source`] trait requires it). Locks are never held across an await.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -284,6 +285,22 @@ impl AreaCache {
         let mut out = Vec::new();
         for entry in rows {
             out.push(entry.map_err(catalogue_err)?);
+        }
+        Ok(out)
+    }
+
+    /// The tiles kept, and the bytes each takes.
+    pub fn tile_sizes(&self) -> Result<BTreeMap<TileId, u64>, DataError> {
+        let mut out = BTreeMap::new();
+        for entry in std::fs::read_dir(&self.root).map_err(cache_err)?.flatten() {
+            let Some(tile) = entry.file_name().to_str().and_then(TileId::parse) else {
+                continue;
+            };
+            let files = std::fs::read_dir(entry.path()).map_err(cache_err)?;
+            let size = files
+                .flatten()
+                .filter_map(|f| Some(f.metadata().ok()?.len()));
+            out.insert(tile, size.sum());
         }
         Ok(out)
     }

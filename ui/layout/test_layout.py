@@ -28,7 +28,7 @@ gi.require_version('WebKit2', '4.1')
 from gi.repository import GLib, Gtk, WebKit2  # noqa: E402
 
 # The window's default, a middling and its smallest size (src-tauri/tauri.conf.json).
-SIZES = [(1600, 900), (1180, 760), (800, 560)]
+SIZES = [(1920, 1000), (1180, 760), (800, 560)]
 
 MOCK = """
 localStorage.setItem('trainer', '%s');
@@ -47,6 +47,10 @@ window.__TAURI_INTERNALS__ = {
         draft: null, has_area: true, feel_pct: 50, unfinished: [] }
     : { list_rides: [ride], ride_detail: ride, list_routes: ['Sunday Loop', 'A Rather Long Name for a Route Through Several Villages'],
         make_routes: [1, 2].map(() => ({ name: '42 km Rolling Loop North West', gpx: '', preview: route })),
+        saved_areas: { home: [90.4, 30.6], areas: [
+          { id: 'a', kind: 'home', away: [1, 0], bytes: 1.6e9, km2: 400, fetched_at: 1.79e9, on_map: true, tiles: [[90, 30], [91, 30], [90, 31]] },
+          { id: 'b', kind: 'away', away: [42, 45], bytes: 3e8, km2: 60, fetched_at: 1.79e9, on_map: false, tiles: [[97, 36]] },
+          { id: 'c', kind: 'roads_only', away: [9, 180], bytes: 3e6, km2: 0, fetched_at: null, on_map: false, tiles: [[92, 30]] }] },
         add_route: { name: 'Loop', preview: route } }[cmd] ?? null,
 };
 """
@@ -211,6 +215,18 @@ class Layout(unittest.TestCase):
             page.wait_for("document.querySelector('.preview')")
             self.check_controls(page)
             self.assert_shape(page)
+
+        self.every_page(check)
+
+    def test_downloaded_maps(self):
+        def check(page):
+            page.click('Downloaded Maps', '.areas li')
+            self.check_controls(page)
+            self.assertGreater(page.js(
+                "Math.min(...[...document.querySelectorAll('.areas rect')].map((r) =>"
+                " r.getBoundingClientRect().width))"), 8)
+            page.click('Delete', '.areas .danger')
+            self.check_controls(page)
 
         self.every_page(check)
 
