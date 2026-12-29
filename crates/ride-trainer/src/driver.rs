@@ -6,7 +6,8 @@
 //! command is outstanding at a time and only the latest gradient is sent. If
 //! the trainer goes quiet or away, power is held for 1 s and faded over 2 s
 //! while reconnecting after 1, 2, 5 then 10 s; control is then taken again and
-//! the gradient resent.
+//! the gradient resent. A first connection that drops is tried again too: the
+//! link can fall over moments after it comes up when the signal is weak.
 
 use std::future::Future;
 use std::time::Duration;
@@ -29,6 +30,9 @@ const WATCHDOG: Duration = Duration::from_secs(3);
 const RESPONSE_TIMEOUT: Duration = Duration::from_secs(5);
 const REFUSED_RETRY: Duration = Duration::from_secs(2);
 const BACKOFF_S: [u64; 4] = [1, 2, 5, 10];
+/// Tries at the first connection before reporting a radio failure.
+const FIRST_TRIES: u32 = 3;
+const FIRST_RETRY: Duration = Duration::from_secs(1);
 const HOLD_S: f64 = 1.0;
 const FADE_S: f64 = 2.0;
 const TICK: Duration = Duration::from_millis(100);
@@ -308,9 +312,10 @@ async fn run<L: Link>(
 ) {
     let mut ready = Some(ready);
     let mut attempt = 0;
+    let mut first_tries = 0;
     let mut lost: Option<(Instant, f64)> = None;
     loop {
-        match link.open().await {
+        let failed = match link.open().await {
             Ok((info, mut events)) => {
                 attempt = 0;
                 let stopped = ride(
@@ -326,19 +331,32 @@ async fn run<L: Link>(
                 if stopped {
                     break;
                 }
-                // Lost before we ever had control: report it, do not loop.
-                if let Some(tx) = ready.take() {
-                    let _ = tx.send(Err(TrainerError::NotConnected));
-                    break;
+                if ready.is_none() {
+                    lost = Some((Instant::now(), shared.telemetry.borrow().power_w));
                 }
-                lost = Some((Instant::now(), shared.telemetry.borrow().power_w));
+                TrainerError::NotConnected
             }
             Err(e) => {
-                if let Some(tx) = ready.take() {
-                    let _ = tx.send(Err(e));
-                    break;
+                link.close().await;
+                if ready.is_none() {
+                    let _ = shared.problem.send(Some(e.to_string()));
                 }
-                let _ = shared.problem.send(Some(e.to_string()));
+                e
+            }
+        };
+        // Never had control yet: retry a dropped link a little, report the rest.
+        if ready.is_some() {
+            first_tries += 1;
+            let dropped = matches!(failed, TrainerError::Ble(_) | TrainerError::NotConnected);
+            if !dropped || first_tries == FIRST_TRIES {
+                if let Some(tx) = ready.take() {
+                    let _ = tx.send(Err(failed));
+                }
+                break;
+            }
+            tokio::select! {
+                _ = &mut stop => return,
+                _ = tokio::time::sleep(FIRST_RETRY) => continue,
             }
         }
         // Back off, fading the power as we wait.
@@ -498,6 +516,9 @@ mod tests {
     struct World {
         written: Vec<Vec<u8>>,
         opens: u32,
+        /// Opens that fail before one works, and how.
+        bad_opens: u32,
+        no_device: bool,
     }
 
     /// The simulator standing in for the radio.
@@ -510,7 +531,17 @@ mod tests {
 
     impl Link for SimLink {
         async fn open(&mut self) -> Result<(LinkInfo, mpsc::Receiver<LinkEvent>), TrainerError> {
-            self.world.lock().unwrap().opens += 1;
+            {
+                let mut world = self.world.lock().unwrap();
+                world.opens += 1;
+                if world.no_device {
+                    return Err(TrainerError::NoDevice);
+                }
+                if world.bad_opens > 0 {
+                    world.bad_opens -= 1;
+                    return Err(TrainerError::Ble("Not connected".into()));
+                }
+            }
             let (tx, rx) = mpsc::channel(64);
             self.events = Some(tx.clone());
             let bike = self.bike.clone();
@@ -615,6 +646,35 @@ mod tests {
         bike.lock().unwrap().apply_fault(Fault::RefuseControl);
         let err = t.connect().await.unwrap_err();
         assert!(matches!(err, TrainerError::ControlNotPermitted), "{err}");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn first_connection_survives_a_dropped_link() {
+        let (mut t, _bike, world) = rig();
+        world.lock().unwrap().bad_opens = 2;
+        t.connect().await.unwrap();
+        assert_eq!(world.lock().unwrap().opens, 3);
+        after(3.0).await;
+        assert!(t.latest().connected);
+        assert_eq!(t.problem(), None);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn first_connection_gives_up_after_three_drops() {
+        let (mut t, _bike, world) = rig();
+        world.lock().unwrap().bad_opens = 9;
+        let err = t.connect().await.unwrap_err();
+        assert!(matches!(err, TrainerError::Ble(_)), "{err}");
+        assert_eq!(world.lock().unwrap().opens, 3);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn no_trainer_is_reported_without_retrying() {
+        let (mut t, _bike, world) = rig();
+        world.lock().unwrap().no_device = true;
+        let err = t.connect().await.unwrap_err();
+        assert!(matches!(err, TrainerError::NoDevice), "{err}");
+        assert_eq!(world.lock().unwrap().opens, 1);
     }
 
     #[tokio::test(start_paused = true)]
