@@ -283,7 +283,8 @@ fn nearest_on_segment(seg: &Segment, pos: [f64; 2]) -> Option<(f64, f64)> {
             let wx = pos[0] - a[0];
             let wy = pos[1] - a[1];
             let t = (wx * ux + wy * uy).clamp(0.0, edge);
-            (acc + t, ((wx * uy - wy * ux).abs()))
+            // To the piece itself, not the line it lies on.
+            (acc + t, (wx - ux * t).hypot(wy - uy * t))
         };
         if best.is_none_or(|(_, off)| offset < off) {
             best = Some((at, offset));
@@ -388,5 +389,27 @@ mod tests {
         // can be entered in reverse (a → b).
         let out = g.outgoing_at(a);
         assert_eq!(out, vec![(0, Dir::Forward), (1, Dir::Reverse)]);
+    }
+
+    #[test]
+    fn nearest_ignores_a_distant_piece_that_is_merely_in_line() {
+        let mut g = Graph::new();
+        let mut add = |id, a: [f64; 2], b: [f64; 2]| {
+            let (from, to) = (g.add_node(a), g.add_node(b));
+            g.add_segment(Segment {
+                id,
+                from,
+                to,
+                points: vec![a, b],
+                tags: SegmentTags::default(),
+            });
+        };
+        // Points exactly along the first road's line, 80 m short of its end.
+        add(0, [100.0, 0.0], [150.0, 0.0]);
+        add(1, [0.0, 10.0], [50.0, 10.0]);
+        g.finish();
+        let (id, _, off) = g.nearest([20.0, 0.0]).unwrap();
+        assert_eq!(id, 1);
+        assert!((off - 10.0).abs() < 1e-9);
     }
 }

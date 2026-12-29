@@ -87,6 +87,117 @@ pub fn exits(graph: &Graph, segment: SegmentId, dir: Dir, _at_m: f64) -> Vec<Exi
     out
 }
 
+/// The next place the rider has a choice to make (or must turn round).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Decision {
+    /// The segment and direction that arrive at the decision node. Differs
+    /// from the current one when pass-through nodes lie in between.
+    pub segment: SegmentId,
+    pub dir: Dir,
+    /// Metres from the current position to the node.
+    pub distance_m: f64,
+}
+
+/// True when arriving on `(segment, dir)` offers a choice, or no way onward.
+/// Nodes with exactly one way on (OSM splits ways for tag changes) are not.
+pub fn is_decision(ranked: &[Exit]) -> bool {
+    ranked.iter().filter(|e| !e.uturn).count() != 1
+}
+
+/// Walk forward through pass-through nodes to the next decision within
+/// `horizon_m`.
+pub fn next_decision(
+    graph: &Graph,
+    segment: SegmentId,
+    dir: Dir,
+    at_m: f64,
+    horizon_m: f64,
+) -> Option<Decision> {
+    let mut d = Decision {
+        segment,
+        dir,
+        distance_m: distance_to_node(graph, segment, dir, at_m),
+    };
+    // The hop cap guards against a ring of zero-length segments.
+    for _ in 0..256 {
+        if d.distance_m > horizon_m {
+            return None;
+        }
+        let ranked = exits(graph, d.segment, d.dir, 0.0);
+        // Entering a roundabout is a choice even with one road onto the ring.
+        if is_decision(&ranked) || roundabout_exits(graph, d.segment, d.dir).is_some() {
+            return Some(d);
+        }
+        let on = ranked.iter().find(|e| !e.uturn)?;
+        d.segment = on.segment;
+        d.dir = on.dir;
+        d.distance_m += graph.segment(on.segment)?.length_m();
+    }
+    None
+}
+
+/// The exits of the roundabout entered from `(segment, dir)`, in the order the
+/// rider passes them going round (the ring is one-way, so clockwise in the
+/// UK). `None` when this is not a roundabout entry. `dev_deg` is measured
+/// against the approach heading, so the UI arrows show where each road leads.
+/// Ranked by nothing: index 0 is the first exit reached.
+pub fn roundabout_exits(graph: &Graph, segment: SegmentId, dir: Dir) -> Option<Vec<Exit>> {
+    let approach = graph.segment(segment)?;
+    if approach.tags.roundabout {
+        return None;
+    }
+    let mut ring = exits(graph, segment, dir, 0.0)
+        .into_iter()
+        .find(|e| !e.uturn && graph.segment(e.segment).is_some_and(|s| s.tags.roundabout))?;
+    let heading_in = match dir {
+        Dir::Forward => approach.heading_at(approach.length_m()),
+        Dir::Reverse => approach.heading_at(0.0) + std::f64::consts::PI,
+    };
+    let mut out: Vec<Exit> = Vec::new();
+    let mut seen = Vec::new();
+    while !seen.contains(&ring.segment) && seen.len() < 256 {
+        seen.push(ring.segment);
+        let mut on_ring = None;
+        for e in exits(graph, ring.segment, ring.dir, 0.0) {
+            let s = graph.segment(e.segment)?;
+            if s.tags.roundabout {
+                if !e.uturn {
+                    on_ring = Some(e);
+                }
+                continue;
+            }
+            let out_h = match e.dir {
+                Dir::Forward => s.heading_at(0.0),
+                Dir::Reverse => s.heading_at(s.length_m()) + std::f64::consts::PI,
+            };
+            out.push(Exit {
+                dev_deg: wrap_deg((out_h - heading_in).to_degrees()),
+                uturn: e.segment == segment,
+                ..e
+            });
+        }
+        match on_ring {
+            Some(next) => ring = next,
+            None => break,
+        }
+    }
+    (!out.is_empty()).then_some(out)
+}
+
+/// The default roundabout exit: same road name, else straightest; going back
+/// the way we came only if nothing else leaves the ring.
+pub fn roundabout_default(graph: &Graph, segment: SegmentId, ring_exits: &[Exit]) -> usize {
+    let name = graph.segment(segment).and_then(|s| s.tags.name.clone());
+    let key = |e: &Exit| (e.uturn, name.is_none() || e.name != name, e.dev_deg.abs());
+    (0..ring_exits.len())
+        .min_by(|&a, &b| {
+            let (ua, na, da) = key(&ring_exits[a]);
+            let (ub, nb, db) = key(&ring_exits[b]);
+            ua.cmp(&ub).then(na.cmp(&nb)).then(da.total_cmp(&db))
+        })
+        .unwrap_or(0)
+}
+
 /// True when any segment touching `node` is tagged as a roundabout: the UI
 /// draws ring arrows and the rider picks an exit, then travels clockwise
 /// (the ring's one-way direction carries the circulation).

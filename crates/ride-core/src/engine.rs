@@ -29,6 +29,12 @@ pub struct JunctionView {
     /// True once inside `LOCK_M` of the node: `←`/`→` are ignored.
     pub locked: bool,
     pub distance_m: f64,
+    /// Entering a roundabout: `exits` are its exits in the order passed.
+    pub roundabout: bool,
+    /// Index taken if the rider does nothing.
+    pub default_exit: usize,
+    /// No way on: the only option is to turn round.
+    pub dead_end: bool,
 }
 
 /// Trainer state as the UI shows it. `ride-trainer`'s `Trainer` implementations
@@ -179,6 +185,8 @@ pub struct Engine {
     paused: bool,
     braking: bool,
     chosen: Option<usize>,
+    /// Road to leave the current roundabout by, fixed on entry.
+    ring_exit: Option<(SegmentId, Dir)>,
     route: Option<Route>,
     #[allow(dead_code)] // "take me home" routing lands with Stage 4 (§7.4)
     want_home: bool,
@@ -236,6 +244,7 @@ impl Engine {
             paused: false,
             braking: false,
             chosen: None,
+            ring_exit: None,
             route: None,
             want_home: false,
             feel: FeelPipeline::new(),
@@ -331,14 +340,15 @@ impl Engine {
                 }
             }
             RideAction::UTurn => {
-                if self.distance_to_node() <= LOCK_M
-                    && let Some(view) = self.junction_view()
+                if self.distance_to_node() > LOCK_M {
+                    // U-turn in place, mid-road.
+                    self.dir = self.dir.flipped();
+                    self.chosen = None;
+                    self.ring_exit = None;
+                } else if let Some(view) = self.junction_view()
                     && let Some(idx) = view.exits.iter().position(|e| e.uturn)
                 {
                     self.chosen = Some(idx);
-                } else if self.distance_to_node() > LOCK_M {
-                    // U-turn in place, mid-road.
-                    self.dir = self.dir.flipped();
                 }
             }
             RideAction::Teleport { segment, at_m } => {
@@ -346,6 +356,7 @@ impl Engine {
                     self.seg = segment;
                     self.at_m = at_m.clamp(0.0, seg.length_m());
                     self.chosen = None;
+                    self.ring_exit = None;
                 }
             }
         }
@@ -364,7 +375,10 @@ impl Engine {
         if view.locked {
             return;
         }
-        if let Some(idx) = route.preselect(self.seg, &view.exits) {
+        let Some(next) = self.decision() else {
+            return;
+        };
+        if let Some(idx) = route.preselect(next.segment, &view.exits) {
             self.chosen = Some(idx);
         }
     }
@@ -399,42 +413,163 @@ impl Engine {
         }
     }
 
-    /// Crossing a node: take the chosen exit, or the default continuation —
-    /// which at a dead end is the U-turn, so dead ends turn round on their
-    /// own (build plan §8).
+    /// Crossing nodes: take the chosen exit at a decision, the only way on
+    /// elsewhere. At a dead end the default is the U-turn, so dead ends turn
+    /// round on their own (build plan §8). Loops so a long step (20× time
+    /// scale) can cross several short segments without losing distance.
     fn arrive_if_needed(&mut self) {
-        let Some(seg) = self.area.graph.segment(self.seg) else {
-            return;
-        };
-        let len = seg.length_m();
-        let (reached, overshoot) = match self.dir {
-            Dir::Forward => (self.at_m >= len, self.at_m - len),
-            Dir::Reverse => (self.at_m <= 0.0, -self.at_m),
-        };
-        if !reached {
-            return;
+        for _ in 0..64 {
+            let Some(seg) = self.area.graph.segment(self.seg) else {
+                return;
+            };
+            let len = seg.length_m();
+            let on_ring = seg.tags.roundabout;
+            let (reached, overshoot) = match self.dir {
+                Dir::Forward => (self.at_m >= len, self.at_m - len),
+                Dir::Reverse => (self.at_m <= 0.0, -self.at_m),
+            };
+            if !reached {
+                return;
+            }
+            let ranked = nav::exits(&self.area.graph, self.seg, self.dir, self.at_m);
+            if ranked.is_empty() {
+                // A one-way road that stops (usually at the edge of the map):
+                // turn round rather than strand the rider.
+                self.dir = self.dir.flipped();
+                self.at_m = self.at_m.clamp(0.0, len);
+                self.chosen = None;
+                return;
+            }
+            let (segment, dir) = if on_ring {
+                self.ring_step(&ranked)
+            } else if let Some(ring) = nav::roundabout_exits(&self.area.graph, self.seg, self.dir) {
+                self.ring_enter(&ranked, &ring)
+            } else if nav::is_decision(&ranked) {
+                let idx = self.chosen.take().unwrap_or(0).min(ranked.len() - 1);
+                (ranked[idx].segment, ranked[idx].dir)
+            } else {
+                // Pass-through: any pending choice is for a node further on.
+                (ranked[0].segment, ranked[0].dir)
+            };
+            self.seg = segment;
+            self.dir = dir;
+            let new_len = self
+                .area
+                .graph
+                .segment(segment)
+                .map(|s| s.length_m())
+                .unwrap_or(0.0);
+            self.at_m = match dir {
+                Dir::Forward => overshoot,
+                Dir::Reverse => new_len - overshoot,
+            };
         }
-        let ranked = nav::exits(&self.area.graph, self.seg, self.dir, self.at_m);
-        if ranked.is_empty() {
-            // Isolated segment: hold at the node.
-            self.at_m = len.min(self.at_m.max(0.0));
-            return;
-        }
-        let idx = self.chosen.unwrap_or(0).min(ranked.len() - 1);
-        let exit = &ranked[idx];
-        self.seg = exit.segment;
-        self.dir = exit.dir;
-        self.chosen = None;
-        let new_len = self
+        let len = self
             .area
             .graph
-            .segment(exit.segment)
+            .segment(self.seg)
             .map(|s| s.length_m())
             .unwrap_or(0.0);
-        self.at_m = match exit.dir {
-            Dir::Forward => overshoot.min(new_len),
-            Dir::Reverse => (new_len - overshoot).max(0.0),
+        self.at_m = self.at_m.clamp(0.0, len);
+    }
+
+    /// Fix the roundabout exit on entry and return the first ring segment.
+    fn ring_enter(&mut self, ranked: &[Exit], ring: &[Exit]) -> (SegmentId, Dir) {
+        let idx = self
+            .chosen
+            .take()
+            .unwrap_or_else(|| nav::roundabout_default(&self.area.graph, self.seg, ring))
+            .min(ring.len() - 1);
+        self.ring_exit = Some((ring[idx].segment, ring[idx].dir));
+        let first = ranked
+            .iter()
+            .find(|e| {
+                !e.uturn
+                    && self
+                        .area
+                        .graph
+                        .segment(e.segment)
+                        .is_some_and(|s| s.tags.roundabout)
+            })
+            .unwrap_or(&ranked[0]);
+        (first.segment, first.dir)
+    }
+
+    /// At a ring node: leave by the fixed exit if it is here, else carry on.
+    fn ring_step(&mut self, ranked: &[Exit]) -> (SegmentId, Dir) {
+        if let Some(found) = ranked
+            .iter()
+            .find(|e| Some((e.segment, e.dir)) == self.ring_exit)
+        {
+            self.ring_exit = None;
+            return (found.segment, found.dir);
+        }
+        let is_ring = |e: &&Exit| {
+            self.area
+                .graph
+                .segment(e.segment)
+                .is_some_and(|s| s.tags.roundabout)
         };
+        // Started or teleported onto the ring: take the first way off.
+        let next = if self.ring_exit.is_none() {
+            ranked.iter().find(|e| !e.uturn && !is_ring(e))
+        } else {
+            None
+        };
+        let next = next
+            .or_else(|| ranked.iter().find(|e| !e.uturn && is_ring(e)))
+            .unwrap_or(&ranked[0]);
+        (next.segment, next.dir)
+    }
+
+    /// Elevation ahead along the path the rider will take if nothing changes:
+    /// `[distance_m, elevation_m]` every `step_m` out to `horizon_m`.
+    pub fn profile_ahead(&self, horizon_m: f64, step_m: f64) -> Vec<[f64; 2]> {
+        let mut out = Vec::new();
+        let (mut seg, mut dir, mut at) = (self.seg, self.dir, self.at_m);
+        let mut chosen = self.chosen;
+        let mut d = 0.0;
+        let step_m = step_m.max(1.0);
+        while d <= horizon_m {
+            let Some(elev) = self.area.elev_at(seg, at) else {
+                break;
+            };
+            out.push([d, elev]);
+            d += step_m;
+            let mut move_m = step_m;
+            for _ in 0..64 {
+                let left = nav::distance_to_node(&self.area.graph, seg, dir, at);
+                if move_m <= left {
+                    break;
+                }
+                move_m -= left;
+                let ranked = nav::exits(&self.area.graph, seg, dir, at);
+                if ranked.is_empty() {
+                    return out;
+                }
+                let idx = if nav::is_decision(&ranked) {
+                    chosen.take().unwrap_or(0).min(ranked.len() - 1)
+                } else {
+                    0
+                };
+                seg = ranked[idx].segment;
+                dir = ranked[idx].dir;
+                at = match dir {
+                    Dir::Forward => 0.0,
+                    Dir::Reverse => self
+                        .area
+                        .graph
+                        .segment(seg)
+                        .map(|s| s.length_m())
+                        .unwrap_or(0.0),
+                };
+            }
+            match dir {
+                Dir::Forward => at += move_m,
+                Dir::Reverse => at -= move_m,
+            }
+        }
+        out
     }
 
     fn update_feel(&mut self, dt: f64) {
@@ -468,23 +603,40 @@ impl Engine {
         nav::distance_to_node(&self.area.graph, self.seg, self.dir, self.at_m)
     }
 
-    fn junction_view(&self) -> Option<JunctionView> {
-        let d = self.distance_to_node();
-        if d > LOOKAHEAD_M {
+    fn decision(&self) -> Option<nav::Decision> {
+        // On a roundabout the exit is already fixed: nothing to choose.
+        if self.area.graph.segment(self.seg)?.tags.roundabout {
             return None;
         }
-        let seg = self.area.graph.segment(self.seg)?;
-        let node = match self.dir {
+        nav::next_decision(&self.area.graph, self.seg, self.dir, self.at_m, LOOKAHEAD_M)
+    }
+
+    fn junction_view(&self) -> Option<JunctionView> {
+        let next = self.decision()?;
+        let seg = self.area.graph.segment(next.segment)?;
+        let node = match next.dir {
             Dir::Forward => seg.to,
             Dir::Reverse => seg.from,
         };
-        let exits = nav::exits(&self.area.graph, self.seg, self.dir, self.at_m);
+        let ranked = nav::exits(&self.area.graph, next.segment, next.dir, 0.0);
+        let dead_end = ranked.iter().all(|e| e.uturn);
+        let (exits, roundabout, default_exit) =
+            match nav::roundabout_exits(&self.area.graph, next.segment, next.dir) {
+                Some(ring) => {
+                    let def = nav::roundabout_default(&self.area.graph, next.segment, &ring);
+                    (ring, true, def)
+                }
+                None => (ranked, false, 0),
+            };
         Some(JunctionView {
             node,
             exits,
             chosen: self.chosen,
-            locked: nav::is_locked(d),
-            distance_m: d,
+            locked: nav::is_locked(next.distance_m),
+            distance_m: next.distance_m,
+            roundabout,
+            default_exit,
+            dead_end,
         })
     }
 
@@ -832,5 +984,122 @@ mod tests {
         assert!((-10.0..=10.0).contains(&d.sent_grade_pct));
         assert!(d.forces.net().is_finite());
         assert!(d.at_m >= 0.0);
+    }
+
+    fn ride_until(e: &mut Engine, mut done: impl FnMut(&Snapshot, &Engine) -> bool) -> Snapshot {
+        for _ in 0..20_000 {
+            let snap = e.step(0.05, 200.0, RideAction::Camera);
+            if done(&snap, e) {
+                return snap;
+            }
+        }
+        panic!("never got there");
+    }
+
+    /// 40 m, a pass-through node, 40 m, then a fork.
+    fn split_road() -> AreaPack {
+        area(
+            vec![
+                [0.0, 0.0],
+                [40.0, 0.0],
+                [80.0, 0.0],
+                [80.0, 90.0],
+                [180.0, 0.0],
+            ],
+            vec![
+                (0, 1, vec![[0.0, 0.0], [40.0, 0.0]], named("Long Rd")),
+                (1, 2, vec![[40.0, 0.0], [80.0, 0.0]], named("Long Rd")),
+                (2, 3, vec![[80.0, 0.0], [80.0, 90.0]], named("North")),
+                (2, 4, vec![[80.0, 0.0], [180.0, 0.0]], named("Long Rd")),
+            ],
+            |_| 0.0,
+        )
+    }
+
+    #[test]
+    fn junction_is_seen_and_chosen_across_pass_through_nodes() {
+        let mut e = engine(split_road(), 0, 5.0);
+        let j = e.step(0.05, 0.0, RideAction::Camera).junction.unwrap();
+        assert_eq!(j.node, 2);
+        assert!((j.distance_m - 75.0).abs() < 1e-6);
+        let north = j.exits.iter().position(|x| x.segment == 2).unwrap();
+        e.press(RideAction::SelectExit(north as i32));
+        ride_until(&mut e, |_, e| e.debug().segment >= 2);
+        assert_eq!(e.debug().segment, 2);
+    }
+
+    #[test]
+    fn long_time_steps_cross_several_nodes_without_losing_distance() {
+        let mut e = engine(split_road(), 0, 0.0);
+        e.v = 30.0;
+        let snap = e.step(6.0, 200.0, RideAction::Camera);
+        // 80 m of Long Rd, the rest on the continuation.
+        assert_eq!(e.debug().segment, 3);
+        assert!((e.debug().at_m - (snap.distance - 80.0)).abs() < 1e-6);
+    }
+
+    #[test]
+    fn profile_ahead_follows_the_chosen_exit() {
+        let mut e = engine(split_road(), 0, 0.0);
+        let straight = e.profile_ahead(150.0, 10.0);
+        assert_eq!(straight.len(), 16);
+        let j = e.step(0.05, 0.0, RideAction::Camera).junction.unwrap();
+        let north = j.exits.iter().position(|x| x.segment == 2).unwrap();
+        e.press(RideAction::SelectExit(north as i32));
+        assert_eq!(e.profile_ahead(150.0, 10.0).len(), 16);
+    }
+
+    /// West arm into a four-arm one-way ring travelled clockwise.
+    fn ring() -> AreaPack {
+        let ring_tags = || SegmentTags {
+            one_way: true,
+            roundabout: true,
+            ..Default::default()
+        };
+        let (w, n, ea, s) = ([-20.0, 0.0], [0.0, 20.0], [20.0, 0.0], [0.0, -20.0]);
+        let arm = |a: [f64; 2], b: [f64; 2]| vec![a, b];
+        area(
+            vec![
+                w,
+                n,
+                ea,
+                s,
+                [-220.0, 0.0],
+                [0.0, 220.0],
+                [220.0, 0.0],
+                [0.0, -220.0],
+            ],
+            vec![
+                (4, 0, arm([-220.0, 0.0], w), named("West Rd")),
+                (0, 1, arm(w, n), ring_tags()),
+                (1, 2, arm(n, ea), ring_tags()),
+                (2, 3, arm(ea, s), ring_tags()),
+                (3, 0, arm(s, w), ring_tags()),
+                (1, 5, arm(n, [0.0, 220.0]), named("North Rd")),
+                (2, 6, arm(ea, [220.0, 0.0]), named("East Rd")),
+                (3, 7, arm(s, [0.0, -220.0]), named("South Rd")),
+            ],
+            |_| 0.0,
+        )
+    }
+
+    #[test]
+    fn roundabout_lists_exits_in_order_and_rides_to_the_chosen_one() {
+        let mut e = engine(ring(), 0, 100.0);
+        let j = e.step(0.05, 0.0, RideAction::Camera).junction.unwrap();
+        assert!(j.roundabout);
+        let names: Vec<_> = j.exits.iter().map(|x| x.name.clone().unwrap()).collect();
+        assert_eq!(names, ["North Rd", "East Rd", "South Rd", "West Rd"]);
+        assert_eq!(j.default_exit, 1, "straight over is the default");
+        e.press(RideAction::SelectExit(2));
+        ride_until(&mut e, |_, e| e.debug().segment >= 5);
+        assert_eq!(e.debug().segment, 7);
+    }
+
+    #[test]
+    fn roundabout_default_goes_straight_over() {
+        let mut e = engine(ring(), 0, 100.0);
+        ride_until(&mut e, |_, e| e.debug().segment >= 5);
+        assert_eq!(e.debug().segment, 6);
     }
 }
