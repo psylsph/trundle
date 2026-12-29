@@ -1432,6 +1432,18 @@ mod tests {
         )
     }
 
+    fn area_of_a_road_with_a_stub() -> AreaPack {
+        area(
+            vec![[0.0, 0.0], [200.0, 0.0], [200.0, 20.0], [600.0, 0.0]],
+            vec![
+                (0, 1, vec![[0.0, 0.0], [200.0, 0.0]], named("Main")),
+                (1, 2, vec![[200.0, 0.0], [200.0, 20.0]], named("Drive")),
+                (1, 3, vec![[200.0, 0.0], [600.0, 0.0]], named("Main")),
+            ],
+            |_| 0.0,
+        )
+    }
+
     fn names(view: &JunctionView) -> Vec<&str> {
         view.exits
             .iter()
@@ -1511,6 +1523,18 @@ mod tests {
         let taken = ride_home(&mut e);
         assert_eq!(taken.last(), Some(&(0, Dir::Reverse)));
         assert!((e.at_m - 50.0).abs() < 15.0, "{}", e.at_m);
+
+        // A stub is no better a place to turn than the road itself.
+        let mut area = area_of_a_road_with_a_stub();
+        area.home = Some(crate::area::Home {
+            position: [50.0, 0.0],
+            segment: 0,
+            at_m: 50.0,
+        });
+        let mut e = engine(area, 0, 150.0);
+        e.press(RideAction::GoHome);
+        let taken = ride_home(&mut e);
+        assert_eq!(taken, [(0, Dir::Forward), (0, Dir::Reverse)]);
 
         // A roundabout is quicker than turning in the road.
         let mut area = ring();

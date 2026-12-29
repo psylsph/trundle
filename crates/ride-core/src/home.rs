@@ -5,7 +5,8 @@ use crate::gpx::Matched;
 use crate::graph::{Dir, Graph, SegmentId};
 use crate::path::{From, cheapest};
 
-/// Turning round on the spot is worth it only to save this much.
+/// Turning round is worth it only to save this much. The same goes for a dead
+/// end, or every side road's stub would be a free place to turn.
 const TURN_M: f64 = 250.0;
 
 /// The shortest way from `here` to `home_at` along `home`, as a route to
@@ -32,7 +33,7 @@ pub fn way_home(
             cost: TURN_M,
         });
     }
-    let mut legs = cheapest(graph, &starts, (home, home_at), |_| 1.0)?;
+    let mut legs = cheapest(graph, &starts, (home, home_at), TURN_M, |_| 1.0)?;
     let mut turns = Vec::new();
     if legs[0] != start {
         legs.insert(0, start);

@@ -22,6 +22,8 @@ const CLOSE: f64 = 0.04;
 const OFFER: f64 = 0.15;
 /// How far from the circle to look for a road, at least.
 const NEAR_M: f64 = 600.0;
+/// How much longer a way may be to save turning round in a dead end.
+const TURN_M: f64 = 2000.0;
 /// How much longer a road ridden already may as well be.
 const AGAIN: f64 = 4.0;
 /// Rounds that share this much of their roads are the same round.
@@ -176,7 +178,7 @@ impl Finder<'_> {
         let mut used = HashSet::new();
         let mut legs = Vec::new();
         for goal in goals {
-            let part = cheapest(self.graph, &starts, goal, |id| {
+            let part = cheapest(self.graph, &starts, goal, TURN_M, |id| {
                 let road = self.graph.segment(id);
                 let each = dislike(road.and_then(|s| s.tags.highway.as_deref()));
                 each * if used.contains(&id) { AGAIN } else { 1.0 }

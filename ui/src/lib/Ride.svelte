@@ -351,6 +351,9 @@
   .banner.good {
     background: var(--sign-green);
   }
+  .banner.good button {
+    border-color: #fff;
+  }
   .ways {
     position: absolute;
     right: 0.6rem;

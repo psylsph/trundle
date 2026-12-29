@@ -23,11 +23,12 @@ fn whole(cost: f64) -> u64 {
 /// The cheapest way from any of `starts` to `goal`, a road and a place along
 /// it. A metre costs what `per_metre` says of its road, never less than
 /// nothing. One-way roads are respected and nobody turns round, except at a
-/// dead end. The first leg is the start's, the last the goal's.
+/// dead end, for `turn`. The first leg is the start's, the last the goal's.
 pub fn cheapest(
     graph: &Graph,
     starts: &[From],
     goal: (SegmentId, f64),
+    turn: f64,
     per_metre: impl Fn(SegmentId) -> f64,
 ) -> Option<Vec<Leg>> {
     let left = |leg: Leg, at_m: f64| nav::distance_to_node(graph, leg.0, leg.1, at_m);
@@ -65,6 +66,7 @@ pub fn cheapest(
         }
         let exits = nav::exits(graph, segment, dir, 0.0);
         let dead_end = exits.iter().all(|e| e.uturn);
+        let cost = cost + if dead_end { whole(turn) } else { 0 };
         for e in exits.iter().filter(|e| dead_end || !e.uturn) {
             let next = (e.segment, e.dir);
             let length = graph.segment(e.segment)?.length_m();
