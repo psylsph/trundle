@@ -13,7 +13,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use crate::graph::{Dir, Graph, SegmentId};
+use crate::graph::{Dir, Graph, NodeId, Segment, SegmentId};
 
 #[derive(Debug, Error)]
 pub enum AreaError {
@@ -148,6 +148,62 @@ impl AreaPack {
         let e0 = self.elev_at(segment, a).unwrap_or(0.0);
         let e1 = self.elev_at(segment, b).unwrap_or(0.0);
         (e1 - e0) / span * 100.0
+    }
+
+    /// Cut a road in two at `at_m` along its point order, with a junction
+    /// between. The first part keeps the id. `None` if there is no such place.
+    pub fn split(&mut self, segment: SegmentId, at_m: f64) -> Option<NodeId> {
+        let height = self.elev_at(segment, at_m)?;
+        let road = self.graph.segment(segment)?;
+        let cum = cumulative(&road.points);
+        if at_m <= 0.0 || at_m >= *cum.last()? {
+            return None;
+        }
+        let place = road.point_at(at_m).0;
+        // The first point past the cut, and the first at or past it.
+        let after = cum.partition_point(|&c| c <= at_m);
+        let until = cum.partition_point(|&c| c < at_m);
+        let id = self.graph.segment_count() as SegmentId;
+        let node = self.graph.add_node(place);
+
+        let mut rest = self.graph.segment(segment)?.clone();
+        rest.id = id;
+        rest.from = node;
+        rest.points.splice(..after, [place]);
+        let road = self.graph.segment_mut(segment)?;
+        road.to = node;
+        road.points.truncate(until);
+        road.points.push(place);
+        self.graph.add_segment(rest);
+        self.graph.finish();
+
+        let profile = self.profiles.get_mut(segment as usize)?;
+        let mut rest = profile.clone();
+        let grade = profile.grade_pct[after - 1];
+        rest.elev_m.splice(..after, [height]);
+        rest.grade_pct.splice(..after, [grade]);
+        profile.elev_m.truncate(until);
+        profile.elev_m.push(height);
+        profile.grade_pct.truncate(until);
+        profile.grade_pct.push(grade);
+        self.profiles.push(rest);
+
+        if let Some(home) = &mut self.home
+            && home.segment == segment
+            && home.at_m > at_m
+        {
+            home.segment = id;
+            home.at_m -= at_m;
+        }
+        Some(node)
+    }
+
+    /// Add a road between junctions already there; its id must be the next one.
+    pub fn add_road(&mut self, road: Segment, profile: SegmentProfile) -> SegmentId {
+        let id = self.graph.add_segment(road);
+        self.profiles.push(profile);
+        self.graph.finish();
+        id
     }
 
     pub fn save(&self, path: &Path) -> Result<(), AreaError> {

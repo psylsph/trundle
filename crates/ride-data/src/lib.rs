@@ -46,6 +46,7 @@ pub mod loader;
 pub mod openmap;
 pub mod overlays;
 pub mod overpass;
+pub mod paths;
 pub mod scene;
 pub mod source;
 pub mod store;

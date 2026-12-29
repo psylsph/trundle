@@ -232,7 +232,7 @@ fn slice_polyline(pts: &[[f64; 2]], cum: &[f64], d0: f64, d1: f64) -> Vec<[f64; 
 
 /// Resample a polyline so consecutive points are about `step` metres apart,
 /// keeping the first and last point exactly (§5.3 step 6).
-fn resample(pts: &[[f64; 2]], step: f64) -> Vec<[f64; 2]> {
+pub(crate) fn resample(pts: &[[f64; 2]], step: f64) -> Vec<[f64; 2]> {
     if pts.len() < 2 {
         return pts.to_vec();
     }
@@ -1155,7 +1155,7 @@ fn equalise_junctions(graph: &Graph, seg_elev: &mut [Vec<f64>]) {
 /// point (§5.4 step 7). Values above [`MAX_GRADE_PCT`] are clamped and flagged.
 /// The final entry repeats the one before it, per the [`SegmentProfile`
 /// contract](ride_core::area::SegmentProfile).
-fn grade_profile(seg: &Segment, elev: &[f64]) -> Vec<f64> {
+pub(crate) fn grade_profile(seg: &Segment, elev: &[f64]) -> Vec<f64> {
     let pts = &seg.points;
     let n = pts.len();
     if n < 2 || elev.len() != n {

@@ -39,7 +39,8 @@ pub fn parse(xml: &str) -> Result<Vec<[f64; 2]>, String> {
 }
 
 const SAMPLE_M: f64 = 15.0;
-const NEAR_M: f64 = 30.0;
+/// A track this close to a road is on it.
+pub const NEAR_M: f64 = 30.0;
 const TURN_COST: f64 = 4.0;
 
 /// A track fitted to the roads.
@@ -116,7 +117,7 @@ fn drive(graph: &Graph, from: (Leg, f64), to: (Leg, f64), limit: f64) -> Option<
 }
 
 /// Points every `SAMPLE_M` along the track.
-fn resample(track: &[[f64; 2]]) -> Vec<[f64; 2]> {
+pub fn resample(track: &[[f64; 2]]) -> Vec<[f64; 2]> {
     let mut out = vec![track[0]];
     let mut since = 0.0;
     for w in track.windows(2) {
@@ -255,6 +256,33 @@ impl Matched {
             None => length(graph, leg),
         };
         (from, to.max(from))
+    }
+
+    /// This way and then `next`, which starts where this ends: on the same
+    /// road, though perhaps facing the other way.
+    pub fn then(mut self, next: &Self) -> Self {
+        let last = self.legs.len() - 1;
+        let skip = if self.legs[last] == next.legs[0] {
+            1
+        } else {
+            self.turns.push((last, next.start_at_m));
+            0
+        };
+        let before = self.legs.len() - skip;
+        self.legs.extend(&next.legs[skip..]);
+        self.turns
+            .extend(next.turns.iter().map(|&(i, at_m)| (i + before, at_m)));
+        self.end_at_m = next.end_at_m;
+        self.matched = next.matched;
+        self
+    }
+
+    /// Metres from end to end.
+    pub fn length_m(&self, graph: &Graph) -> f64 {
+        (0..self.legs.len())
+            .map(|i| self.span(graph, i))
+            .map(|(from, to)| to - from)
+            .sum()
     }
 
     /// Every rise along the way added up, metres.

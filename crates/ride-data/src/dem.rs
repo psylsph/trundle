@@ -24,6 +24,7 @@ use image::{ImageBuffer, ImageEncoder, codecs::png::PngEncoder};
 use crate::cache::AreaCache;
 use crate::coords::{bng_to_wgs84, wgs84_to_bng};
 use crate::dtm::DtmGrid;
+use crate::graphbuild::ElevationSource;
 use crate::source::DataError;
 use crate::tiles::Bbox;
 
@@ -167,6 +168,12 @@ fn nearest_edge(rasters: &[(PathBuf, Bbox)], e: f64, n: f64) -> Option<(usize, [
 pub struct Ground {
     rasters: Vec<(PathBuf, Bbox)>,
     grids: Vec<Option<Option<DtmGrid>>>,
+}
+
+impl ElevationSource for Ground {
+    fn sample(&mut self, e: f64, n: f64) -> Option<f64> {
+        self.at(e, n)
+    }
 }
 
 impl Ground {
