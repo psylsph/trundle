@@ -24,6 +24,7 @@ use ride_core::engine::{DebugInfo, Engine, RideAction, RideConfig, SkipTo, Snaps
 use ride_core::generate::Wish;
 use ride_core::gpx::{Matched, Route};
 use ride_core::graph::Dir;
+use ride_core::surface::Surface;
 use ride_data::cache::{AreaCache, CachedSource};
 use ride_data::coords::{bng_to_wgs84, wgs84_to_bng};
 use ride_data::geocode::{Geocoder, Place};
@@ -347,12 +348,14 @@ impl Session {
             .is_some_and(|task| !task.inner().is_finished())
     }
 
-    /// Near the edge of the map, start fetching what lies beyond.
+    /// Near the edge of the map, start fetching what lies beyond. A map from
+    /// an older version is built again the same way.
     fn grow_if_near_edge(&mut self, state: &AppState, [e, n]: [f64; 2]) {
         if self.map_loading() || Instant::now() < self.grow_after {
             return;
         }
-        let Some(wanted) = self.coverage.as_ref().and_then(|c| c.grown(e, n)) else {
+        let had = self.coverage.as_ref();
+        let Some(wanted) = had.and_then(|c| c.grown(e, n).or_else(|| c.outdated())) else {
             return;
         };
         let line = self.route.as_ref().map(|r| r.0.clone());
@@ -373,17 +376,20 @@ impl Session {
     }
 }
 
-/// Fetch the ground missing from `wanted`, rebuild the map with it, and lay
-/// that under the ride in progress. Ending the ride cancels this.
-async fn grow_map(state: &AppState, wanted: Coverage, line: Option<Line>) -> Result<(), String> {
-    let _one_at_a_time = state.preparing.lock().await;
+/// The map of `wanted`, downloading only what is not kept already, and `line`
+/// laid on it.
+async fn rebuild(
+    state: &AppState,
+    wanted: Coverage,
+    line: Option<Line>,
+) -> Result<(AreaPack, Coverage, Option<Laid>), String> {
     let cache = AreaCache::open(state.data_dir.join("areas")).map_err(|e| e.to_string())?;
     let source = CachedSource::new(LiveSource::new().map_err(|e| e.to_string())?, cache);
     let fetched = loader::fetch(&source, wanted, false, |_| {})
         .await
         .map_err(|e| e.to_string())?;
     let home = state.store.setup().map_err(|e| e.to_string())?;
-    let (area, coverage, laid) = tauri::async_runtime::spawn_blocking(move || {
+    tauri::async_runtime::spawn_blocking(move || {
         let (mut area, coverage) =
             loader::build(fetched, &Default::default()).map_err(|e| e.to_string())?;
         if let Some(Setup { home: h, .. }) = home {
@@ -391,11 +397,35 @@ async fn grow_map(state: &AppState, wanted: Coverage, line: Option<Line>) -> Res
                 .map_err(|e| e.to_string())?;
         }
         let laid = line.map(|line| line.lay(&area)).transpose()?;
-        Ok::<_, String>((area, coverage, laid))
+        Ok((area, coverage, laid))
     })
     .await
-    .map_err(|e| e.to_string())??;
+    .map_err(|e| e.to_string())?
+}
 
+/// Build the saved map again if an older version made it.
+async fn update_saved_map(state: &AppState) -> Result<(), String> {
+    let _one_at_a_time = state.preparing.lock().await;
+    let Ok((_, coverage)) = loader::load(&state.area_dir()) else {
+        return Ok(()); // no map yet
+    };
+    let Some(wanted) = coverage.outdated() else {
+        return Ok(());
+    };
+    let (area, coverage, _) = rebuild(state, wanted, None).await?;
+    // A ride begun meanwhile has the old map, and changes it itself.
+    let session = state.session.lock().await;
+    if session.is_none() {
+        loader::save(&state.area_dir(), &area, &coverage).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+/// Fetch the ground missing from `wanted`, rebuild the map with it, and lay
+/// that under the ride in progress. Ending the ride cancels this.
+async fn grow_map(state: &AppState, wanted: Coverage, line: Option<Line>) -> Result<(), String> {
+    let _one_at_a_time = state.preparing.lock().await;
+    let (area, coverage, laid) = rebuild(state, wanted, line).await?;
     // A turn already picked is a place in the old map: let it be taken first.
     let mut session = loop {
         let guard = state.session.lock().await;
@@ -1050,7 +1080,7 @@ async fn prepare_area(
     let _one_at_a_time = state
         .preparing
         .try_lock()
-        .map_err(|_| "already downloading an area")?;
+        .map_err(|_| "still working on the map: try again in a moment")?;
     let (e, n) = wgs84_to_bng(place.lat, place.lon).map_err(|e| e.to_string())?;
     // Before the download, which can fail or be cut short.
     state.store.save_draft(&place).map_err(|e| e.to_string())?;
@@ -1160,7 +1190,7 @@ fn drop_old_overlays(dir: &Path, coverage: &Coverage) {
     let before = std::fs::read(dir.join("coverage.json"))
         .ok()
         .and_then(|b| serde_json::from_slice::<Coverage>(&b).ok());
-    if before.as_ref() != Some(coverage) {
+    if before.is_none_or(|b| b.blocks != coverage.blocks) {
         let _ = std::fs::remove_file(dir.join("overlays_v2"));
         let _ = std::fs::remove_file(dir.join("buildings.geojson"));
     }
@@ -1559,6 +1589,7 @@ fn geojson_of(area: &AreaPack) -> serde_json::Value {
                     "id": seg.id,
                     "name": seg.tags.name.as_deref().unwrap_or("unnamed"),
                     "class": seg.tags.highway.as_deref().unwrap_or("road"),
+                    "rough": !Surface::of(&seg.tags).is_paved(),
                 },
                 "geometry": { "type": "LineString", "coordinates": coords },
             })
@@ -1773,6 +1804,13 @@ pub fn run() {
                 .allow_directory(data_dir.join("dem"), true)?;
             let state = AppState::new(data_dir, export_dir)?;
             tauri::async_runtime::spawn(run_loop(state.clone()));
+            let updating = state.clone();
+            tauri::async_runtime::spawn(async move {
+                // Offline with something missing: the old map still works.
+                if let Err(e) = update_saved_map(&updating).await {
+                    eprintln!("map not updated: {e}");
+                }
+            });
             app.manage(state);
             Ok(())
         })

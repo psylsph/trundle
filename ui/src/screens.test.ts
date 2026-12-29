@@ -290,9 +290,15 @@ describe('routes', () => {
     await fireEvent.input(km, { target: { value: '30' } })
     await fireEvent.change(screen.getByTestId('terrain'), { target: { value: 'hilly' } })
     await fireEvent.change(screen.getByTestId('shape'), { target: { value: 'oneWay' } })
+    await fireEvent.click(screen.getByTestId('off-road'))
     await fireEvent.click(screen.getByText('Generate Route'))
     await screen.findByText('30 km hilly North 2')
-    expect(wishes[1]).toMatchObject({ metres: 30_000, terrain: 'hilly', shape: 'oneWay' })
+    expect(wishes[1]).toMatchObject({
+      metres: 30_000,
+      terrain: 'hilly',
+      shape: 'oneWay',
+      offRoad: true,
+    })
     expect(wishes[1].seed).not.toBe(wishes[0].seed)
     expect(labels(screen.container).filter((l) => lowerCased(l).length)).toEqual([])
 

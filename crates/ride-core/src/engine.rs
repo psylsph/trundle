@@ -16,6 +16,7 @@ use crate::graph::{Dir, NodeId, SegmentId};
 use crate::home;
 use crate::nav::{self, Exit, LOCK_M, LOOKAHEAD_M};
 use crate::physics;
+use crate::surface::Surface;
 
 /// `gradient_ahead` looks this far ahead, metres (§4.1 Snapshot).
 pub const GRADIENT_AHEAD_M: f64 = 20.0;
@@ -137,6 +138,7 @@ pub struct PlaceAhead {
     pub heading: f64,
     /// Signed along travel direction, %.
     pub grade_pct: f64,
+    pub surface: Surface,
 }
 
 /// One frame for the UI (§4.1).
@@ -436,7 +438,7 @@ impl Engine {
             sent_grade_pct: self.trainer.resistance_pct,
             override_grade_pct: self.override_grade_pct,
             forces: physics::forces(
-                &self.cfg.rider,
+                &self.cfg.rider.on(self.surface_of(self.seg)),
                 self.v,
                 grade_pct / 100.0,
                 self.power,
@@ -611,7 +613,7 @@ impl Engine {
             0.0
         };
         self.v = physics::step(
-            &self.cfg.rider,
+            &self.cfg.rider.on(self.surface_of(self.seg)),
             self.v,
             dt,
             grade_pct / 100.0,
@@ -777,7 +779,13 @@ impl Engine {
                 Dir::Reverse => h + std::f64::consts::PI,
             },
             grade_pct: self.area.grade_pct_along(at.segment, at.dir, at.at_m),
+            surface: self.surface_of(at.segment),
         })
+    }
+
+    fn surface_of(&self, segment: SegmentId) -> Surface {
+        let road = self.area.graph.segment(segment);
+        road.map_or(Surface::Paved, |s| Surface::of(&s.tags))
     }
 
     /// Points every `step_m` along the path the rider will take if nothing

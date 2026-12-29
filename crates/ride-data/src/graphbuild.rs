@@ -348,12 +348,27 @@ fn canonical_positions(positions: &[[f64; 2]], clusters: &[usize]) -> BTreeMap<u
         .collect()
 }
 
+/// What a track is made of, going by its grade where the map does not say.
+fn surface(tags: &BTreeMap<String, String>) -> Option<String> {
+    let graded = || {
+        Some(match tags.get("tracktype")?.as_str() {
+            "grade1" => "paved",
+            "grade2" => "gravel",
+            "grade3" => "unpaved",
+            "grade4" | "grade5" => "ground",
+            _ => return None,
+        })
+    };
+    let said = tags.get("surface").map(String::as_str);
+    said.or_else(graded).map(Into::into)
+}
+
 /// Segment tags carried from the parent way (§5.3 step 2).
 fn segment_tags(w: &Way) -> SegmentTags {
     SegmentTags {
         name: w.tags.get("name").cloned(),
         highway: w.tags.get("highway").cloned(),
-        surface: w.tags.get("surface").cloned(),
+        surface: surface(&w.tags),
         one_way: w.one_way,
         bridge: w.bridge,
         tunnel: w.tunnel,

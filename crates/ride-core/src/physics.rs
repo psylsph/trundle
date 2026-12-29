@@ -16,6 +16,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::surface::Surface;
+
 /// Standard gravity, m/s².
 pub const G: f64 = 9.80665;
 
@@ -54,6 +56,16 @@ impl Default for RiderParams {
             wheel_inertia_kg: 1.5,
             descent_limit_mps: Some(70.0 / 3.6),
             brake_force_n: 300.0,
+        }
+    }
+}
+
+impl RiderParams {
+    /// The same rider on this ground.
+    pub fn on(self, surface: Surface) -> Self {
+        Self {
+            crr: self.crr + surface.extra_crr(),
+            ..self
         }
     }
 }

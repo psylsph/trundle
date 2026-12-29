@@ -9,6 +9,7 @@ use crate::engine::{Engine, Snapshot};
 use crate::gpx::{Matched, Route};
 use crate::graph::Graph;
 use crate::physics;
+use crate::surface::Surface;
 
 /// One other rider, as the screens draw them.
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -256,13 +257,13 @@ impl Friends {
                 continue;
             };
             let ahead_m = self.friends[i].ahead_m;
-            let grade_pct = match engine.place_ahead(ahead_m.max(0.0)) {
-                Some(there) => there.grade_pct,
-                None => 0.0,
+            let (grade_pct, surface) = match engine.place_ahead(ahead_m.max(0.0)) {
+                Some(there) => (there.grade_pct, there.surface),
+                None => (0.0, Surface::Paved),
             };
             let f = &mut self.friends[i];
             f.v = physics::step(
-                &self.rider,
+                &self.rider.on(surface),
                 f.v,
                 dt,
                 grade_pct / 100.0,

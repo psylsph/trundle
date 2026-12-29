@@ -213,7 +213,8 @@ pub fn make(area: &AreaPack, wish: Wish) -> Vec<MadeRoute> {
                 Shape::OneWay => "One Way",
             };
             let way = towards(crate::compass(route.heading));
-            let name = format!("{km} km {terrain} {shape} {way}");
+            let off_road = if wish.off_road { "Off-Road " } else { "" };
+            let name = format!("{km} km {terrain} {off_road}{shape} {way}");
             MadeRoute {
                 gpx: to_gpx(&name, &preview.line),
                 name,
@@ -325,6 +326,7 @@ mod tests {
                 metres: f64::from(h) * 250.0,
                 terrain: Terrain::Rolling,
                 shape: Shape::Loop,
+                off_road: false,
                 seed: 1,
             };
             make(&area, wish)

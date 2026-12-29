@@ -72,8 +72,14 @@ function width(extra: number): unknown[] {
   return ['interpolate', ['linear'], ['zoom'], 11, at(0.2), 14, at(0.6), 17, at(1.6), 20, at(4)]
 }
 
-// Legacy form: `!in` takes a string property name, not an expression.
-const NOT_PATHS = ['!in', 'class', ...PATHS]
+// Legacy form: `!in` takes a string property name, not an expression, and
+// only goes with other legacy filters.
+const SMOOTH_ROADS = ['all', ['!in', 'class', ...PATHS], ['!=', 'rough', true]]
+const ROUGH = ['==', ['get', 'rough'], true]
+
+// Unsurfaced ways, whatever their class: a pale earth line, dashed darker on
+// the flat map. Tilted, a pattern appears to crawl.
+const ROUGH_WIDTH = ['interpolate', ['linear'], ['zoom'], 11, 0.8, 14, 2, 17, 5, 20, 11]
 
 export function roadLayers(): RoadLayerSpec[] {
   const layout = { 'line-cap': 'round', 'line-join': 'round', 'line-sort-key': RANK }
@@ -82,9 +88,8 @@ export function roadLayers(): RoadLayerSpec[] {
       id: 'roads-paths',
       type: 'line',
       source: 'graph',
-      // Footways and cycles read as thin green tracks. No dashes: a pattern
-      // appears to crawl as the map moves and turns.
-      filter: ['in', ['get', 'class'], ['literal', PATHS]],
+      // Footways and cycles read as thin green tracks.
+      filter: ['all', ['in', ['get', 'class'], ['literal', PATHS]], ['!=', ['get', 'rough'], true]],
       layout: { 'line-cap': 'round', 'line-join': 'round' },
       paint: {
         'line-color': '#4f8a55',
@@ -92,10 +97,26 @@ export function roadLayers(): RoadLayerSpec[] {
       },
     },
     {
+      id: 'roads-rough',
+      type: 'line',
+      source: 'graph',
+      filter: ROUGH,
+      layout: { 'line-cap': 'round', 'line-join': 'round' },
+      paint: { 'line-color': '#e3cfa4', 'line-width': ROUGH_WIDTH },
+    },
+    {
+      id: 'roads-rough-dashes',
+      type: 'line',
+      source: 'graph',
+      filter: ROUGH,
+      layout: { 'line-cap': 'butt', 'line-join': 'round' },
+      paint: { 'line-color': '#8a5a2b', 'line-width': ROUGH_WIDTH, 'line-dasharray': [2.5, 1.5] },
+    },
+    {
       id: 'roads-casing',
       type: 'line',
       source: 'graph',
-      filter: NOT_PATHS,
+      filter: SMOOTH_ROADS,
       layout,
       paint: { 'line-color': '#55574f', 'line-width': width(2.4) },
     },
@@ -103,7 +124,7 @@ export function roadLayers(): RoadLayerSpec[] {
       id: 'roads',
       type: 'line',
       source: 'graph',
-      filter: NOT_PATHS,
+      filter: SMOOTH_ROADS,
       layout,
       paint: { 'line-color': FILL, 'line-width': width(0) },
     },

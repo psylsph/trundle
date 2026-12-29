@@ -15,8 +15,9 @@ use serde::Deserialize;
 
 use crate::area::AreaPack;
 use crate::gpx::Matched;
-use crate::graph::{Dir, Graph, SegmentId};
+use crate::graph::{Dir, Graph, SegmentId, SegmentTags};
 use crate::path::{From, cheapest};
+use crate::surface::Surface;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -55,10 +56,14 @@ pub enum Shape {
 }
 
 #[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Wish {
     pub metres: f64,
     pub terrain: Terrain,
     pub shape: Shape,
+    /// Seek out tracks and bridleways; else keep to tarmac.
+    #[serde(default)]
+    pub off_road: bool,
     pub seed: u64,
 }
 
@@ -93,8 +98,21 @@ pub struct Generated {
     pub heading: f64,
 }
 
-/// A metre of this road, in metres of quiet lane.
-fn dislike(highway: Option<&str>) -> f64 {
+/// How much longer a lane may as well be when looking for tracks.
+const TARMAC: f64 = 2.5;
+
+/// A metre of this road, in metres of the best there is: quiet lane, or track
+/// when off road.
+fn dislike(tags: &SegmentTags, off_road: bool) -> f64 {
+    let rough = !Surface::of(tags).is_paved();
+    if rough {
+        return if off_road { 1.0 } else { 3.0 };
+    }
+    let tarmac = if off_road { TARMAC } else { 1.0 };
+    tarmac * busyness(tags.highway.as_deref())
+}
+
+fn busyness(highway: Option<&str>) -> f64 {
     match highway.map(|h| h.trim_end_matches("_link")) {
         Some("trunk") => 4.0,
         Some("primary") => 2.5,
@@ -281,7 +299,7 @@ impl Finder<'_> {
         for &goal in &goals {
             let part = cheapest(self.graph, &starts, goal, TURN_M, |id| {
                 let road = self.graph.segment(id);
-                dislike(road.and_then(|s| s.tags.highway.as_deref()))
+                road.map_or(1.0, |s| dislike(&s.tags, self.wish.off_road))
                     * self.wish.terrain.stretch(self.steep[id as usize])
                     * if used.contains(&id) { AGAIN } else { 1.0 }
             })?;
@@ -314,8 +332,8 @@ impl Finder<'_> {
             if !seen.insert(leg.0) {
                 again += road;
             }
-            let highway = self.graph.segment(leg.0)?.tags.highway.as_deref();
-            busy += road * (dislike(highway) - 1.0);
+            let tags = &self.graph.segment(leg.0)?.tags;
+            busy += road * (dislike(tags, self.wish.off_road) - 1.0);
         }
         if length <= 0.0 {
             return None;
@@ -324,7 +342,7 @@ impl Finder<'_> {
         let climb = climbing_m / (length / 1000.0);
         let badness = (length / self.wish.metres - 1.0).abs()
             + 1.5 * again / length
-            + 0.3 * busy / length
+            + if self.wish.off_road { 0.6 } else { 0.3 } * busy / length
             + 0.2 * turned as f64
             + 0.5 * self.wish.terrain.off(climb);
         let route = Generated {
@@ -336,18 +354,22 @@ impl Finder<'_> {
         Some((badness, route))
     }
 
-    /// The middle of the nearest pleasant road that goes somewhere.
+    /// The middle of the nearest pleasant road that goes somewhere: off road, a
+    /// track if there is one.
     fn road_near(&self, place: [f64; 2], within_m: f64) -> Option<(SegmentId, f64)> {
-        self.graph
-            .within(place, within_m)
-            .into_iter()
-            .filter(|&(id, ..)| {
-                let road = self.graph.segment(id);
-                self.through[id as usize]
-                    && road.is_some_and(|s| dislike(s.tags.highway.as_deref()) < 2.0)
-            })
-            .min_by(|a, b| a.2.total_cmp(&b.2).then(a.0.cmp(&b.0)))
-            .map(|(id, at, _)| (id, at))
+        let near = self.graph.within(place, within_m);
+        let nearest = |off_road| {
+            near.iter()
+                .filter(|&&(id, ..)| {
+                    let road = self.graph.segment(id);
+                    self.through[id as usize]
+                        && road.is_some_and(|s| dislike(&s.tags, off_road) < 2.0)
+                })
+                .min_by(|a, b| a.2.total_cmp(&b.2).then(a.0.cmp(&b.0)))
+                .map(|&(id, at, _)| (id, at))
+        };
+        let track = self.wish.off_road.then(|| nearest(true)).flatten();
+        track.or_else(|| nearest(false))
     }
 }
 
@@ -423,6 +445,7 @@ mod tests {
             metres,
             terrain: Terrain::Rolling,
             shape: Shape::Loop,
+            off_road: false,
             seed: 1,
         }
     }
@@ -505,6 +528,38 @@ mod tests {
         assert!(flat < 5.0, "{flat}");
         assert!((8.0..=14.0).contains(&rolling), "{rolling}");
         assert!(hilly > 15.0, "{hilly}");
+    }
+
+    #[test]
+    fn tracks_are_sought_off_road_and_avoided_on_it() {
+        let (mut area, home) = town(41);
+        // Every third street is a bridleway.
+        for id in 0..area.graph.segment_count() as u32 {
+            let s = area.graph.segment_mut(id).unwrap();
+            let [e, n] = s.points[0];
+            let level = s.points[1][1] == n;
+            let street = (if level { n } else { e } / BLOCK).round() as usize;
+            if id != home && street % 3 == 1 {
+                s.tags.highway = Some("bridleway".into());
+            }
+        }
+        let share = |area: &AreaPack, off_road| {
+            let wish = Wish {
+                off_road,
+                ..wish(15_000.0)
+            };
+            let best = generate(area, home, 100.0, wish).swap_remove(0);
+            let rough = best.way.legs.iter().filter(|l| {
+                let tags = &area.graph.segment(l.0).unwrap().tags;
+                !Surface::of(tags).is_paved()
+            });
+            rough.count() as f64 / best.way.legs.len() as f64
+        };
+        let (off, on) = (share(&area, true), share(&area, false));
+        assert!(off > 0.6, "{off}");
+        assert!(on < 0.1, "{on}");
+        // No tracks at all: roads, rather than nothing.
+        assert_eq!(share(&town(41).0, true), 0.0);
     }
 
     #[test]

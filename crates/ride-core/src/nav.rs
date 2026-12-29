@@ -8,6 +8,7 @@
 use serde::Serialize;
 
 use crate::graph::{Dir, Graph, NodeId, SegmentId};
+use crate::surface::Surface;
 
 /// Exits are shown from 150 m before the junction (build plan §8).
 pub const LOOKAHEAD_M: f64 = 150.0;
@@ -36,7 +37,8 @@ pub const OFFSET_M: f64 = 40.0;
 /// Ranked exits at the node reached by `(segment, dir)` from `at_m` along the
 /// segment's point order.
 ///
-/// Ranking is the build plan §8 default: same road name first, then the
+/// Ranking is the build plan §8 default: same road name first, then staying on
+/// tarmac (a lane that bends where a bridleway goes straight on), then the
 /// straightest line; the U-turn ranks last unless it is the only way out (a
 /// dead end), where the engine turns round automatically.
 pub fn exits(graph: &Graph, segment: SegmentId, dir: Dir, _at_m: f64) -> Vec<Exit> {
@@ -76,16 +78,23 @@ pub fn exits(graph: &Graph, segment: SegmentId, dir: Dir, _at_m: f64) -> Vec<Exi
         });
     }
     // Rank (build plan §8): the U-turn never comes first; then the same road
-    // name; then the straightest line.
+    // name; then no leaving tarmac; then the straightest line.
+    let paved = Surface::of(&seg.tags).is_paved();
+    let leaves_tarmac = |e: &Exit| {
+        paved
+            && graph
+                .segment(e.segment)
+                .is_some_and(|s| !Surface::of(&s.tags).is_paved())
+    };
     let same_name = |e: &Exit| match (&e.name, &incoming_name) {
         (Some(x), Some(y)) => x == y,
         _ => false,
     };
-    let key = |e: &Exit| (e.uturn, !same_name(e), e.dev_deg.abs());
+    let key = |e: &Exit| (e.uturn, !same_name(e), leaves_tarmac(e), e.dev_deg.abs());
     out.sort_by(|a, b| {
-        let (ua, na, da) = key(a);
-        let (ub, nb, db) = key(b);
-        ua.cmp(&ub).then(na.cmp(&nb)).then(da.total_cmp(&db))
+        let (ua, na, la, da) = key(a);
+        let (ub, nb, lb, db) = key(b);
+        (ua, na, la).cmp(&(ub, nb, lb)).then(da.total_cmp(&db))
     });
     out
 }
@@ -409,6 +418,23 @@ mod tests {
         assert_eq!(ex[1].segment, 3, "then the next-straightest");
         assert_eq!(ex[2].segment, 1, "unnamed continuation before the U-turn");
         assert!(ex[3].uturn);
+    }
+
+    #[test]
+    fn a_bend_in_the_lane_comes_before_the_bridleway_straight_on() {
+        let mut g = t_graph();
+        let bridleway = SegmentTags {
+            highway: Some("bridleway".into()),
+            ..Default::default()
+        };
+        g.segment_mut(1).unwrap().tags = SegmentTags::default();
+        g.segment_mut(2).unwrap().tags = bridleway.clone();
+        let ex = exits(&g, 0, Dir::Forward, 90.0);
+        assert_ne!(ex[0].segment, 2, "stay on tarmac: {ex:?}");
+        assert_eq!(ex[2].segment, 2, "before the U-turn: {ex:?}");
+        // Already off it, straight on is straight on.
+        g.segment_mut(0).unwrap().tags = bridleway;
+        assert_eq!(exits(&g, 0, Dir::Forward, 90.0)[0].segment, 2);
     }
 
     #[test]

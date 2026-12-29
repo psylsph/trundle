@@ -24,7 +24,7 @@ interface Road {
   b: XY
   half: number
   lined: boolean
-  cls: string
+  rough: boolean
 }
 
 export const RADIUS_M = 300
@@ -110,7 +110,13 @@ export function createScenery(roads: SourceFeature[], overlays: SourceFeature[])
     const pts = (f.geometry.coordinates as LonLat[]).map(xy)
     for (let i = 1; i < pts.length; i++) {
       const [a, b] = [pts[i - 1], pts[i]]
-      const road = { a, b, cls, half: HALF[cls] ?? 2.75, lined: !UNLINED.has(cls) }
+      const road = {
+        a,
+        b,
+        rough: f.properties.rough === true,
+        half: HALF[cls] ?? 2.75,
+        lined: !UNLINED.has(cls),
+      }
       roadGrid.add(
         Math.min(a[0], b[0]),
         Math.min(a[1], b[1]),
@@ -182,7 +188,7 @@ export function createScenery(roads: SourceFeature[], overlays: SourceFeature[])
    * breaks into crawling dots in the distance.
    */
   function surface(road: Road): Feature[] {
-    const { a, b, half, cls } = road
+    const { a, b, half, rough } = road
     const len = Math.hypot(b[0] - a[0], b[1] - a[1])
     if (len < 0.1) return []
     const [ux, uy] = [(b[0] - a[0]) / len, (b[1] - a[1]) / len]
@@ -190,9 +196,8 @@ export function createScenery(roads: SourceFeature[], overlays: SourceFeature[])
       const p = (d: number, out: number): XY => [a[0] + ux * d - uy * out, a[1] + uy * d + ux * out]
       return [p(0, -w), p(length, -w), p(length, w), p(0, w)]
     }
-    const soft = ['track', 'bridleway', 'footway', 'path', 'steps'].includes(cls)
-    const tarmac = soft ? '#b49a74' : '#767b80'
-    const edge = soft ? '#8f7a58' : '#e8e8e0'
+    const tarmac = rough ? '#b49a74' : '#767b80'
+    const edge = rough ? '#8f7a58' : '#e8e8e0'
     // Round both ends so bends and junctions join up.
     const parts = [
       prism('road', strip(len, half + 0.25), 0, 0, edge),

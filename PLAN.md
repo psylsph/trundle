@@ -322,18 +322,22 @@ centred exactly on home (privacy).
 ### Roads and sources
 
 Include normal roads, lanes, cycleways, permitted tracks; exclude motorways,
-private roads, steps, footpaths; bridleways opt-in. Filtering lives in
+private roads, steps, footpaths. Filtering lives in
 `RoadFilter` at graph-build time.
 
-**Off-road / mountain biking (planned, not built).** The rider MTBs on
-byways and bridleways, so v1 scope grows past tarmac: keep `highway=track`
-(byways and field tracks, already in the graph) and turn bridleways on by
-default instead of the current opt-in; keep footpaths gated on bikes being
-permitted. Add surface-aware rolling resistance — paved 0.005, fine gravel
-~0.006, gravel/dirt/ground ~0.009–0.010 — from the segment's `surface` tag,
-and draw bridleways/unsurfaced tracks as dashed earth-coloured lines rather
-than road-coloured ones. The gradient pipeline needs no change: DTM sampling
-is surface-agnostic and Hardknott-validated.
+**Off-road / mountain biking (built).** The rider MTBs on byways and
+bridleways, so tracks and bridleways are in the map. Footpaths need bikes to be
+permitted; a public bridleway, restricted byway or byway open to all traffic
+(`designation`) counts as that, even over private ground. `surface::Surface`
+sorts roads by the `surface` tag, else `tracktype` (at graph build), else road
+class, and adds to the rolling resistance: paved 0.005, fine gravel 0.006,
+gravel 0.009, ground 0.010. This changes speed, for friends too, not what the
+trainer is sent. Unpaved ways are dashed earth lines on the flat map and plain
+earth when tilted, where dashes crawl. At a junction the way straight on never
+leaves tarmac by default if there is a paved way out. Generated routes keep to
+tarmac, or seek tracks with **Off-Road** ticked. Raise `loader::REVISION` when
+the same downloads would build a different map: saved ones are then built again
+from the cache at the next start.
 
 **Source caution:** public Overpass suits personal use, but its guidance for
 regular use is under 100 queries / 10 MB a day across an app's users. Personal

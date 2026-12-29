@@ -271,6 +271,8 @@ export interface RouteWish {
   metres: number
   terrain: 'flat' | 'rolling' | 'hilly'
   shape: 'loop' | 'oneWay'
+  /** Seek out tracks and bridleways; else keep to tarmac. */
+  offRoad: boolean
   seed: number
 }
 

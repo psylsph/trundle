@@ -43,6 +43,10 @@
     <option value="loop">Loop</option>
     <option value="oneWay">One Way</option>
   </select>
+  <label>
+    <input type="checkbox" bind:checked={wish.offRoad} disabled={busy} data-testid="off-road" />
+    Off-Road
+  </label>
   <button class="ghost" disabled={busy}>Generate Route</button>
 </form>
 
@@ -69,7 +73,12 @@
     width: auto;
     min-width: 0;
   }
+  label {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+  }
   button {
-    flex: 1 1 100%;
+    flex: 1 1 10rem;
   }
 </style>

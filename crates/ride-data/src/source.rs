@@ -97,22 +97,39 @@ impl DataError {
 
 /// Which road classes the graph build keeps (build plan §7: "exclude
 /// motorways, private roads, steps and footpaths; show bridleways as an
-/// option").
+/// option"). Bikes may use bridleways and byways in England, so those are in
+/// unless switched off.
 ///
 /// Filtering lives here, not in the source: sources return *everything* the
 /// service knows about, so the policy stays in one testable place and can
 /// change without touching any source.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct RoadFilter {
-    /// Bridleways are kept only when this is on (default off).
+    /// Bridleways are kept only when this is on (default on).
     pub include_bridleway: bool,
+}
+
+impl Default for RoadFilter {
+    fn default() -> Self {
+        Self {
+            include_bridleway: true,
+        }
+    }
 }
 
 impl RoadFilter {
     /// True if a way with these tags should be kept in the graph.
     pub fn keep(&self, tags: &BTreeMap<String, String>) -> bool {
         let tag = |key: &str| tags.get(key).map(String::as_str);
-        let bikes_allowed = matches!(tag("bicycle"), Some("yes" | "designated" | "permissive"));
+        // A right of way holds over private ground, and whatever the way is
+        // drawn as.
+        let right_of_way = match tag("designation") {
+            Some("byway_open_to_all_traffic" | "restricted_byway") => true,
+            Some("public_bridleway") => self.include_bridleway,
+            _ => false,
+        };
+        let bikes_allowed =
+            right_of_way || matches!(tag("bicycle"), Some("yes" | "designated" | "permissive"));
         if matches!(tag("bicycle"), Some("no" | "dismount" | "private")) {
             return false;
         }
@@ -215,15 +232,35 @@ mod tests {
     }
 
     #[test]
-    fn bridleway_is_opt_in() {
-        let off = RoadFilter::default();
-        assert!(!off.keep(&tags(&[("highway", "bridleway")])));
-        let on = RoadFilter {
-            include_bridleway: true,
+    fn bridleways_can_be_left_out() {
+        let off = RoadFilter {
+            include_bridleway: false,
         };
+        let by_right = [("highway", "path"), ("designation", "public_bridleway")];
+        assert!(!off.keep(&tags(&by_right)));
+        assert!(!off.keep(&tags(&[("highway", "bridleway")])));
+        let on = RoadFilter::default();
+        assert!(on.keep(&tags(&by_right)));
         assert!(on.keep(&tags(&[("highway", "bridleway")])));
-        // But private still wins over the opt-in.
+        // But private still wins.
         assert!(!on.keep(&tags(&[("highway", "bridleway"), ("access", "private")])));
+    }
+
+    #[test]
+    fn a_right_of_way_crosses_private_ground() {
+        let f = RoadFilter::default();
+        let farm = |designation, bicycle| {
+            f.keep(&tags(&[
+                ("highway", "track"),
+                ("access", "private"),
+                ("designation", designation),
+                ("bicycle", bicycle),
+            ]))
+        };
+        assert!(farm("public_bridleway", ""));
+        assert!(farm("restricted_byway", ""));
+        assert!(!farm("public_footpath", ""));
+        assert!(!farm("public_bridleway", "no"));
     }
 
     #[test]

@@ -23,6 +23,7 @@ const STYLE: Record<string, [string, number]> = {
   tertiary: ['#fbd23c', 18],
 }
 const MINOR: [string, number] = ['#ffffff', 11]
+const ROUGH: [string, number] = ['#c9a46c', 8]
 const HIDDEN = new Set(['footway', 'cycleway', 'path', 'steps', 'service'])
 
 export function createMiniMap(roads: Source[]) {
@@ -34,10 +35,13 @@ export function createMiniMap(roads: Source[]) {
   ]
 
   const all = roads
-    .filter((r) => !HIDDEN.has(String(r.properties.class)))
+    .filter((r) => r.properties.rough === true || !HIDDEN.has(String(r.properties.class)))
     .map((r) => {
       const points = (r.geometry.coordinates as LonLat[]).map(xy)
-      const [color, width] = STYLE[String(r.properties.class).replace(/_link$/, '')] ?? MINOR
+      const [color, width] =
+        r.properties.rough === true
+          ? ROUGH
+          : (STYLE[String(r.properties.class).replace(/_link$/, '')] ?? MINOR)
       return {
         points,
         color,

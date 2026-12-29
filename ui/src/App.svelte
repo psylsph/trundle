@@ -44,6 +44,7 @@
     metres: 20_000,
     terrain: 'rolling',
     shape: 'loop',
+    offRoad: false,
     ...JSON.parse(localStorage.getItem('wish') ?? '{}'),
     seed: Date.now() % 1_000_000,
   })

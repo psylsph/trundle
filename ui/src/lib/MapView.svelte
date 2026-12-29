@@ -270,8 +270,8 @@
       return
     }
     map.addSource('graph', { type: 'geojson', data: geojson as Roads })
-    // Footways and cycles read as thin dashed tracks; the rest of the
-    // network is coloured by class (build-plan §4.4: offline GeoJSON only).
+    // Footways and cycles read as thin tracks, unsurfaced ways as dashed earth;
+    // the rest of the network is coloured by class (build-plan §4.4: offline GeoJSON only).
     for (const layer of roadLayers()) map.addLayer(layer as Parameters<typeof map.addLayer>[0])
     if (centre) {
       map.jumpTo({ center: centre, zoom: 15 })
@@ -538,6 +538,8 @@
       // Road edges break into crawling dots in the tilted distance.
       ['roads-casing', mode === '2d'],
       ['roads', !street],
+      ['roads-rough', !street],
+      ['roads-rough-dashes', mode === '2d'],
       // Hair-thin paths crawl when tilted; they stay on the flat map.
       ['roads-paths', mode === '2d'],
     ]

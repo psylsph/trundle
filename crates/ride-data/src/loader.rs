@@ -70,7 +70,14 @@ fn block_bbox((x, y): BlockKey) -> Bbox {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Coverage {
     pub blocks: BTreeSet<BlockKey>,
+    /// The [`REVISION`] the map was built by.
+    #[serde(default)]
+    pub revision: u32,
 }
+
+/// Raise when the same downloads would give a different map, so that saved
+/// ones are built again. 1: bridleways.
+pub const REVISION: u32 = 1;
 
 impl Coverage {
     /// Blocks touching the circle of `radius_m` round a BNG point.
@@ -90,7 +97,18 @@ impl Coverage {
                 }
             }
         }
-        Self { blocks }
+        Self {
+            blocks,
+            revision: REVISION,
+        }
+    }
+
+    /// The same ground, if its map was built by an older version.
+    pub fn outdated(&self) -> Option<Self> {
+        (self.revision < REVISION).then(|| Self {
+            revision: REVISION,
+            ..self.clone()
+        })
     }
 
     /// This and the ground round a rider close to its edge; `None` while the
@@ -100,6 +118,7 @@ impl Coverage {
             let near = Self::around(e, n, GROW_TO_M);
             Self {
                 blocks: self.blocks.union(&near.blocks).copied().collect(),
+                ..near
             }
         })
     }
@@ -620,6 +639,11 @@ mod tests {
         save(&out, &pack, &cov).unwrap();
         let (mut loaded, loaded_cov) = load(&out).unwrap();
         assert_eq!(loaded_cov, cov);
+        assert_eq!(loaded_cov.outdated(), None);
+        // As saved before there were revisions.
+        let blocks = serde_json::json!({ "blocks": cov.blocks });
+        let old: Coverage = serde_json::from_value(blocks).unwrap();
+        assert_eq!(old.outdated(), Some(cov));
 
         let (lat, lon) = bng_to_wgs84(321_500.0, 501_020.0).unwrap();
         let s = snap(&loaded, lat, lon).unwrap();
