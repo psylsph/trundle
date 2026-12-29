@@ -943,12 +943,12 @@ mod tests {
             g.step(50.0, 0.05, &s, (-10.0, 10.0));
         }
         assert_eq!(g.current(), 10.0);
-        // Slider 100 % doubles the target (§4).
+        // Slider 100 % is the real hill (§4).
         let s2 = FeelSettings {
             slider_pct: 100.0,
             ..Default::default()
         };
-        assert!((s2.scale() - 2.0).abs() < 1e-12);
+        assert!((s2.scale() - 1.0).abs() < 1e-12);
     }
 
     #[test]
@@ -979,8 +979,8 @@ mod tests {
         assert!(d.elev_m > 0.0, "the village hill has elevation");
         // After 10 s of riding the 2 s EMA is close to the raw elevation.
         assert!((d.elev_smooth_m - d.elev_m).abs() < 1.0);
-        // Slider at 50 % means scale 1.0 (§7), so scaled equals true.
-        assert_eq!(d.scaled_grade_pct, d.true_grade_pct);
+        // The default slider sends half the real gradient (§4).
+        assert_eq!(d.scaled_grade_pct, d.true_grade_pct * 0.5);
         assert!((-10.0..=10.0).contains(&d.sent_grade_pct));
         assert!(d.forces.net().is_finite());
         assert!(d.at_m >= 0.0);

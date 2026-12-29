@@ -12,8 +12,8 @@ pub use crate::physics::RiderParams;
 /// Gradient-feel settings (build plan §4 "Gradient feel").
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct FeelSettings {
-    /// The gradient-feel slider, 0–100 %, default 50. It scales what the
-    /// trainer receives, not the on-screen gradient or virtual speed.
+    /// The gradient-feel slider, 0–100 %, default 50: the share of the true
+    /// gradient the trainer receives, not the on-screen gradient or virtual speed.
     pub slider_pct: f64,
     /// Look-ahead to offset trainer delay, seconds; start at 0.5 and tune.
     pub lookahead_s: f64,
@@ -38,10 +38,10 @@ impl Default for FeelSettings {
 }
 
 impl FeelSettings {
-    /// Slider → multiplier on the true gradient. 50 % is neutral 1:1; the
-    /// slider only changes what the trainer feels, never the screen.
+    /// Slider → multiplier on the true gradient: 100 % is the real hill. Only
+    /// what the trainer feels changes, never the screen or virtual speed.
     pub fn scale(&self) -> f64 {
-        self.slider_pct / 50.0
+        self.slider_pct.clamp(0.0, 100.0) / 100.0
     }
 }
 
