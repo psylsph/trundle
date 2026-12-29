@@ -1,6 +1,7 @@
 // What the ground, roads and houses are made of: every picture is painted here.
 import * as THREE from 'three'
 import { canvas, picture, type Pen } from './draw'
+import { paving } from './paving'
 import { clamp, hash, lerp, noise, rng } from './util'
 
 type Painted = [HTMLCanvasElement, Pen]
@@ -224,6 +225,7 @@ export function createMaterials() {
     lined: road(roadPicture(2, { lines: true })),
     plain: road(roadPicture(3, {})),
     track: road(roadPicture(4, { track: true })),
+    pavement: paving(),
     verge: cloth(vergePicture(), { vertexColors: true }),
     hedge: new THREE.MeshLambertMaterial({ vertexColors: true, ...both }),
     trim: new THREE.MeshLambertMaterial({ vertexColors: true, ...both }),

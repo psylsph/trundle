@@ -6,6 +6,7 @@
 // x is east and y north, in metres from the square's south-west corner; in the
 // meshes, as in Three.js, y is up and z is south.
 import { buildHouses } from './houses'
+import { buildPavement, PAVED } from './pavement'
 import {
   clamp,
   fbm,
@@ -24,6 +25,8 @@ export interface Road {
   cls: string | null
   rough: boolean
   bridge: boolean
+  /** On the left and right, as `pts` run. */
+  pavement: [boolean, boolean]
   /** x, y and height. */
   pts: Point[]
 }
@@ -101,6 +104,8 @@ const VERGE = 2.4
 const classOf = (road: Road) => (road.cls ?? 'unclassified').replace(/_link$/, '')
 export const halfOf = (road: Road) => HALF[classOf(road)] ?? 1.2
 const rankOf = (road: Road) => RANK[classOf(road)] ?? 0
+/** How far a road lies above its own height, so that crossing ones never tie. */
+const liftOf = (road: Road) => 0.02 + rankOf(road) * 0.014 + (road.id % 5) * 0.0015
 export type Skin = 'main' | 'lined' | 'plain' | 'track'
 export function skinOf(road: Road): Skin {
   if (road.rough) return 'track'
@@ -370,7 +375,7 @@ export function buildSquare(source: Source, ox: number, oy: number): Built {
     const half = halfOf(road)
     const surface = part(skinOf(road))
     const verge = part('verge')
-    const lift = 0.02 + rankOf(road) * 0.014 + (road.id % 5) * 0.0015
+    const lift = liftOf(road)
     const row = (i: number, far: number) => {
       const p = pts[i]
       const [ux, uy] = along(pts, i)
@@ -427,6 +432,8 @@ export function buildSquare(source: Source, ox: number, oy: number): Built {
         const o = (k % 2 ? 1 : -1) * (half + 0.45 + (near ? r1 * 1.9 : 2.4 + r1 ** 2 * 15))
         const [x, y] = [a[0] + ux * r2 * l - uy * o, a[1] + uy * r2 * l + ux * o]
         if (!isIn(x, y) || nearHouse(x, y)) continue
+        // `o` to the left, as in `at`.
+        if (road.pavement[o > 0 ? 0 : 1] && Math.abs(o) < half + PAVED + 0.2) continue
         if (onRoad(x, y) || (nearRoad(x, y) && Math.abs(o) > half + 1.3)) continue
         if (!near && isTown(x, y)) continue
         if (isWood(x, y) && r3 < 0.6) continue
@@ -440,6 +447,10 @@ export function buildSquare(source: Source, ox: number, oy: number): Built {
       }
     }
   }
+
+  for (const road of roads)
+    if (!road.rough && road.pavement.some(Boolean))
+      buildPavement(road, halfOf(road), liftOf(road), { isIn, onRoad }, part('pavement'))
 
   // ---- Hedges: along the roads, then round the fields ----
   const taken = new Map<string, number>()

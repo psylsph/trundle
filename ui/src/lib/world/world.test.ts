@@ -5,6 +5,7 @@ import { patch } from './hills'
 import { levelled, parse, skinOf, type Road } from './square'
 import { Mesher } from './util'
 import { distanceTo, squaresNear } from './near'
+import { buildPavement } from './pavement'
 import { buildRibbon, stretch } from './ribbon'
 
 const road = (over: Partial<Road>): Road => ({
@@ -12,6 +13,7 @@ const road = (over: Partial<Road>): Road => ({
   cls: 'unclassified',
   rough: false,
   bridge: false,
+  pavement: [false, false],
   pts: [
     [0, 100, 50],
     [240, 100, 50],
@@ -120,6 +122,43 @@ describe('what is on it', () => {
 
   it('made-up fields stay where they are', () => {
     expect(patch(490_000, 210_000)).toEqual(patch(490_000, 210_000))
+  })
+})
+
+describe('a pavement', () => {
+  const north = road({ pavement: [true, false], pts: [[0, 100, 50], [20, 100, 50]] })
+  const built = (onRoad: (x: number, y: number) => boolean) => {
+    const m = new Mesher()
+    buildPavement(north, 2.7, 0.05, { isIn: () => true, onRoad }, m)
+    const points = m.p.flatMap((_, i) => (i % 3 ? [] : [m.p.slice(i, i + 3)]))
+    return { m, points }
+  }
+
+  it('is a kerb above the road, on its own side only', () => {
+    const { points } = built(() => false)
+    // North is -z.
+    for (const [, , z] of points) expect(-z).toBeGreaterThanOrEqual(102.2)
+    expect(Math.max(...points.map((p) => p[1]))).toBeGreaterThan(50.12)
+    expect(Math.min(...points.map((p) => p[1]))).toBeLessThan(50.05)
+  })
+
+  it('faces up, and out over the road', () => {
+    const { m } = built(() => false)
+    for (let i = 0; i < m.i.length; i += 3) {
+      const [a, b, c] = [0, 1, 2].map((k) => m.p.slice(m.i[i + k] * 3, m.i[i + k] * 3 + 3))
+      const [u, v] = [b, c].map((q) => q.map((w, k) => w - a[k]))
+      const n = m.n.slice(m.i[i] * 3, m.i[i] * 3 + 3)
+      const face = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]]
+      expect(face[0] * n[0] + face[1] * n[1] + face[2] * n[2]).toBeGreaterThan(0)
+    }
+  })
+
+  it('drops to the road at the mouth of another, and leaves it clear', () => {
+    const { points } = built((x) => x > 8 && x < 12)
+    expect(points.some(([x]) => x > 8.7 && x < 11.3)).toBe(false)
+    const beside = points.filter(([x]) => x > 7 && x < 8.8)
+    expect(beside.length).toBeGreaterThan(0)
+    expect(Math.max(...beside.map((p) => p[1]))).toBeLessThan(50.1)
   })
 })
 

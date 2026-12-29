@@ -12,6 +12,7 @@ use crate::cache::{AreaCache, CatalogEntry};
 use crate::coords::wgs84_to_bng;
 use crate::dem::{Ground, UNDERPASS_M, dtm_file, fill_gaps};
 use crate::dtm::DtmGrid;
+use crate::pavements::{Pavements, Sides};
 use crate::source::DataError;
 use crate::tiles::Bbox;
 
@@ -44,6 +45,8 @@ struct Road<'a> {
     class: Option<&'a str>,
     rough: bool,
     bridge: bool,
+    /// On the left and right, as `pts` run.
+    pavement: Sides,
     /// East and north of the square's corner, and height.
     pts: Vec<[f64; 3]>,
 }
@@ -66,6 +69,7 @@ pub struct Scene {
     ground: Ground,
     shapes: Vec<Shape>,
     road_boxes: Vec<Bbox>,
+    pavements: Pavements,
 }
 
 /// Heights every [`FAR_STEP_M`] over a whole map. Surveying new ground takes
@@ -119,8 +123,12 @@ impl Scene {
                 found.unwrap_or(Bbox::new(0.0, 0.0, 0.0, 0.0))
             })
             .collect();
+        let shapes: Vec<Shape> = shapes.collect();
+        let houses = shapes.iter().filter(|s| s.kind == "building");
+        let houses = houses.map(|s| s.bbox.centre().into());
         Ok(Self {
-            shapes: shapes.collect(),
+            pavements: Pavements::read(cache, &area, houses)?,
+            shapes,
             ground,
             road_boxes,
             area,
@@ -172,6 +180,7 @@ impl Scene {
                     class: road.tags.highway.as_deref(),
                     rough: !Surface::of(&road.tags).is_paved(),
                     bridge: road.tags.bridge,
+                    pavement: self.pavements.of(&self.area.graph, id),
                     pts: road.points.iter().zip(heights).map(place).collect(),
                 })
             })

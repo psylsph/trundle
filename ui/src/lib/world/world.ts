@@ -334,7 +334,7 @@ export class World {
     for (const [name, m] of Object.entries(built.parts)) {
       const mesh = new THREE.Mesh(geometry(m), this.materials.parts[name])
       mesh.receiveShadow = true
-      mesh.castShadow = !['main', 'lined', 'plain', 'track', 'verge'].includes(name)
+      mesh.castShadow = !['main', 'lined', 'plain', 'track', 'pavement', 'verge'].includes(name)
       group.add(mesh)
     }
     const trees = new Float32Array(built.cells.reduce((sum, c) => sum + c.trees.length, 0))
