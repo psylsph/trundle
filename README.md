@@ -57,7 +57,7 @@ Requires Rust stable (2024 edition) and Node LTS.
 ```sh
 cargo test --workspace        # the ride logic, no trainer or network needed
 cd ui && npm ci && npm run build
-cargo tauri build             # or: ./scripts/install-desktop.sh on Linux
+cargo tauri build             # or: ./scripts/install-desktop.sh on Linux, scripts\install-desktop.ps1 on Windows
 ```
 
 ## Data and privacy

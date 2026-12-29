@@ -46,6 +46,7 @@ cargo run -p ride-data --example tilebox -- --margin-m 300 <lat,lon ...>
 cd ui && npm run lint && npm run test:run && npm run build
 cd ui && npm run test:layout   # measures the screens in WebKitGTK (python3-gi, xvfb)
 ./scripts/install-desktop.sh   # Linux: build + desktop icon / menu entry
+powershell -ExecutionPolicy Bypass -File scripts/install-desktop.ps1   # Windows: build + desktop shortcut
 ```
 
 CI (`.github/workflows/ci.yml`) runs exactly those plus the UI scripts on
