@@ -3,7 +3,7 @@
   "productName": "Trundle",
   "mainBinaryName": "trundle",
   "version": "0.1.0",
-  "identifier": "dev.psylsph.trundle",
+  "identifier": "local.trundle",
   "build": {
     "frontendDist": "../ui/dist",
     "devUrl": "http://localhost:1420",

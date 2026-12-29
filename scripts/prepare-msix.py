@@ -128,7 +128,7 @@ def main() -> None:
         args.repo_root.resolve(),
         args.target,
         args.version,
-        os.environ.get("MSIX_IDENTITY_NAME") or "dev.psylsph.trundle",
+        os.environ.get("MSIX_IDENTITY_NAME") or "Trundle",
         os.environ.get("MSIX_PUBLISHER") or "CN=Trundle",
         os.environ.get("MSIX_PUBLISHER_DISPLAY_NAME") or "Stuart Harding",
     )
