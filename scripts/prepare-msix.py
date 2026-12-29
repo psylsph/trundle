@@ -78,7 +78,9 @@ def stage_msix(
     publisher: str,
     publisher_display_name: str,
 ) -> tuple[Path, Path]:
-    release_dir = repo_root / "src-tauri" / "target" / target / "release"
+    # The cargo workspace root is the repo root, so bundles and binaries
+    # land under <repo>/target, not src-tauri/target.
+    release_dir = repo_root / "target" / target / "release"
     executable = release_dir / "trundle.exe"
     template_path = repo_root / "src-tauri" / "msix" / "Package.appxmanifest"
     icons_dir = repo_root / "src-tauri" / "icons"

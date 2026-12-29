@@ -66,9 +66,11 @@ jobs:
           - runner: windows-latest
             target: x86_64-pc-windows-msvc
             bundles: msi
-          - runner: macos-latest
-            target: aarch64-apple-darwin
-            bundles: dmg
+          # macOS is off for now: the rider is on Windows and the DMG job is
+          # the slowest leg. Re-add when a Mac build is wanted:
+          #   - runner: macos-latest
+          #     target: aarch64-apple-darwin
+          #     bundles: dmg
           - runner: ubuntu-24.04
             target: x86_64-unknown-linux-gnu
             bundles: deb,rpm
@@ -184,7 +186,7 @@ jobs:
             throw "prepare-msix.py did not report an output path"
           }
 
-          $bundleDir = "${{ github.workspace }}\src-tauri\target\${{ matrix.target }}\release\bundle\msix"
+          $bundleDir = "${{ github.workspace }}\target\${{ matrix.target }}\release\bundle\msix"
           $stageDir = Join-Path $bundleDir "stage"
           $output = $msixOutputLine.Substring("MSIX_OUTPUT=".Length)
           winapp pack $stageDir `
@@ -216,7 +218,9 @@ jobs:
           version = os.environ["VERSION"]
           product = "Trundle"
 
-          bundle_dir = Path("src-tauri") / "target" / target / "release" / "bundle"
+          # The workspace root is the repo root, so cargo puts bundles under
+          # target/<triple>/release/bundle, not src-tauri/target/...
+          bundle_dir = Path("target") / target / "release" / "bundle"
           out_dir = Path("release-assets")
           out_dir.mkdir(exist_ok=True)
 
@@ -273,11 +277,8 @@ jobs:
             | `Windows-Store-MSIX-...msix` | **Microsoft Store submission** — unsigned package, not for direct installation |
             | `Linux-Debian-x86_64-...deb` | **Linux** — Debian/Ubuntu (x86_64) |
             | `Linux-RPM-x86_64-...rpm` | **Linux** — Fedora/RHEL/openSUSE (x86_64) |
-            | `macOS-Apple-Silicon-...dmg` | **macOS** — Apple Silicon (M1–M4) |
 
             > **Windows security notice**: the installer is not code-signed, so Windows SmartScreen may warn that it is from an unknown publisher — *More info → Run anyway*.
-
-            > **macOS users**: the app is ad-hoc signed; on first launch Gatekeeper may block it — right-click the app → **Open**, or System Settings → Privacy & Security → *Open Anyway*.
 
             You need Bluetooth LE and a KICKR CORE (or another FTMS trainer) to ride for real; **test mode** works with nothing but a keyboard.
 
@@ -327,8 +328,7 @@ jobs:
             for pattern in \
               "Windows-MSI-Trundle-${TAG}.msi" \
               "Linux-Debian-x86_64-Trundle-${TAG}.deb" \
-              "Linux-RPM-x86_64-Trundle-${TAG}.rpm" \
-              "macOS-Apple-Silicon-Trundle-${TAG}.dmg"; do
+              "Linux-RPM-x86_64-Trundle-${TAG}.rpm"; do
               matched=no
               while IFS= read -r asset; do
                 # The unquoted expansion is deliberate: pattern contains a glob.

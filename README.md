@@ -41,14 +41,9 @@ Grab the installer for your platform from the
 | `Windows-Store-MSIX-...msix` | Microsoft Store submission — unsigned, not for direct installation |
 | `Linux-Debian-x86_64-...deb` | **Linux** — Debian/Ubuntu (x86_64) |
 | `Linux-RPM-x86_64-...rpm` | **Linux** — Fedora/RHEL/openSUSE (x86_64) |
-| `macOS-Apple-Silicon-...dmg` | **macOS** — Apple Silicon (M1–M4) |
 
 > **Windows:** the installers are not code-signed, so SmartScreen may warn
 > about an unknown publisher — *More info → Run anyway*.
-
-> **macOS:** the app is ad-hoc signed; on first launch Gatekeeper may block
-> it — right-click the app → **Open**, or System Settings → Privacy &
-> Security → *Open Anyway*.
 
 You need Bluetooth LE and a KICKR CORE (or another FTMS trainer) to ride for
 real; **test mode** works with nothing but a keyboard.
