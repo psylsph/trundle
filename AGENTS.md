@@ -51,7 +51,7 @@ powershell -ExecutionPolicy Bypass -File scripts/install-desktop.ps1   # Windows
 ```
 
 CI (`.github/workflows/ci.yml`) runs exactly those plus the UI scripts on
-three OSes. **No CI step may call a live map service.** Tests read `fixtures/`
+Windows and Ubuntu (macOS is out of CI for now, matching release.yml). **No CI step may call a live map service.** Tests read `fixtures/`
 only.
 
 ## Conventions

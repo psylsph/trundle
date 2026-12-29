@@ -492,9 +492,11 @@ washed out, so tune each conservatively.
 | UI | Vitest (+ Playwright later) | keymap, focus loss releases keys, junction display, map layer specs (`mapLayers.ts`) |
 | Hardware | manual checklist | KICKR checklist before each release |
 
-CI (`.github/workflows/ci.yml`) runs the automated levels on Windows, Ubuntu
-and macOS: `cargo fmt`, `clippy -D warnings`, `cargo test --workspace`, and
-the UI lint/tests/build. No CI step calls a live map service.
+CI (`.github/workflows/ci.yml`) runs the automated levels on Windows and
+Ubuntu: `cargo fmt`, `clippy -D warnings`, `cargo test --workspace`, and
+the UI lint/tests/build. No CI step calls a live map service. macOS is out of
+CI and release for now (the rider is on Windows); re-add `macos-latest` if a
+Mac build is wanted.
 
 ## 12. Main risks
 

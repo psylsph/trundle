@@ -1,5 +1,7 @@
-# implementation-plan §2 task 3: fmt, clippy, test on all three OSes, then the
-# UI. No step may touch a live map service; tests use fixture sources.
+# implementation-plan §2 task 3: fmt, clippy, test on Windows and Ubuntu, then
+# the UI. No step may touch a live map service; tests use fixture sources.
+# macOS is out of CI for now (rider is on Windows; same decision as
+# release.yml). Re-add macos-latest to the matrix if a Mac build is wanted.
 name: CI
 
 on:
@@ -18,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-latest, macos-latest]
+        os: [windows-latest, ubuntu-latest]
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
