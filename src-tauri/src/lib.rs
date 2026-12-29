@@ -784,9 +784,27 @@ fn check_mass(mass_kg: f64) -> Result<(), String> {
 
 /// Change the weight without going through the map again.
 #[tauri::command]
-fn save_mass(mass_kg: f64, state: State<'_, AppState>) -> Result<(), String> {
+async fn save_mass(mass_kg: f64, state: State<'_, AppState>) -> Result<(), String> {
     check_mass(mass_kg)?;
-    state.store.save_mass(mass_kg).map_err(|e| e.to_string())
+    state.store.save_mass(mass_kg).map_err(|e| e.to_string())?;
+    backfill_overlays(&state).await;
+    Ok(())
+}
+
+/// Buildings and woodland for the 3D map, fetched if the setup that saved
+/// the area predates the overlay query. Best effort: failure just leaves the
+/// 3D view without them.
+async fn backfill_overlays(state: &AppState) {
+    let p = state.area_dir().join("buildings.geojson");
+    if p.exists() {
+        return;
+    }
+    let Ok((pack, _)) = state.current_area().await else {
+        return;
+    };
+    if let Some(overlays) = fetch_overlays(area_bbox(&pack)).await {
+        let _ = std::fs::write(p, overlays.to_string());
+    }
 }
 
 /// Confirm home: anchor it on the area, save both, ready to ride offline.
@@ -802,6 +820,7 @@ async fn save_setup(setup: Setup, state: State<'_, AppState>) -> Result<(), Stri
     loader::place_home(&mut pack, lat, lon, bearing_deg).map_err(|e| e.to_string())?;
     loader::save(&state.area_dir(), &pack, &coverage).map_err(|e| e.to_string())?;
     state.store.save_setup(&setup).map_err(|e| e.to_string())?;
+    backfill_overlays(&state).await;
     *state.pending.lock().unwrap() = None;
     Ok(())
 }
