@@ -10,6 +10,8 @@ import { distanceTo, squaresNear } from './near'
 import { createPlants } from './plants'
 import { createSky } from './sky'
 import { CELL, HEDGE, TREE, TUFT, type Built, type Cell } from './square'
+import { TRAIL } from '../trail'
+import { buildRibbon, type Way } from './ribbon'
 import { hash, SQUARE } from './util'
 
 /** `pixels`: the most drawn at once, however big the window. */
@@ -82,6 +84,20 @@ class Builder {
 }
 
 export class World {
+  private way: Way = []
+  private painted: { mesh: THREE.Mesh; e: number; n: number; gone: number } | null = null
+  private paint = new THREE.MeshBasicMaterial({
+    color: TRAIL,
+    // Faint enough for the road's own surface and shadows to show through.
+    transparent: true,
+    opacity: 0.45,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    toneMapped: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -4,
+    polygonOffsetUnits: -4,
+  })
   private renderer: THREE.WebGLRenderer
   private scene = new THREE.Scene()
   private camera = new THREE.PerspectiveCamera(62, 1, 0.25, 14_000)
@@ -173,7 +189,7 @@ export class World {
     return { triangles, calls, squares: this.plots.size, near: NEAR.value.z, level: this.level }
   }
 
-  draw(eye: Eye, dt: number) {
+  draw(eye: Eye, dt: number, left: number) {
     const { e, n } = eye
     const here = this.origin
     // Far from where it was laid, positions lose their fine detail.
@@ -190,17 +206,50 @@ export class World {
     this.camera.lookAt(x + cos, eye.up + Math.tan(eye.pitch), z - sin)
     this.sky.follow(this.camera.position, ahead)
     this.tend(e, n)
+    this.paintWay(left)
     this.renderer.render(this.scene, this.camera)
   }
 
   dispose() {
     this.gone = true
     this.clear()
+    this.unpaint()
+    this.paint.dispose()
     this.squares.stop()
     this.hillsBuilder.stop()
     this.renderer.dispose()
     this.renderer.forceContextLoss()
     this.renderer.domElement.remove()
+  }
+
+  /** The route to paint on the road; empty for none. */
+  follow(way: Way) {
+    this.way = way
+    this.unpaint()
+  }
+
+  /** `left`: metres of the route still to ride. */
+  private paintWay(left: number) {
+    const whole = this.way.at(-1)?.[3] ?? 0
+    // Every few metres is often enough: it starts under the front wheel.
+    const gone = Math.floor((whole - left) / 3) * 3
+    if (this.painted?.gone !== gone) {
+      this.unpaint()
+      const built = left > 0 ? buildRibbon(this.way, gone) : null
+      if (!built) return
+      const mesh = new THREE.Mesh(geometry(built.mesh), this.paint)
+      this.scene.add(mesh)
+      this.painted = { mesh, e: built.e, n: built.n, gone }
+    }
+    const [x, z] = this.spot(this.painted.e, this.painted.n)
+    this.painted.mesh.position.set(x, 0, z)
+  }
+
+  private unpaint() {
+    if (!this.painted) return
+    this.scene.remove(this.painted.mesh)
+    this.painted.mesh.geometry.dispose()
+    this.painted = null
   }
 
   private spot(e: number, n: number): [number, number] {

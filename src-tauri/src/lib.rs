@@ -1746,6 +1746,19 @@ async fn home_line(state: State<'_, AppState>) -> Result<Option<routes::RoutePre
         .map(|way| routes::preview(&s.area, way)))
 }
 
+/// The way being followed, for the scenery: home if being taken there, else the
+/// route. Points as in [`routes::RoutePreview::path`].
+#[tauri::command]
+async fn scene_way(state: State<'_, AppState>) -> Result<Vec<[f64; 4]>, String> {
+    let guard = state.session.lock().await;
+    let s = guard.as_ref().ok_or("not connected")?;
+    Ok(match (s.engine.way_home().1, &s.route) {
+        (Some(way), _) => routes::preview(&s.area, way).path,
+        (None, Some((_, route))) => route.path.clone(),
+        (None, None) => Vec::new(),
+    })
+}
+
 /// Where the 3D map's terrain tiles live, and the zoom they cover (§8 Stage
 /// B). The UI points MapLibre's `raster-dem` source at the directory.
 #[derive(Serialize)]
@@ -1964,6 +1977,7 @@ pub fn run() {
             scene_open,
             scene_square,
             scene_hills,
+            scene_way,
             teleport_at,
             skip_ahead,
             messages,

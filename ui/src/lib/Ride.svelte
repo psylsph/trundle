@@ -398,6 +398,8 @@
         {geojson}
         overlays={overlaysGeo}
         trail={trailLine}
+        left={progress?.remaining_m ?? 0}
+        route={line}
         onProblem={(problem) => (worldProblem = problem)} debug={debugOpen} />
       {/key}
     {/if}

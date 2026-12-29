@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { boxes, buildHouses } from './houses'
+import { boxes, buildHouses, stepped } from './houses'
 import { fromView, heightAhead, nextLevel, toView } from './eye'
 import { patch } from './hills'
 import { levelled, parse, skinOf, type Road } from './square'
 import { Mesher } from './util'
 import { distanceTo, squaresNear } from './near'
+import { buildRibbon, stretch } from './ribbon'
 
 const road = (over: Partial<Road>): Road => ({
   id: 1,
@@ -17,7 +18,7 @@ const road = (over: Partial<Road>): Road => ({
   ],
   ...over,
 })
-const SIDE = 67
+const SIDE = 73
 
 describe('squares round the rider', () => {
   it('come nearest first and cover everything within reach', () => {
@@ -95,8 +96,61 @@ describe('what is on it', () => {
     expect(Math.max(...heights)).toBeLessThan(110)
   })
 
+  it('houses on a hill have no window below the ground, and step down it', () => {
+    const slope = (x: number) => 100 + x / 10
+    const terrace = [
+      [0, 0],
+      [30, 0],
+      [30, 7],
+      [0, 7],
+    ]
+    const parts: Record<string, Mesher> = {}
+    buildHouses([terrace], [0, 0], slope, (name) => (parts[name] ??= new Mesher()))
+    const wall = Object.entries(parts).find(([name]) => name.startsWith('wall'))![1]
+    for (let i = 0; i < wall.p.length; i += 3)
+      expect(wall.p[i + 1]).toBeGreaterThanOrEqual(slope(wall.p[i]) - 1e-6)
+    // Plain wall fills the rest, into the ground.
+    const end = Object.entries(parts).find(([name]) => name.startsWith('end'))![1]
+    expect(Math.min(...end.p.filter((_, i) => i % 3 === 1))).toBeCloseTo(99.6)
+
+    expect(stepped([0, 0, 40, 8], slope)).toHaveLength(4)
+    expect(stepped([0, 0, 8, 40], slope)).toHaveLength(1)
+    expect(stepped([0, 0, 40, 8], () => 7)).toHaveLength(1)
+  })
+
   it('made-up fields stay where they are', () => {
     expect(patch(490_000, 210_000)).toEqual(patch(490_000, 210_000))
+  })
+})
+
+describe('the route on the road', () => {
+  // North 20 m, east 20 m, climbing; the corner is there twice, once for each road.
+  const way = [
+    [0, 0, 50, 0],
+    [0, 20, 52, 20],
+    [0, 20, 52, 20],
+    [20, 20, 54, 40],
+  ]
+
+  it('starts at the rider and stops where asked', () => {
+    expect(stretch(way, 10, 30)).toEqual([
+      [0, 10, 51, 10],
+      [0, 20, 52, 20],
+      [10, 20, 53, 30],
+    ])
+    expect(stretch(way, 40, 90)).toEqual([])
+  })
+
+  it('is a narrow strip just above the road', () => {
+    const { mesh, e, n } = buildRibbon(way, 10)!
+    expect([e, n]).toEqual([0, 10])
+    const [x, y, z] = mesh.position
+    expect(x).toBeCloseTo(-0.2)
+    expect(y).toBeCloseTo(51.15)
+    expect(z).toBeCloseTo(0)
+    expect(Math.max(...mesh.index)).toBe(mesh.position.length / 3 - 1)
+    expect(buildRibbon(way, 40)).toBeNull()
+    expect(buildRibbon([], 0)).toBeNull()
   })
 })
 

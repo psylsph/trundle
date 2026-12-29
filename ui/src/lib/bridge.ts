@@ -130,6 +130,11 @@ export async function sceneSquare(x: number, y: number): Promise<ArrayBuffer> {
 }
 
 /** Heights of the hills round a place, for `world/hills.ts`. */
+/** The way being followed: east, north, height and metres from its start. */
+export async function sceneWay(): Promise<number[][]> {
+  return invoke('scene_way')
+}
+
 export async function sceneHills(e: number, n: number): Promise<ArrayBuffer> {
   return invoke('scene_hills', { e, n })
 }

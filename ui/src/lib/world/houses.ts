@@ -34,7 +34,7 @@ export function boxes(ring: Point[]) {
   const cell = ys
     .slice(1)
     .map((y, j) => xs.slice(1).map((x, i) => isIn((x + xs[i]) / 2, (y + ys[j]) / 2)))
-  const found: [number, number, number, number][] = []
+  const found: Box[] = []
   for (let n = 0; n < 4; n++) {
     let top = { a: 0, i0: 0, i1: 0, j0: 0, j1: 0 }
     for (let j0 = 0; j0 < cell.length; j0++)
@@ -52,6 +52,44 @@ export function boxes(ring: Point[]) {
     found.push([xs[top.i0], ys[top.j0], xs[top.i1 + 1], ys[top.j1 + 1]])
   }
   return { found, out: (x: number, y: number) => [x * cs - y * sn, x * sn + y * cs] }
+}
+
+type Box = [number, number, number, number]
+/** A long building on a slope steps down it, at every drop of this, metres. */
+const DROP = 0.9
+/** No step makes a part shorter than this. */
+const SHORTEST = 6
+
+/** The lowest and highest ground under a box. */
+function groundUnder([x0, y0, x1, y1]: Box, at: (x: number, y: number) => number) {
+  let [low, high] = [Infinity, -Infinity]
+  const along = (a: number, b: number) => {
+    const n = Math.max(1, Math.ceil((b - a) / 3))
+    return Array.from({ length: n + 1 }, (_, i) => a + ((b - a) * i) / n)
+  }
+  for (const y of along(y0, y1))
+    for (const x of along(x0, x1)) {
+      const h = at(x, y)
+      low = Math.min(low, h)
+      high = Math.max(high, h)
+    }
+  return { low, high }
+}
+
+/** The box in as many lengths as its slope asks for. */
+export function stepped(box: Box, at: (x: number, y: number) => number): Box[] {
+  const [x0, y0, x1, y1] = box
+  const alongX = x1 - x0 >= y1 - y0
+  const long = alongX ? x1 - x0 : y1 - y0
+  const [mx, my] = [(x0 + x1) / 2, (y0 + y1) / 2]
+  const fall = alongX ? at(x0, my) - at(x1, my) : at(mx, y0) - at(mx, y1)
+  const count = Math.max(1, Math.min(Math.round(Math.abs(fall) / DROP), Math.floor(long / SHORTEST)))
+  return Array.from({ length: count }, (_, i): Box => {
+    const [a, b] = [i / count, (i + 1) / count]
+    return alongX
+      ? [x0 + long * a, y0, x0 + long * b, y1]
+      : [x0, y0 + long * a, x1, y0 + long * b]
+  })
 }
 
 /**
@@ -72,8 +110,10 @@ export function buildHouses(
     const big = whole > 240
     const shed = whole < 34
     const look = Math.floor(r() * LOOKS)
-    const heights = ring.map(([x, y]) => height(x, y))
-    const [ground, top] = [Math.min(...heights), Math.max(...heights)]
+    const land = (x: number, y: number) => {
+      const [e, no] = out(x, y)
+      return height(e, no)
+    }
     const ends = part(`end${look}`)
     const gable = big ? part('barn') : ends
     const wall = big ? part('barn') : shed ? ends : part(`wall${look}`)
@@ -86,27 +126,36 @@ export function buildHouses(
       const [e, no] = out(x, y)
       return [e, 0, -no]
     }
-    found.forEach(([x0, y0, x1, y1], n) => {
+    const wings = found.flatMap((box, n) => {
+      const eaves = big ? 4.6 : shed ? 2.1 : n && r() < 0.5 ? 2.7 : 5.1
+      return stepped(box, land).map((b) => ({ box: b, n, eaves }))
+    })
+    wings.forEach(({ box, n, eaves }) => {
+      const [x0, y0, x1, y1] = box
+      // The floor is level with the highest ground, so no window is buried.
+      const { low, high: floor } = groundUnder(box, land)
       const alongX = x1 - x0 >= y1 - y0
       const span = alongX ? y1 - y0 : x1 - x0
-      const eaves = big ? 4.6 : shed ? 2.1 : n && r() < 0.5 ? 2.7 : 5.1
       const rise = (span / 2) * (big ? 0.32 : 0.82)
-      const lo = ground - 0.4
-      const hi = top + eaves
+      const lo = low - 0.4
+      const hi = floor + eaves
       const side = (m: Mesher, a: Point, b: Point, f: Point) => {
         const l = Math.hypot(b[0] - a[0], b[1] - a[1])
         const [us, vs] = big
-          ? [l / 4, (hi - lo) / 4]
+          ? [l / 4, eaves / 4]
           : shed
             ? [l / 3, 0.8]
             : [Math.max(1, Math.round(l / 3.3)), Math.max(1, Math.round(eaves / 2.6))]
-        const v0 = shed || big ? 0 : -((top - ground + 0.4) / 2.6)
-        m.quad(
-          m.vert(P(a[0], a[1], lo), f, [0, v0]),
-          m.vert(P(b[0], b[1], lo), f, [us, v0]),
-          m.vert(P(b[0], b[1], hi), f, [us, vs]),
-          m.vert(P(a[0], a[1], hi), f, [0, vs]),
-        )
+        const strip = (of: Mesher, z0: number, z1: number, u: number, v: number) =>
+          of.quad(
+            of.vert(P(a[0], a[1], z0), f, [0, 0]),
+            of.vert(P(b[0], b[1], z0), f, [u, 0]),
+            of.vert(P(b[0], b[1], z1), f, [u, v]),
+            of.vert(P(a[0], a[1], z1), f, [0, v]),
+          )
+        strip(m, floor, hi, us, vs)
+        // Down to the lowest ground: the same wall, with no windows in it.
+        strip(gable, lo, floor, l / 3, (floor - lo) / 2.6)
       }
       const [level, upright] = alongX ? [wall, gable] : [gable, wall]
       side(level, [x0, y0], [x1, y0], N(0, -1))

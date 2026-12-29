@@ -18,11 +18,11 @@ use crate::tiles::Bbox;
 /// A square's side, and the spacing of its heights, metres.
 pub const SQUARE_M: f64 = 240.0;
 const STEP_M: f64 = 4.0;
-/// Heights beyond each edge, for verges that cross it, and along a whole side.
-const PAD: usize = 3;
+/// Heights beyond each edge, for verges and houses that cross it, and along a whole side.
+const PAD: usize = 6;
 const SIDE: usize = (SQUARE_M / STEP_M) as usize + 1 + 2 * PAD;
 /// What this near a square is sent with it: hedges and banks reach across.
-const MARGIN_M: f64 = 36.0;
+const MARGIN_M: f64 = 48.0;
 /// The hills beyond: spacing, and how far they reach each way.
 const FAR_STEP_M: f64 = 40.0;
 const FAR_CELLS: usize = 200;

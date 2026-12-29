@@ -25,6 +25,10 @@ pub struct RoutePreview {
     pub matched_pct: f64,
     pub line: Vec<[f64; 2]>,
     pub profile: Vec<[f64; 2]>,
+    /// Where it runs, for the scenery: east, north, height and metres from the
+    /// start.
+    #[serde(skip)]
+    pub path: Vec<[f64; 4]>,
 }
 
 /// The figures and shape of one finished ride.
@@ -155,7 +159,7 @@ pub fn fit(area: &AreaPack, track: &[[f64; 2]]) -> Result<(Matched, RoutePreview
 
 /// The route as it will be ridden, with our heights, never the file's.
 pub fn preview(area: &AreaPack, m: &Matched) -> RoutePreview {
-    let (mut line, mut profile) = (Vec::new(), Vec::new());
+    let (mut line, mut profile, mut path) = (Vec::new(), Vec::new(), Vec::new());
     let (mut distance, mut climbing, mut last) = (0.0, 0.0, None::<f64>);
     for (i, &(id, dir)) in m.legs.iter().enumerate() {
         let Some(segment) = area.graph.segment(id) else {
@@ -171,11 +175,13 @@ pub fn preview(area: &AreaPack, m: &Matched) -> RoutePreview {
         let mut d = from;
         loop {
             let at = along(d);
-            line.extend(lonlat(segment.point_at(at).0));
+            let place = segment.point_at(at).0;
+            line.extend(lonlat(place));
             if let Some(h) = area.elev_at(id, at) {
                 climbing += last.map_or(0.0, |l| (h - l).max(0.0));
                 last = Some(h);
                 profile.push([distance + d - from, h]);
+                path.push([place[0], place[1], h, distance + d - from]);
             }
             if d >= to {
                 break;
@@ -190,6 +196,7 @@ pub fn preview(area: &AreaPack, m: &Matched) -> RoutePreview {
         matched_pct: m.matched * 100.0,
         line,
         profile,
+        path,
     }
 }
 
@@ -359,5 +366,10 @@ mod tests {
         assert!((route.distance_m - road.length_m()).abs() < 20.0);
         assert!(route.matched_pct > 99.0);
         assert!(route.line.len() > 2 && !route.profile.is_empty());
+        // The painted line ends where the route does, at the road's height.
+        let [e, n, h, gone] = *route.path.last().unwrap();
+        assert!((gone - route.distance_m).abs() < 0.01);
+        let (id, at, off) = area.graph.nearest([e, n]).unwrap();
+        assert!(off < 0.01 && (area.elev_at(id, at).unwrap() - h).abs() < 0.01);
     }
 }

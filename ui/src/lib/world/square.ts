@@ -67,7 +67,7 @@ export interface Built {
 }
 
 const STEP = 4
-const PAD = 3
+const PAD = 6
 const SIDE = SQUARE / STEP + 1 + 2 * PAD
 /** Ground looked at beyond the edges, so that neighbours agree. */
 const MARGIN = 24
@@ -564,7 +564,15 @@ export function buildSquare(source: Source, ox: number, oy: number): Built {
         cellOf(x, y).trees.push(x, y, height(x, y) - 0.15, scale, luck(9) * 6.28, kind)
     }
 
-  const houses = shapes.filter((s) => s.kind === 'building' && isIn(s.ring[0][0], s.ring[0][1]))
+  // Each belongs to the square its middle is in, so that it hangs over the
+  // edge, where heights run out, as little as can be.
+  const middle = (ring: Point[], k: number) => {
+    const all = ring.map((p) => p[k])
+    return (Math.min(...all) + Math.max(...all)) / 2
+  }
+  const houses = shapes.filter(
+    (s) => s.kind === 'building' && isIn(middle(s.ring, 0), middle(s.ring, 1)),
+  )
   buildHouses(
     houses.map((s) => s.ring),
     [ox, oy],

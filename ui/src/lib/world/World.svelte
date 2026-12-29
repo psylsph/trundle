@@ -2,7 +2,7 @@
   // The detailed first-person view (PLAN §9 Stage C): follows the ride through
   // scenery built from the map as it goes.
   import { onMount, untrack } from 'svelte'
-  import { sceneHills, sceneOpen, sceneSquare } from '../bridge'
+  import { sceneHills, sceneOpen, sceneSquare, sceneWay } from '../bridge'
   import { glide, SWING, type LonLat, type View } from '../camera'
   import MiniMap from '../MiniMap.svelte'
   import { display } from '../display.svelte'
@@ -17,13 +17,16 @@
     overlays: { features: unknown[] } | null
     /** The planned route still ahead. */
     trail: LonLat[]
+    /** Metres of it left, and what changes when it does. */
+    left: number
+    route: unknown
     /** Show how fast it draws. */
     debug: boolean
     /** It cannot be shown after all. */
     onProblem: (problem: string) => void
   }
 
-  let { frame, geojson, overlays, trail, debug, onProblem }: Props = $props()
+  let { frame, geojson, overlays, trail, left, route, debug, onProblem }: Props = $props()
 
   let host: HTMLDivElement
   let world = $state.raw<World | null>(null)
@@ -72,7 +75,7 @@
       if (!frame) return
       shown = glide(shown, toView(eyeOf(frame)), dt, SWING.street)
       try {
-        made.draw(fromView(shown), dt)
+        made.draw(fromView(shown), dt, left)
       } catch (e) {
         cancelAnimationFrame(running)
         onProblem(String(e))
@@ -98,6 +101,22 @@
       cancelAnimationFrame(running)
       fit.disconnect()
       made.dispose()
+    }
+  })
+
+  // The route on the road, and again when it or the map changes.
+  $effect(() => {
+    const w = world
+    void [route, geojson]
+    if (!w) return
+    let over = false
+    sceneWay()
+      .then((way) => {
+        if (!over) w.follow(way)
+      })
+      .catch(() => {})
+    return () => {
+      over = true
     }
   })
 
