@@ -2,6 +2,7 @@
   // Offline MapLibre view: the graph as GeoJSON lines, no basemap tiles and no
   // glyphs (build plan §4.4: no live map service, ever).
   import { onDestroy, onMount } from 'svelte'
+  import { roadLayers } from './mapLayers'
   import { Map as MLMap, Marker, setWorkerUrl, type GeoJSONSource } from 'maplibre-gl'
   import 'maplibre-gl/dist/maplibre-gl.css'
   // MapLibre 6 parses GeoJSON in a worker it cannot locate once bundled;
@@ -116,39 +117,7 @@
     map.addSource('graph', { type: 'geojson', data: geojson as Roads })
     // Footways and cycles read as thin dashed tracks; the rest of the
     // network is coloured by class (build-plan §4.4: offline GeoJSON only).
-    const PATHS = ['footway', 'cycleway', 'path', 'steps']
-    map.addLayer({
-      id: 'roads-paths',
-      type: 'line',
-      source: 'graph',
-      filter: ['in', ['get', 'class'], ['literal', PATHS]],
-      layout: { 'line-cap': 'round', 'line-join': 'round' },
-      paint: {
-        'line-color': '#7d9077',
-        'line-width': ['interpolate', ['linear'], ['zoom'], 11, 0.8, 17, 3.5],
-        'line-dasharray': [2, 1.5],
-      },
-    })
-    map.addLayer({
-      id: 'roads',
-      type: 'line',
-      source: 'graph',
-      filter: ['!in', ['get', 'class'], ['literal', PATHS]],
-      layout: { 'line-cap': 'round', 'line-join': 'round' },
-      paint: {
-        'line-color': [
-          'match',
-          ['get', 'class'],
-          'motorway', '#e78f76',
-          'trunk', '#e2a377',
-          'primary', '#e8c186',
-          'secondary', '#d8c07e',
-          'tertiary', '#cfd4d9',
-          '#d7dde3',
-        ],
-        'line-width': ['interpolate', ['linear'], ['zoom'], 11, 1, 17, 9],
-      },
-    })
+    for (const layer of roadLayers()) map.addLayer(layer as Parameters<typeof map.addLayer>[0])
     if (centre) {
       map.jumpTo({ center: centre, zoom: 15 })
     } else if (!follow) {
@@ -211,7 +180,7 @@
         paint: {
           'fill-extrusion-base': 0,
           'fill-extrusion-height': ['get', 'height_m'],
-          'fill-extrusion-color': '#434c56',
+          'fill-extrusion-color': '#3a434c',
         },
       })
     }
@@ -243,7 +212,7 @@
           id: 'hill',
           type: 'hillshade',
           source: 'dem',
-          paint: { 'hillshade-exaggeration': 0.4, 'hillshade-illumination-direction': 315 },
+          paint: { 'hillshade-exaggeration': 0.25, 'hillshade-illumination-direction': 315 },
         },
         before,
       )
