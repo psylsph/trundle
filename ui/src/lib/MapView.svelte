@@ -232,10 +232,22 @@
     endMarker ??= new Marker({ element: element('map-end', 'End of map') })
     endMarker.setLngLat(end).addTo(map)
   })
+
+  function zoomBy(delta: number) {
+    if (!map) return
+    const z = Math.min(22, Math.max(12, map.getZoom() + delta))
+    map.easeTo({ zoom: z, duration: 200 })
+  }
 </script>
 
 <div class="wrap">
   <div bind:this={node} class="map" role="img" aria-label="Road map"></div>
+  {#if follow && mode !== 'fp'}
+    <div class="zoom">
+      <button type="button" aria-label="Zoom in" onclick={() => zoomBy(1)}>+</button>
+      <button type="button" aria-label="Zoom out" onclick={() => zoomBy(-1)}>−</button>
+    </div>
+  {/if}
   {#if follow}
     <div class="compass" title="North" aria-hidden="true">
       <svg viewBox="0 0 40 40" width="42" height="42">
@@ -270,6 +282,25 @@
   .map {
     width: 100%;
     height: 100%;
+  }
+  .zoom {
+    position: absolute;
+    left: 0.6rem;
+    bottom: 0.6rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+  }
+  .zoom button {
+    width: 2.1rem;
+    height: 2.1rem;
+    font-size: 1.2rem;
+    line-height: 1;
+    color: #e6e9ec;
+    background: #2a323b;
+    border: 1px solid #3a444f;
+    border-radius: 0.4rem;
+    cursor: pointer;
   }
   .compass {
     position: absolute;

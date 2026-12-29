@@ -187,6 +187,13 @@
       if (debugOpen) teleportAt(lon, lat).catch(report)
     }}
   />
+  <button
+    class="uturn"
+    onclick={() => send({ kind: 'uturn' })}
+    data-testid="uturn"
+    title="Turn round (U)"
+    >⟲ U-turn</button
+  >
   {#if frame?.snap.junction}
     <JunctionPanel
       junction={frame.snap.junction}
@@ -250,6 +257,21 @@
     position: relative;
     flex: 1;
     min-height: 0;
+  }
+  .uturn {
+    position: absolute;
+    right: 0.6rem;
+    bottom: 0.6rem;
+    padding: 0.5rem 0.8rem;
+    font-size: 0.95rem;
+    color: #e6e9ec;
+    background: #2a323b;
+    border: 1px solid #3a444f;
+    border-radius: 0.5rem;
+    cursor: pointer;
+  }
+  .uturn:hover {
+    background: #343e49;
   }
   .seg {
     display: flex;
