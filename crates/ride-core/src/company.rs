@@ -35,6 +35,17 @@ const CLOSE_M: f64 = 20.0;
 const FAR_M: f64 = 80.0;
 /// They never let the gap grow beyond this.
 const TETHER_M: f64 = 150.0;
+/// Where each of a group matching the rider's pace rides: metres ahead. Most are
+/// in front, where they can be seen; no two are close enough to touch.
+const PLACES_M: [f64; 5] = [7.0, 10.5, -4.0, 14.0, -7.5];
+/// They drift this far about it, each in their own time, so they look alive.
+const DRIFT_M: f64 = 0.8;
+const DRIFT_S: f64 = 23.0;
+/// How hard they close a gap (m/s for each metre), at most how much quicker or
+/// slower than the rider, and how sharply they can change speed (m/s²).
+const CLOSING: f64 = 0.25;
+const CLOSING_MAX: f64 = 2.5;
+const SURGE: f64 = 1.5;
 /// How long a remark stays up, and the least time between two.
 const SAY_S: f64 = 6.0;
 const QUIET_S: f64 = 25.0;
@@ -49,6 +60,8 @@ pub enum Pace {
     Easy,
     Steady,
     Brisk,
+    /// The rider's own, whatever that is.
+    Match,
 }
 
 /// What prompts a friend to speak.
@@ -64,19 +77,31 @@ enum Cue {
 }
 
 impl Pace {
-    pub fn name(self) -> &'static str {
+    /// The name of the friend in place `i`; each has their own.
+    pub fn name(self, i: usize) -> &'static str {
         match self {
             Pace::Easy => "Robin",
             Pace::Steady => "Alex",
             Pace::Brisk => "Jo",
+            Pace::Match => ["Robin", "Alex", "Jo", "Sam", "Kit"][i % PLACES_M.len()],
         }
     }
 
-    pub fn power_w(self) -> f64 {
+    /// The watts they hold, unless they go by the rider's pace.
+    pub fn power_w(self) -> Option<f64> {
         match self {
-            Pace::Easy => 120.0,
-            Pace::Steady => 170.0,
-            Pace::Brisk => 220.0,
+            Pace::Easy => Some(120.0),
+            Pace::Steady => Some(170.0),
+            Pace::Brisk => Some(220.0),
+            Pace::Match => None,
+        }
+    }
+
+    /// Where the friend in place `i` lines up: metres ahead.
+    fn lines_up_m(self, i: usize) -> f64 {
+        match self {
+            Pace::Match => PLACES_M[i % PLACES_M.len()],
+            _ => 4.0 + 3.0 * i as f64,
         }
     }
 
@@ -117,6 +142,29 @@ impl Pace {
             ],
             (Steady, Distance) => &["Five more done. Good pace.", "Remember to drink."],
             (Brisk, Distance) => &["Five more in the bag!", "Drink, then we go again."],
+            (Match, Start) => &["You set the pace. We're with you."],
+            (Match, Climb) => &[
+                "Hill coming. We'll climb at your pace.",
+                "Up we go, all together.",
+                "Your speed up this one. Nobody gets dropped.",
+            ],
+            (Match, Crest) => &[
+                "That's the top. All still here?",
+                "Nice climb, everyone.",
+                "Over the top together.",
+            ],
+            (Match, Junction) => &[
+                "Which way? We'll follow.",
+                "Junction coming up. You choose.",
+                "Left, right? You lead.",
+            ],
+            (Match, Dropped) => &["Coming back to you!", "Wait for us!"],
+            (Match, Waiting) => &["We'll wait for you.", "Easing up. Come on across."],
+            (Match, Distance) => &[
+                "Five more done. This is a good group.",
+                "Everyone remember to drink.",
+                "Another five. Legs all right?",
+            ],
         }
     }
 }
@@ -132,14 +180,14 @@ struct Friend {
 
 impl Friend {
     /// Watts just now: their own pace, bent to stay with the rider.
-    fn power_w(&self) -> f64 {
+    fn effort_w(&self, power_w: f64) -> f64 {
         let apart = ((self.ahead_m.abs() - CLOSE_M) / (FAR_M - CLOSE_M)).clamp(0.0, 1.0);
         let effort = if self.ahead_m > 0.0 {
             1.0 - 0.8 * apart
         } else {
             1.0 + 0.6 * apart
         };
-        self.pace.power_w() * effort
+        power_w * effort
     }
 }
 
@@ -161,6 +209,8 @@ pub struct Friends {
     /// Distance of the next remark about distance.
     next_mark_m: f64,
     started: bool,
+    /// Seconds ridden, for the drift within a group.
+    ridden_s: f64,
 }
 
 /// Metres between points kept of where the rider has been.
@@ -176,8 +226,9 @@ impl Friends {
             pace,
             v: 0.0,
             // Lined up, not in a heap.
-            ahead_m: 4.0 + 3.0 * i as f64,
-            said: 0,
+            ahead_m: pace.lines_up_m(i),
+            // A group shares its lines, so each starts at a different one.
+            said: i,
         });
         Self {
             friends: friends.collect(),
@@ -190,6 +241,7 @@ impl Friends {
             at_junction: false,
             next_mark_m: MARK_M,
             started: false,
+            ridden_s: 0.0,
         }
     }
 
@@ -197,14 +249,26 @@ impl Friends {
     /// `snap`. Not called while the ride is paused: they wait too.
     pub fn step(&mut self, dt: f64, engine: &Engine, snap: &Snapshot) {
         self.remember(snap);
+        self.ridden_s += dt;
         for i in 0..self.friends.len() {
+            let Some(power_w) = self.friends[i].pace.power_w() else {
+                self.keep_place(i, dt, snap.speed);
+                continue;
+            };
             let ahead_m = self.friends[i].ahead_m;
             let grade_pct = match engine.place_ahead(ahead_m.max(0.0)) {
                 Some(there) => there.grade_pct,
                 None => 0.0,
             };
             let f = &mut self.friends[i];
-            f.v = physics::step(&self.rider, f.v, dt, grade_pct / 100.0, f.power_w(), 0.0);
+            f.v = physics::step(
+                &self.rider,
+                f.v,
+                dt,
+                grade_pct / 100.0,
+                f.effort_w(power_w),
+                0.0,
+            );
             // At the end of the tether they go at the rider's speed.
             if (f.ahead_m >= TETHER_M && f.v > snap.speed)
                 || (f.ahead_m <= -TETHER_M && f.v < snap.speed)
@@ -214,6 +278,23 @@ impl Friends {
             f.ahead_m += (f.v - snap.speed) * dt;
         }
         self.talk(dt, snap);
+    }
+
+    /// One of a group: the rider's speed, bent to hold their place in it. Going
+    /// by speed, not watts, keeps the group whole on any hill at any effort.
+    fn keep_place(&mut self, i: usize, dt: f64, speed: f64) {
+        let f = &mut self.friends[i];
+        let swing = (self.ridden_s / DRIFT_S + i as f64 * 0.37) * std::f64::consts::TAU;
+        let place = f.pace.lines_up_m(i) + DRIFT_M * swing.sin();
+        let closing = ((place - f.ahead_m) * CLOSING).clamp(-CLOSING_MAX, CLOSING_MAX);
+        // Nobody creeps about while the rider stands still.
+        let want = if speed < 0.5 {
+            0.0
+        } else {
+            (speed + closing).max(0.0)
+        };
+        f.v += (want - f.v).clamp(-SURGE * dt, SURGE * dt);
+        f.ahead_m += (f.v - speed) * dt;
     }
 
     fn remember(&mut self, snap: &Snapshot) {
@@ -226,7 +307,7 @@ impl Friends {
         if broken {
             self.trail.clear();
             for (i, f) in self.friends.iter_mut().enumerate() {
-                f.ahead_m = 4.0 + 3.0 * i as f64;
+                f.ahead_m = f.pace.lines_up_m(i);
                 f.v = snap.speed;
             }
         }
@@ -294,23 +375,34 @@ impl Friends {
     }
 
     pub fn companions(&self, engine: &Engine) -> Vec<Companion> {
-        let here = self.trail.last().copied();
+        // Before anyone has moved, the ride so far is where the rider stands.
+        let (position, heading) = engine.pose();
+        let stood = (0.0, position, heading);
+        let first = self.trail.first().copied().unwrap_or(stood);
+        let here = self.trail.last().copied().unwrap_or(stood);
         let all = self.friends.iter().enumerate().filter_map(|(i, f)| {
             let (position, heading) = if f.ahead_m >= 0.0 {
                 let there = engine.place_ahead(f.ahead_m)?;
                 (there.position, there.heading)
             } else {
-                let at = here?.0 + f.ahead_m;
+                let at = here.0 + f.ahead_m;
                 let i = self.trail.partition_point(|t| t.0 < at);
-                let b = self.trail.get(i).or(self.trail.last())?;
-                let a = self.trail.get(i.wrapping_sub(1)).unwrap_or(b);
-                let t = ((at - a.0) / (b.0 - a.0).max(0.01)).clamp(0.0, 1.0);
-                let mix = |k: usize| a.1[k] + (b.1[k] - a.1[k]) * t;
-                ([mix(0), mix(1)], b.2)
+                let b = self.trail.get(i).copied().unwrap_or(here);
+                if i == 0 {
+                    // Further back than the ride goes: straight back from its start.
+                    let (from, p, h) = first;
+                    let back = from - at;
+                    ([p[0] - back * h.cos(), p[1] - back * h.sin()], h)
+                } else {
+                    let a = self.trail[i - 1];
+                    let t = ((at - a.0) / (b.0 - a.0).max(0.01)).clamp(0.0, 1.0);
+                    let mix = |k: usize| a.1[k] + (b.1[k] - a.1[k]) * t;
+                    ([mix(0), mix(1)], b.2)
+                }
             };
             let says = self.saying.filter(|s| s.0 == i).map(|s| s.1.to_string());
             Some(Companion {
-                name: f.pace.name().into(),
+                name: f.pace.name(i).into(),
                 ghost: false,
                 position,
                 heading,
@@ -504,6 +596,48 @@ mod tests {
         let (friends, engine, _) = ride(&[Pace::Steady], 170.0, 600);
         let c = &friends.companions(&engine)[0];
         assert!(c.ahead_m.abs() < CLOSE_M, "{c:?}");
+    }
+
+    #[test]
+    fn a_group_matches_whatever_pace_you_ride() {
+        // The road climbs from 1.5 km.
+        let mut engine = engine(road(3000.0));
+        let mut group = Friends::new(&[Pace::Match; 5], RiderParams::default());
+        let mut spoke = std::collections::BTreeSet::new();
+        let mut check = |group: &Friends, engine: &Engine, within: f64| {
+            let all = group.companions(engine);
+            assert_eq!(all.len(), 5);
+            let x = engine.pose().0[0];
+            for (c, place) in all.iter().zip(PLACES_M) {
+                assert!((c.ahead_m - place).abs() < within, "{place}: {c:?}");
+                // Drawn where they say they are, from before the start.
+                assert!((c.position[0] - x - c.ahead_m).abs() < 3.0, "{c:?}, {x}");
+                if c.says.is_some() {
+                    spoke.insert(c.name.clone());
+                }
+            }
+            let names: std::collections::BTreeSet<_> = all.iter().map(|c| &c.name).collect();
+            assert_eq!(names.len(), 5, "a name each");
+        };
+        check(&group, &engine, 0.1);
+        // Gentle, hard, a sprint, stopped, then gently up the hill.
+        for (power_w, seconds) in [
+            (90.0, 60),
+            (280.0, 60),
+            (700.0, 10),
+            (0.0, 120),
+            (150.0, 90),
+        ] {
+            for _ in 0..20 * seconds {
+                let snap = engine.step(0.05, power_w, RideAction::Camera);
+                group.step(0.05, &engine, &snap);
+                check(&group, &engine, 12.0);
+            }
+            if power_w > 0.0 && power_w < 700.0 {
+                check(&group, &engine, 2.5);
+            }
+        }
+        assert!(spoke.len() > 1, "{spoke:?}");
     }
 
     #[test]

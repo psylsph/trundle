@@ -599,7 +599,9 @@ the UI lint/tests/build. No CI step calls a live map service.
   loop, and the preview shows the climbing.
 - **AI riding friends** (first step built 2026-12-29, `ride-core::company`):
   Robin, Alex and Jo hold an easy, steady or brisk pace, wait or press on to
-  stay within sight, and say canned lines about the road. Still to do, ask
+  stay within sight, and say canned lines about the road. Or a group of three,
+  four or five (Sam and Kit join) matches the rider's pace: they go by the
+  rider's speed, not watts, so the group stays whole. Still to do, ask
   first: small local models for conversation or pacing advice. Offline-first
   like the map: no cloud, local model behind a trait, optional. Never blocks
   the ride; the engine doesn't depend on the friend existing.

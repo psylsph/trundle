@@ -9,6 +9,11 @@ export const FRIENDS = [
   { value: 'steady', label: 'Alex, Steady (170 W)', paces: ['steady'] },
   { value: 'brisk', label: 'Jo, Brisk (220 W)', paces: ['brisk'] },
   { value: 'all', label: 'All Three', paces: ['easy', 'steady', 'brisk'] },
+  ...[3, 4, 5].map((n) => ({
+    value: `match${n}`,
+    label: `Group of ${n}, Match My Pace`,
+    paces: Array<string>(n).fill('match'),
+  })),
 ]
 
 export function pacesOf(value: string): string[] {
@@ -16,7 +21,13 @@ export function pacesOf(value: string): string[] {
 }
 
 /** Jersey colours, none of them the rider's magenta or the route's purple. */
-const JERSEYS: Record<string, string> = { Robin: '#e4572e', Alex: '#1769c2', Jo: '#12803f' }
+const JERSEYS: Record<string, string> = {
+  Robin: '#e4572e',
+  Alex: '#1769c2',
+  Jo: '#12803f',
+  Sam: '#f2b705',
+  Kit: '#0fa3a3',
+}
 export const jersey = (c: Companion) => (c.ghost ? '#f4f7f8' : (JERSEYS[c.name] ?? '#1769c2'))
 
 /** Where they are, in words: a race goes by time, company by distance. */
@@ -32,7 +43,7 @@ export function describeGap(c: Companion): string {
 }
 
 /** Friends ride a little to one side, so they do not hide the road. */
-const ASIDE_M = [-1.3, 1.3, -2.2]
+const ASIDE_M = [-1.3, 1.3, -2.2, -1.3, 1.3]
 /** Rider and bike, metres tall, as seen from the saddle. */
 const TALL_M = 1.75
 const M_PER_DEG = 111_320

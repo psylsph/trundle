@@ -34,6 +34,11 @@ describe('company', () => {
     expect(jersey(ghost)).not.toBe(jersey(friend))
   })
 
+  it('gives each of a group their own colour', () => {
+    const names = ['Robin', 'Alex', 'Jo', 'Sam', 'Kit']
+    expect(new Set(names.map((name) => jersey({ ...friend, name }))).size).toBe(5)
+  })
+
   it('draws riders ahead smaller with distance, and none behind', () => {
     const north = (m: number): [number, number] => [-1, 51 + m / 111_320]
     const size = (m: number) => sizeFromSaddle([-1, 51], 0, north(m), 600)
@@ -50,6 +55,7 @@ describe('company', () => {
 
   it('asks along who was chosen', () => {
     expect(pacesOf('all')).toHaveLength(3)
+    for (const n of [3, 4, 5]) expect(pacesOf(`match${n}`)).toEqual(Array(n).fill('match'))
     expect(pacesOf('none')).toEqual([])
     expect(pacesOf('someone from an older version')).toEqual([])
   })
