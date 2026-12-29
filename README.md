@@ -3,6 +3,8 @@
 ![CI](https://github.com/psylsph/trundle/actions/workflows/ci.yml/badge.svg)
 [![Release](https://img.shields.io/github/v/release/psylsph/trundle?sort=semver)](https://github.com/psylsph/trundle/releases/latest)
 
+**[psylsph.github.io/trundle](https://psylsph.github.io/trundle)** — screenshots and downloads.
+
 **Ride the roads round home on your turbo trainer.**
 
 Trundle is a desktop app that connects to a **Wahoo KICKR CORE** over Bluetooth
