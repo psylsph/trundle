@@ -56,6 +56,7 @@ jobs:
   build:
     name: ${{ matrix.runner }}
     needs: verify-version
+    runs-on: ${{ matrix.runner }}
     permissions:
       contents: write
     strategy:
