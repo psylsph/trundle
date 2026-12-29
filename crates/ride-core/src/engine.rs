@@ -11,8 +11,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::area::AreaPack;
 use crate::config::FeelSettings;
+use crate::gpx::{Route, RouteStatus};
 use crate::graph::{Dir, NodeId, SegmentId};
-use crate::nav::{self, Exit, LOCK_M, LOOKAHEAD_M, Route};
+use crate::nav::{self, Exit, LOCK_M, LOOKAHEAD_M};
 use crate::physics;
 
 /// `gradient_ahead` looks this far ahead, metres (§4.1 Snapshot).
@@ -120,6 +121,9 @@ pub struct Snapshot {
     pub distance: f64,
     pub junction: Option<JunctionView>,
     pub trainer: TrainerStatus,
+    /// Only on a GPX ride.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub route: Option<RouteStatus>,
 }
 
 /// The gradient-feel pipeline (§4): rate limit, clamp to the machine's range,
@@ -317,8 +321,8 @@ impl Engine {
         }
     }
 
-    /// A precomputed route ("take me home", a GPX ride): preselects each
-    /// turn; choosing another exit overrides it (build plan §8).
+    /// A GPX route: preselects each turn; choosing another exit overrides it
+    /// (build plan §8).
     pub fn set_route(&mut self, route: Route) {
         self.route = Some(route);
     }
@@ -332,9 +336,12 @@ impl Engine {
             return self.snapshot(junction);
         }
         self.power = power_w;
-        self.apply_route_preselect();
         self.integrate(dt, power_w);
+        self.turn_back_with_route();
         self.arrive_if_needed();
+        if let Some(route) = &mut self.route {
+            route.follow(&self.area.graph, (self.seg, self.dir), self.at_m);
+        }
         self.update_feel(dt);
         self.update_cadence();
         self.snapshot(junction)
@@ -379,27 +386,6 @@ impl Engine {
                     self.then = None;
                 }
             }
-        }
-    }
-
-    fn apply_route_preselect(&mut self) {
-        if !self.want_home || self.chosen.is_some() {
-            return;
-        }
-        let Some(route) = self.route.clone() else {
-            return;
-        };
-        let Some(view) = self.junction_view() else {
-            return;
-        };
-        if view.locked {
-            return;
-        }
-        let Some(next) = self.decision() else {
-            return;
-        };
-        if let Some(idx) = route.preselect(next.segment, &view.exits) {
-            self.chosen = Some(idx);
         }
     }
 
@@ -482,6 +468,9 @@ impl Engine {
                 Dir::Forward => overshoot,
                 Dir::Reverse => new_len - overshoot,
             };
+            if let Some(route) = &mut self.route {
+                route.follow(&self.area.graph, (segment, dir), self.at_m);
+            }
         }
         let len = self
             .area
@@ -496,6 +485,7 @@ impl Engine {
     /// staggered crossroads, else the default.
     fn turn(&mut self) -> (SegmentId, Dir) {
         let choices = nav::choices(&self.area.graph, self.seg, self.dir);
+        let routed = self.route_choice((self.seg, self.dir), &choices);
         let then = self.then.take();
         let idx = self
             .chosen
@@ -505,6 +495,7 @@ impl Engine {
                     .iter()
                     .position(|c| then == Some((c.hop.segment, c.hop.dir)))
             })
+            .or(routed)
             .unwrap_or(0)
             .min(choices.len() - 1);
         let choice = &choices[idx];
@@ -517,6 +508,7 @@ impl Engine {
         let idx = self
             .chosen
             .take()
+            .or_else(|| self.route_ring((self.seg, self.dir), ring))
             .unwrap_or_else(|| nav::roundabout_default(&self.area.graph, self.seg, ring))
             .min(ring.len() - 1);
         self.ring_exit = Some((ring[idx].segment, ring[idx].dir));
@@ -590,6 +582,7 @@ impl Engine {
                 let next = if nav::is_decision(&ranked) {
                     let choices = nav::choices(&self.area.graph, seg, dir);
                     let pending = then.take();
+                    let routed = self.route_choice((seg, dir), &choices);
                     let idx = chosen
                         .take()
                         .or_else(|| {
@@ -597,6 +590,7 @@ impl Engine {
                                 .iter()
                                 .position(|c| pending == Some((c.hop.segment, c.hop.dir)))
                         })
+                        .or(routed)
                         .unwrap_or(0)
                         .min(choices.len() - 1);
                     then = choices[idx].then.as_ref().map(|e| (e.segment, e.dir));
@@ -651,6 +645,36 @@ impl Engine {
         };
     }
 
+    /// Where an out-and-back route turns round in the road, so does the rider.
+    fn turn_back_with_route(&mut self) {
+        let turns = self
+            .route
+            .as_ref()
+            .is_some_and(|r| r.turns_here(&self.area.graph, (self.seg, self.dir), self.at_m));
+        if turns {
+            self.dir = self.dir.flipped();
+            self.chosen = None;
+            self.ring_exit = None;
+            self.then = None;
+        }
+    }
+
+    fn route_choice(&self, arriving: (SegmentId, Dir), choices: &[nav::Choice]) -> Option<usize> {
+        let ways: Vec<_> = choices
+            .iter()
+            .map(|c| {
+                let then = c.then.as_ref().map(|e| (e.segment, e.dir));
+                ((c.hop.segment, c.hop.dir), then)
+            })
+            .collect();
+        self.route.as_ref()?.pick(arriving, &ways)
+    }
+
+    fn route_ring(&self, arriving: (SegmentId, Dir), ring: &[Exit]) -> Option<usize> {
+        let exits: Vec<_> = ring.iter().map(|e| (e.segment, e.dir)).collect();
+        self.route.as_ref()?.ring_pick(arriving, &exits)
+    }
+
     fn distance_to_node(&self) -> f64 {
         nav::distance_to_node(&self.area.graph, self.seg, self.dir, self.at_m)
     }
@@ -672,14 +696,18 @@ impl Engine {
         };
         let ranked = nav::exits(&self.area.graph, next.segment, next.dir, 0.0);
         let dead_end = ranked.iter().all(|e| e.uturn);
+        let arriving = (next.segment, next.dir);
+        let routed;
         let (exits, roundabout, default_exit) =
             match nav::roundabout_exits(&self.area.graph, next.segment, next.dir) {
                 Some(ring) => {
                     let def = nav::roundabout_default(&self.area.graph, next.segment, &ring);
+                    routed = self.route_ring(arriving, &ring);
                     (ring, true, def)
                 }
                 None => {
                     let choices = nav::choices(&self.area.graph, next.segment, next.dir);
+                    routed = self.route_choice(arriving, &choices);
                     (choices.iter().map(nav::Choice::exit).collect(), false, 0)
                 }
             };
@@ -690,7 +718,7 @@ impl Engine {
         Some(JunctionView {
             node,
             exits,
-            chosen: self.chosen.or(pending),
+            chosen: self.chosen.or(pending).or(routed),
             locked: nav::is_locked(next.distance_m),
             distance_m: next.distance_m,
             roundabout,
@@ -722,6 +750,10 @@ impl Engine {
             distance: self.distance,
             junction,
             trainer: self.trainer.clone(),
+            route: self
+                .route
+                .as_ref()
+                .map(|r| r.status(&self.area.graph, self.at_m)),
         }
     }
 }
@@ -729,6 +761,7 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::gpx::Matched;
     use crate::graph::{Segment, SegmentTags};
 
     /// Build an area: `nodes` in order, then segments `(from, to, points,
@@ -951,19 +984,30 @@ mod tests {
     }
 
     #[test]
-    fn route_preselects_turns_for_take_me_home() {
-        let mut e = engine(t_area(), 0, 50.0);
-        e.set_route(Route {
-            steps: vec![crate::nav::RouteStep {
-                segment: 0,
-                exit_segment: 3,
-            }],
+    fn a_route_takes_its_turns_and_the_rider_can_leave_it() {
+        let route = Route::new(&Matched {
+            legs: vec![(0, Dir::Forward), (3, Dir::Forward)],
+            start_at_m: 50.0,
+            end_at_m: 50.0,
+            matched: 1.0,
+            turns: Vec::new(),
         });
-        e.step(0.05, 100.0, RideAction::GoHome);
+        let mut e = engine(t_area(), 0, 50.0);
+        e.set_route(route.clone());
         for _ in 0..400 {
             e.step(0.05, 100.0, RideAction::Camera);
         }
         assert_eq!(e.seg, 3, "route preselected Close");
+
+        let mut e = engine(t_area(), 0, 50.0);
+        e.set_route(route);
+        e.step(0.05, 100.0, RideAction::SelectExit(0));
+        let mut snap = e.step(0.05, 100.0, RideAction::Camera);
+        for _ in 0..400 {
+            snap = e.step(0.05, 100.0, RideAction::Camera);
+        }
+        assert_ne!(e.seg, 3);
+        assert!(!snap.route.unwrap().on_route);
     }
 
     #[test]

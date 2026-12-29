@@ -1,0 +1,251 @@
+//! What the screens need to draw a route: a GPX file about to be ridden, or a
+//! ride just finished. Lines are `[lon, lat]`; profiles `[distance, height]`.
+
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
+
+use serde::Serialize;
+
+use ride_core::area::AreaPack;
+use ride_core::gpx::{self, Matched};
+use ride_core::graph::Dir;
+use ride_data::coords::{bng_to_wgs84, wgs84_to_bng};
+use ride_record::log::Ride;
+use ride_record::rides::Summary;
+
+/// As fine as the roads themselves, so the trail stays on them round bends.
+const STEP_M: f64 = 5.0;
+
+#[derive(Debug, Serialize)]
+pub struct RoutePreview {
+    pub distance_m: f64,
+    pub climbing_m: f64,
+    /// Share of the file that lies on roads of the map, percent.
+    pub matched_pct: f64,
+    pub line: Vec<[f64; 2]>,
+    pub profile: Vec<[f64; 2]>,
+}
+
+/// The figures and shape of one finished ride.
+#[derive(Debug, Serialize)]
+pub struct RideDetail {
+    #[serde(flatten)]
+    pub summary: Summary,
+    pub average_speed_mps: f64,
+    pub max_speed_mps: f64,
+    pub max_power_w: f64,
+    pub average_cadence_rpm: f64,
+    pub max_heart_rate_bpm: Option<u8>,
+    pub line: Vec<[f64; 2]>,
+    pub profile: Vec<[f64; 2]>,
+}
+
+/// A saved route opened again.
+#[derive(Debug, Serialize)]
+pub struct OpenRoute {
+    pub name: String,
+    pub gpx: String,
+    pub preview: RoutePreview,
+}
+
+fn path_of(dir: &Path, name: &str) -> PathBuf {
+    dir.join(format!("{name}.gpx"))
+}
+
+/// Saved routes by name, newest first.
+pub fn saved(dir: &Path) -> Vec<String> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut found: Vec<(SystemTime, String)> = entries
+        .flatten()
+        .filter_map(|e| {
+            let name = e.file_name().into_string().ok()?;
+            let name = name.strip_suffix(".gpx")?.to_string();
+            Some((e.metadata().ok()?.modified().ok()?, name))
+        })
+        .collect();
+    found.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+    found.into_iter().map(|(_, name)| name).collect()
+}
+
+/// Keep a GPX file under its own name, without its folder or anything a file
+/// name cannot hold. Never replaces a different route: that one gets a number.
+pub fn save(dir: &Path, file: &str, xml: &str) -> std::io::Result<String> {
+    let base = match file
+        .len()
+        .checked_sub(4)
+        .and_then(|i| file.split_at_checked(i))
+    {
+        Some((stem, ext)) if ext.eq_ignore_ascii_case(".gpx") => stem,
+        _ => file,
+    };
+    let clean: String = base
+        .chars()
+        .map(|c| match c {
+            '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => ' ',
+            c if c.is_control() => ' ',
+            c => c,
+        })
+        .take(80)
+        .collect();
+    let clean = clean.trim_matches(|c: char| c == '.' || c.is_whitespace());
+    let clean = if clean.is_empty() { "Route" } else { clean };
+    std::fs::create_dir_all(dir)?;
+    let mut name = clean.to_string();
+    let mut n = 2;
+    loop {
+        let path = path_of(dir, &name);
+        if !path.exists() {
+            std::fs::write(path, xml)?;
+            return Ok(name);
+        }
+        if std::fs::read(&path).is_ok_and(|old| old == xml.as_bytes()) {
+            return Ok(name);
+        }
+        name = format!("{clean} {n}");
+        n += 1;
+    }
+}
+
+/// The file of a saved route. Only names that [`saved`] lists are accepted, so
+/// a name can never leave the folder.
+pub fn find(dir: &Path, name: &str) -> Result<PathBuf, String> {
+    saved(dir)
+        .iter()
+        .find(|s| *s == name)
+        .map(|s| path_of(dir, s))
+        .ok_or_else(|| "that route is no longer saved".into())
+}
+
+fn lonlat([e, n]: [f64; 2]) -> Option<[f64; 2]> {
+    bng_to_wgs84(e, n).ok().map(|(lat, lon)| [lon, lat])
+}
+
+/// Fit a GPX file to the area's roads.
+pub fn plan(area: &AreaPack, xml: &str) -> Result<Matched, String> {
+    let track = gpx::parse(xml)?
+        .into_iter()
+        .map(|[lat, lon]| wgs84_to_bng(lat, lon).map(|(e, n)| [e, n]))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| e.to_string())?;
+    gpx::match_track(&area.graph, &track)
+}
+
+/// The route as it will be ridden, with our heights, never the file's.
+pub fn preview(area: &AreaPack, m: &Matched) -> RoutePreview {
+    let (mut line, mut profile) = (Vec::new(), Vec::new());
+    let (mut distance, mut climbing, mut last) = (0.0, 0.0, None::<f64>);
+    for (i, &(id, dir)) in m.legs.iter().enumerate() {
+        let Some(segment) = area.graph.segment(id) else {
+            continue;
+        };
+        let length = segment.length_m();
+        // Measured in the direction of travel.
+        let along = |at: f64| match dir {
+            Dir::Forward => at,
+            Dir::Reverse => length - at,
+        };
+        let (from, to) = m.span(&area.graph, i);
+        let mut d = from;
+        loop {
+            let at = along(d);
+            line.extend(lonlat(segment.point_at(at).0));
+            if let Some(h) = area.elev_at(id, at) {
+                climbing += last.map_or(0.0, |l| (h - l).max(0.0));
+                last = Some(h);
+                profile.push([distance + d - from, h]);
+            }
+            if d >= to {
+                break;
+            }
+            d = (d + STEP_M).min(to);
+        }
+        distance += to - from;
+    }
+    RoutePreview {
+        distance_m: distance,
+        climbing_m: climbing,
+        matched_pct: m.matched * 100.0,
+        line,
+        profile,
+    }
+}
+
+pub fn detail(summary: Summary, ride: &Ride) -> RideDetail {
+    let samples = &ride.samples;
+    let pedalled: Vec<f64> = samples
+        .iter()
+        .map(|s| s.cadence_rpm)
+        .filter(|&c| c > 0.0)
+        .collect();
+    let max = |f: fn(&ride_record::log::Sample) -> f64| samples.iter().map(f).fold(0.0, f64::max);
+    // A point every few seconds is plenty to draw.
+    let every = samples.len() / 1500 + 1;
+    RideDetail {
+        average_speed_mps: summary.distance_m / summary.duration_s.max(1.0),
+        max_speed_mps: max(|s| s.speed_mps),
+        max_power_w: max(|s| s.power_w),
+        average_cadence_rpm: pedalled.iter().sum::<f64>() / pedalled.len().max(1) as f64,
+        max_heart_rate_bpm: samples.iter().filter_map(|s| s.heart_rate_bpm).max(),
+        line: samples
+            .iter()
+            .step_by(every)
+            .filter_map(|s| lonlat(s.position))
+            .collect(),
+        profile: samples
+            .iter()
+            .step_by(every)
+            .map(|s| [s.distance_m, s.elevation_m])
+            .collect(),
+        summary,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn routes_are_kept_by_name_and_never_overwritten() {
+        let dir = tempfile::tempdir().unwrap();
+        let dir = dir.path().join("routes");
+        assert!(saved(&dir).is_empty());
+        assert_eq!(save(&dir, "Sunday Loop.GPX", "a").unwrap(), "Sunday Loop");
+        // The same file again is the same route; a different one is another.
+        assert_eq!(save(&dir, "Sunday Loop.gpx", "a").unwrap(), "Sunday Loop");
+        assert_eq!(save(&dir, "Sunday Loop.gpx", "b").unwrap(), "Sunday Loop 2");
+        assert_eq!(saved(&dir).len(), 2);
+        let path = find(&dir, "Sunday Loop").unwrap();
+        assert_eq!(std::fs::read_to_string(path).unwrap(), "a");
+    }
+
+    #[test]
+    fn route_names_cannot_leave_the_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let routes = dir.path().join("routes");
+        std::fs::write(dir.path().join("secret.gpx"), "x").unwrap();
+        assert_eq!(save(&routes, "../secret.gpx", "a").unwrap(), "secret");
+        assert_eq!(save(&routes, "é.gpx", "a").unwrap(), "é");
+        assert_eq!(save(&routes, "..", "a").unwrap(), "Route");
+        assert!(find(&routes, "../secret").is_err());
+        assert!(routes.join("secret.gpx").exists());
+    }
+
+    #[test]
+    fn a_gpx_over_the_village_is_fitted_and_measured() {
+        let area = crate::demo_area().unwrap();
+        let road = area.graph.segment(0).unwrap();
+        let points: String = road
+            .points
+            .iter()
+            .filter_map(|&p| lonlat(p))
+            .map(|[lon, lat]| format!("<trkpt lat=\"{lat}\" lon=\"{lon}\"/>"))
+            .collect();
+        let gpx = format!("<gpx><trk><trkseg>{points}</trkseg></trk></gpx>");
+        let route = preview(&area, &plan(&area, &gpx).unwrap());
+        assert!((route.distance_m - road.length_m()).abs() < 20.0);
+        assert!(route.matched_pct > 99.0);
+        assert!(route.line.len() > 2 && !route.profile.is_empty());
+    }
+}

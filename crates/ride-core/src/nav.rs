@@ -314,33 +314,6 @@ fn wrap_deg(d: f64) -> f64 {
     d
 }
 
-/// A chosen path for "take me home" or a GPX route: which segment to be on
-/// and which ranked exit to preselect at its end node. Routing search lands
-/// with take-me-home (implementation-plan §7.4); the engine only applies
-/// preselections.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct RouteStep {
-    pub segment: SegmentId,
-    /// The exit segment to take at the end of `segment`.
-    pub exit_segment: SegmentId,
-}
-
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Route {
-    pub steps: Vec<RouteStep>,
-}
-
-impl Route {
-    /// Given the current segment and the ranked exits at its end node, return
-    /// the index of the preselected exit, or `None` to keep the default.
-    pub fn preselect(&self, segment: SegmentId, ranked: &[Exit]) -> Option<usize> {
-        let step = self.steps.iter().find(|s| s.segment == segment)?;
-        ranked
-            .iter()
-            .position(|e| e.segment == step.exit_segment && !e.uturn)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -542,26 +515,5 @@ mod tests {
         g.finish();
         assert!((distance_to_node(&g, 0, Dir::Forward, 95.0) - 5.0).abs() < 1e-9);
         assert!((distance_to_node(&g, 0, Dir::Reverse, 95.0) - 95.0).abs() < 1e-9);
-    }
-
-    #[test]
-    fn route_preselects_by_exit_segment() {
-        let g = t_graph();
-        let ex = exits(&g, 0, Dir::Forward, 90.0);
-        let route = Route {
-            steps: vec![RouteStep {
-                segment: 0,
-                exit_segment: 1,
-            }],
-        };
-        // seg1 (the same-name continuation) ranks first.
-        assert_eq!(route.preselect(0, &ex), Some(0));
-        let other = Route {
-            steps: vec![RouteStep {
-                segment: 9,
-                exit_segment: 1,
-            }],
-        };
-        assert_eq!(other.preselect(0, &ex), None);
     }
 }

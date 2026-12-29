@@ -11,13 +11,14 @@
 //! - `graph` — nodes, segments, spatial index ✅
 //! - `nav` — junction lookahead, exit ranking, selection lock, U-turns ✅
 //! - `engine` — the 20 Hz fixed step, `RideConfig`, `RideAction`, `Snapshot` ✅
-//! - `gpx` — parse to `GpxTrack`
+//! - `gpx` — parse, match to the roads, follow ✅
 //! - `area` — `AreaPack` load/save ✅
 //! - `config` — rider settings, gradient-feel settings, units ✅
 
 pub mod area;
 pub mod config;
 pub mod engine;
+pub mod gpx;
 pub mod graph;
 pub mod nav;
 pub mod physics;

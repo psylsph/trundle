@@ -8,6 +8,7 @@ description = "Physics, road graph, navigation, GPX, engine and area types for T
 serde.workspace = true
 bincode.workspace = true
 thiserror.workspace = true
+quick-xml = "0.38"
 
 [dev-dependencies]
 proptest.workspace = true

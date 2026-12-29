@@ -202,6 +202,25 @@ impl Graph {
         out
     }
 
+    /// Every segment within `r` metres of `pos`: segment, distance along its
+    /// point order, and offset.
+    pub fn within(&self, pos: [f64; 2], r: f64) -> Vec<(SegmentId, f64, f64)> {
+        let mut ids = Vec::new();
+        for cx in cell(pos[0] - r)..=cell(pos[0] + r) {
+            for cy in cell(pos[1] - r)..=cell(pos[1] + r) {
+                ids.extend(self.grid.get(&(cx, cy)).into_iter().flatten().copied());
+            }
+        }
+        ids.sort_unstable();
+        ids.dedup();
+        ids.into_iter()
+            .filter_map(|id| {
+                let (at, off) = nearest_on_segment(&self.segments[id as usize], pos)?;
+                (off <= r).then_some((id, at, off))
+            })
+            .collect()
+    }
+
     /// Nearest point on the graph to `pos`: segment, distance along its point
     /// order, and the offset from the centre line, metres.
     pub fn nearest(&self, pos: [f64; 2]) -> Option<(SegmentId, f64, f64)> {

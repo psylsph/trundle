@@ -1,0 +1,447 @@
+//! GPX routes: read the points, fit them to the road graph, and follow them.
+
+use quick_xml::Reader;
+use quick_xml::events::Event;
+
+use crate::graph::{Dir, Graph, SegmentId};
+use crate::nav;
+
+/// A road travelled one way.
+pub type Leg = (SegmentId, Dir);
+
+/// Track and route points as `[lat, lon]`, in file order. Heights are ignored.
+pub fn parse(xml: &str) -> Result<Vec<[f64; 2]>, String> {
+    let mut reader = Reader::from_str(xml);
+    let mut out = Vec::new();
+    loop {
+        match reader.read_event().map_err(|_| "that is not a GPX file")? {
+            Event::Start(e) | Event::Empty(e)
+                if matches!(e.local_name().as_ref(), b"trkpt" | b"rtept") =>
+            {
+                let number = |key: &str| -> Option<f64> {
+                    let a = e.try_get_attribute(key).ok()??;
+                    std::str::from_utf8(&a.value).ok()?.trim().parse().ok()
+                };
+                match (number("lat"), number("lon")) {
+                    (Some(lat), Some(lon)) => out.push([lat, lon]),
+                    _ => return Err("a GPX point has no position".into()),
+                }
+            }
+            Event::Eof => break,
+            _ => {}
+        }
+    }
+    if out.len() < 2 {
+        return Err("that file has no track or route".into());
+    }
+    Ok(out)
+}
+
+const SAMPLE_M: f64 = 15.0;
+const NEAR_M: f64 = 30.0;
+const TURN_COST: f64 = 4.0;
+
+/// A track fitted to the roads.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Matched {
+    pub legs: Vec<Leg>,
+    /// Where on the first leg the route starts, along its point order.
+    pub start_at_m: f64,
+    /// Where on the last leg it ends.
+    pub end_at_m: f64,
+    /// Legs that stop part-way and turn back: index, and where along the
+    /// segment's point order. The next leg is the same road the other way.
+    pub turns: Vec<(usize, f64)>,
+    /// Share of the track that lies on a road we could follow, 0..=1.
+    pub matched: f64,
+}
+
+#[derive(Clone)]
+struct State {
+    leg: Leg,
+    at_m: f64,
+    cost: f64,
+    /// Index of the state before, in the layer before.
+    back: usize,
+    /// Legs entered getting here from there.
+    path: Vec<Leg>,
+}
+
+fn length(graph: &Graph, leg: Leg) -> f64 {
+    graph.segment(leg.0).map_or(0.0, |s| s.length_m())
+}
+
+/// Metres travelled along `leg` at point-order position `at_m`.
+fn along(graph: &Graph, leg: Leg, at_m: f64) -> f64 {
+    match leg.1 {
+        Dir::Forward => at_m,
+        Dir::Reverse => length(graph, leg) - at_m,
+    }
+}
+
+/// Shortest drive from one place on a leg to another, up to `limit` metres:
+/// the distance and the legs entered.
+fn drive(graph: &Graph, from: (Leg, f64), to: (Leg, f64), limit: f64) -> Option<(f64, Vec<Leg>)> {
+    let (a, b) = (along(graph, from.0, from.1), along(graph, to.0, to.1));
+    // A little backwards is GPS wander, not a lap of the block.
+    if from.0 == to.0 && b >= a - 10.0 {
+        return Some(((b - a).max(0.0), Vec::new()));
+    }
+    // Turning round part-way along a road, as at the far end of an out-and-back.
+    if from.0.0 == to.0.0 && from.0.1 != to.0.1 {
+        return Some(((to.1 - from.1).abs(), vec![to.0]));
+    }
+    let mut open = vec![(length(graph, from.0) - a, from.0, Vec::<Leg>::new())];
+    let mut done: Vec<Leg> = Vec::new();
+    while let Some(i) = (0..open.len()).min_by(|&i, &j| open[i].0.total_cmp(&open[j].0)) {
+        let (d, leg, path) = open.swap_remove(i);
+        if d + b > limit {
+            return None;
+        }
+        for e in nav::exits(graph, leg.0, leg.1, 0.0) {
+            let next = (e.segment, e.dir);
+            let mut path = path.clone();
+            path.push(next);
+            if next == to.0 {
+                return Some((d + b, path));
+            }
+            if !done.contains(&next) {
+                done.push(next);
+                open.push((d + length(graph, next), next, path));
+            }
+        }
+    }
+    None
+}
+
+/// Points every `SAMPLE_M` along the track.
+fn resample(track: &[[f64; 2]]) -> Vec<[f64; 2]> {
+    let mut out = vec![track[0]];
+    let mut since = 0.0;
+    for w in track.windows(2) {
+        let d = (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]);
+        let mut at = SAMPLE_M - since;
+        while at <= d {
+            let t = at / d;
+            out.push([
+                w[0][0] + (w[1][0] - w[0][0]) * t,
+                w[0][1] + (w[1][1] - w[0][1]) * t,
+            ]);
+            at += SAMPLE_M;
+        }
+        since = (since + d) % SAMPLE_M;
+    }
+    out.push(track[track.len() - 1]);
+    out
+}
+
+/// Fit a track (BNG metres) to the roads: of the roads near each point, pick
+/// the chain that can be driven with the least detour.
+pub fn match_track(graph: &Graph, track: &[[f64; 2]]) -> Result<Matched, String> {
+    if track.len() < 2 {
+        return Err("that route is too short".into());
+    }
+    let samples = resample(track);
+    let mut layers: Vec<Vec<State>> = Vec::new();
+    let mut last_point = samples[0];
+    let mut missed = 0usize;
+    for &p in &samples {
+        let mut layer = Vec::new();
+        for (segment, at_m, off) in graph.within(p, NEAR_M) {
+            for dir in [Dir::Forward, Dir::Reverse] {
+                let one_way = graph.segment(segment).is_some_and(|s| s.tags.one_way);
+                if one_way && dir == Dir::Reverse {
+                    continue;
+                }
+                let leg = (segment, dir);
+                let mut state = State {
+                    leg,
+                    at_m,
+                    cost: off / 8.0,
+                    back: 0,
+                    path: Vec::new(),
+                };
+                let Some(before) = layers.last() else {
+                    layer.push(state);
+                    continue;
+                };
+                let straight = (p[0] - last_point[0]).hypot(p[1] - last_point[1]);
+                let best = before
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, s)| {
+                        let (d, path) =
+                            drive(graph, (s.leg, s.at_m), (leg, at_m), straight * 2.0 + 150.0)?;
+                        // Only turn round in the road if nothing else fits.
+                        let turn = s.leg.0 == leg.0 && s.leg.1 != leg.1;
+                        let penalty = if turn { TURN_COST } else { 0.0 };
+                        Some((s.cost + (d - straight).abs() / 10.0 + penalty, i, path))
+                    })
+                    .min_by(|a, b| a.0.total_cmp(&b.0));
+                if let Some((cost, back, path)) = best {
+                    state.cost += cost;
+                    state.back = back;
+                    state.path = path;
+                    layer.push(state);
+                }
+            }
+        }
+        if layer.is_empty() {
+            missed += 1;
+        } else {
+            layers.push(layer);
+            last_point = p;
+        }
+    }
+    let matched = 1.0 - missed as f64 / samples.len() as f64;
+    let Some(end) = layers.last() else {
+        return Err("none of that route is on your map".into());
+    };
+    let mut i = (0..end.len())
+        .min_by(|&a, &b| end[a].cost.total_cmp(&end[b].cost))
+        .unwrap_or(0);
+    let end_at_m = end[i].at_m;
+    let mut chain = Vec::new();
+    for layer in layers.iter().rev() {
+        chain.push(&layer[i]);
+        i = layer[i].back;
+    }
+    chain.reverse();
+    let mut legs = vec![chain[0].leg];
+    legs.extend(chain.iter().skip(1).flat_map(|s| s.path.iter().copied()));
+    Ok(Matched {
+        turns: turns(&chain),
+        legs,
+        start_at_m: chain[0].at_m,
+        end_at_m,
+        matched,
+    })
+}
+
+/// Where the chain turns round in the road.
+fn turns(chain: &[&State]) -> Vec<(usize, f64)> {
+    let mut out = Vec::new();
+    let mut leg = 0;
+    for w in chain.windows(2) {
+        let (a, b) = (w[0], w[1]);
+        if a.leg.0 == b.leg.0 && a.leg.1 != b.leg.1 && b.path.len() == 1 {
+            out.push((leg, a.at_m));
+        }
+        leg += b.path.len();
+    }
+    out
+}
+
+impl Matched {
+    /// The part of leg `i` the route uses, in metres along its travel.
+    pub fn span(&self, graph: &Graph, i: usize) -> (f64, f64) {
+        let leg = self.legs[i];
+        let turn = |i| self.turns.iter().find(|t| t.0 == i).map(|t| t.1);
+        let from = match i.checked_sub(1).and_then(turn) {
+            Some(at_m) => along(graph, leg, at_m),
+            None if i == 0 => along(graph, leg, self.start_at_m),
+            None => 0.0,
+        };
+        let to = match turn(i) {
+            Some(at_m) => along(graph, leg, at_m),
+            None if i + 1 == self.legs.len() => along(graph, leg, self.end_at_m),
+            None => length(graph, leg),
+        };
+        (from, to.max(from))
+    }
+}
+
+/// How far ahead along the route to look for the road just entered.
+const LOOK: usize = 8;
+
+/// Progress along a matched route.
+#[derive(Clone, Debug)]
+pub struct Route {
+    path: Matched,
+    at: usize,
+    on: bool,
+    done: bool,
+}
+
+impl Route {
+    pub fn new(m: &Matched) -> Self {
+        Self {
+            path: m.clone(),
+            at: 0,
+            on: true,
+            done: false,
+        }
+    }
+
+    /// The rider is now on `leg`, `at_m` along its point order.
+    pub fn follow(&mut self, graph: &Graph, leg: Leg, at_m: f64) {
+        if self.done {
+            return;
+        }
+        // Once off the route, any later part of it will do to rejoin.
+        let reach = if self.on { LOOK } else { self.path.legs.len() };
+        let found = self
+            .path
+            .legs
+            .iter()
+            .skip(self.at)
+            .take(reach)
+            .position(|&l| l == leg);
+        self.on = found.is_some();
+        if let Some(i) = found {
+            self.at += i;
+            self.done = self.at + 1 == self.path.legs.len()
+                && along(graph, leg, at_m) >= along(graph, leg, self.path.end_at_m) - 10.0;
+        }
+    }
+
+    /// True once the rider on `leg` has reached the point where the route
+    /// turns back.
+    pub fn turns_here(&self, graph: &Graph, leg: Leg, at_m: f64) -> bool {
+        self.on
+            && !self.done
+            && self.path.legs[self.at] == leg
+            && self.path.turns.iter().any(|&(i, turn)| {
+                i == self.at && along(graph, leg, at_m) >= along(graph, leg, turn)
+            })
+    }
+
+    /// Index of `arriving` ahead, unless the route turns back before its end.
+    fn ahead_of(&self, arriving: Leg) -> Option<usize> {
+        let i = self.at
+            + self.path.legs[self.at..]
+                .iter()
+                .position(|&l| l == arriving)?;
+        (!self.path.turns.iter().any(|t| t.0 == i)).then_some(i)
+    }
+
+    /// Which of `ways` (the turn, and any second turn of a staggered
+    /// crossroads) the route takes after arriving by `arriving`.
+    pub fn pick(&self, arriving: Leg, ways: &[(Leg, Option<Leg>)]) -> Option<usize> {
+        if self.done || !self.on {
+            return None;
+        }
+        let i = self.ahead_of(arriving)?;
+        let ahead = &self.path.legs[i + 1..self.path.legs.len().min(i + 1 + LOOK)];
+        let next = *ahead.first()?;
+        ways.iter()
+            .position(|&(hop, then)| hop == next && then.is_some_and(|t| ahead.contains(&t)))
+            .or_else(|| {
+                ways.iter()
+                    .position(|&(hop, then)| hop == next && then.is_none())
+            })
+    }
+
+    /// The first of a roundabout's exits that the route goes on to use.
+    pub fn ring_pick(&self, arriving: Leg, exits: &[Leg]) -> Option<usize> {
+        if self.done || !self.on {
+            return None;
+        }
+        let i = self.ahead_of(arriving)?;
+        self.path.legs[i + 1..]
+            .iter()
+            .take(40)
+            .find_map(|l| exits.iter().position(|e| e == l))
+    }
+
+    pub fn status(&self, graph: &Graph, at_m: f64) -> RouteStatus {
+        let span = |i| self.path.span(graph, i);
+        let rest: f64 = (self.at..self.path.legs.len())
+            .map(|i| span(i).1 - span(i).0)
+            .sum();
+        // Off the route, count from the start of the leg last on.
+        let gone = if self.on {
+            (along(graph, self.path.legs[self.at], at_m) - span(self.at).0).max(0.0)
+        } else {
+            0.0
+        };
+        RouteStatus {
+            on_route: self.on,
+            done: self.done,
+            remaining_m: if self.done {
+                0.0
+            } else {
+                (rest - gone).max(0.0)
+            },
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize)]
+pub struct RouteStatus {
+    pub on_route: bool,
+    pub done: bool,
+    pub remaining_m: f64,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::graph::{Segment, SegmentTags};
+
+    /// A crossroads at (100, 0): 0 west arm, 1 east, 2 north.
+    fn cross() -> Graph {
+        let mut g = Graph::new();
+        let at = [[0.0, 0.0], [100.0, 0.0], [200.0, 0.0], [100.0, 100.0]];
+        for p in at {
+            g.add_node(p);
+        }
+        for (id, (from, to)) in [(0, 1), (1, 2), (1, 3)].into_iter().enumerate() {
+            g.add_segment(Segment {
+                id: id as SegmentId,
+                from,
+                to,
+                points: vec![at[from as usize], at[to as usize]],
+                tags: SegmentTags::default(),
+            });
+        }
+        g.finish();
+        g
+    }
+
+    #[test]
+    fn reads_track_and_route_points() {
+        let gpx = r#"<gpx><trk><trkseg><trkpt lat="1.5" lon="-2"><ele>9</ele></trkpt>
+            <trkpt lat="1.6" lon="-2.1"/></trkseg></trk></gpx>"#;
+        assert_eq!(parse(gpx).unwrap(), [[1.5, -2.0], [1.6, -2.1]]);
+        assert!(parse("<gpx/>").is_err());
+        assert_eq!(parse("a & b").unwrap_err(), "that is not a GPX file");
+    }
+
+    #[test]
+    fn a_turning_track_is_matched_and_followed() {
+        let g = cross();
+        let m = match_track(&g, &[[10.0, 3.0], [98.0, 2.0], [103.0, 60.0]]).unwrap();
+        assert_eq!(m.legs, [(0, Dir::Forward), (2, Dir::Forward)]);
+        assert!((m.start_at_m - 10.0).abs() < 1.0);
+        assert_eq!(m.matched, 1.0);
+
+        let mut route = Route::new(&m);
+        let ways = [((1, Dir::Forward), None), ((2, Dir::Forward), None)];
+        assert_eq!(route.pick((0, Dir::Forward), &ways), Some(1));
+        assert!((route.status(&g, 10.0).remaining_m - 150.0).abs() < 2.0);
+        route.follow(&g, (1, Dir::Forward), 0.0);
+        assert!(!route.status(&g, 0.0).on_route);
+        route.follow(&g, (2, Dir::Forward), 61.0);
+        assert!(route.status(&g, 61.0).done);
+    }
+
+    #[test]
+    fn an_out_and_back_turns_round_in_the_road() {
+        let track = [[10.0, 0.0], [70.0, 0.0], [15.0, 0.0]];
+        let m = match_track(&cross(), &track).unwrap();
+        assert_eq!(m.legs, [(0, Dir::Forward), (0, Dir::Reverse)]);
+        assert_eq!(m.matched, 1.0);
+        assert_eq!(m.turns, [(0, 70.0)]);
+        let g = cross();
+        let route = Route::new(&m);
+        assert!((route.status(&g, 10.0).remaining_m - 115.0).abs() < 1.0);
+        assert!(!route.turns_here(&g, (0, Dir::Forward), 60.0));
+        assert!(route.turns_here(&g, (0, Dir::Forward), 71.0));
+    }
+
+    #[test]
+    fn a_track_nowhere_near_is_refused() {
+        assert!(match_track(&cross(), &[[5000.0, 0.0], [5100.0, 0.0]]).is_err());
+    }
+}

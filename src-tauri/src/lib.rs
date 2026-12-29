@@ -6,6 +6,7 @@
 //! [`RideCmd`] messages.
 
 mod migrate;
+mod routes;
 
 use std::collections::VecDeque;
 use std::path::PathBuf;
@@ -19,6 +20,7 @@ use tokio::sync::Mutex as AsyncMutex;
 
 use ride_core::area::AreaPack;
 use ride_core::engine::{DebugInfo, Engine, RideAction, RideConfig, Snapshot, Start};
+use ride_core::gpx::Route;
 use ride_core::graph::Dir;
 use ride_data::cache::{AreaCache, CachedSource};
 use ride_data::coords::{bng_to_wgs84, wgs84_to_bng};
@@ -174,6 +176,9 @@ struct RideOptions {
     feel_pct: f64,
     heart: HeartChoice,
     resume: Option<String>,
+    /// The text of a GPX file to follow.
+    #[serde(default)]
+    gpx: Option<String>,
 }
 
 enum Heart {
@@ -275,6 +280,10 @@ impl AppState {
 
     fn rides_dir(&self) -> PathBuf {
         self.data_dir.join("rides")
+    }
+
+    fn routes_dir(&self) -> PathBuf {
+        self.data_dir.join("routes")
     }
 
     fn has_area(&self) -> bool {
@@ -628,6 +637,54 @@ fn list_rides(state: State<'_, AppState>) -> Vec<Summary> {
     rides::finished(&state.rides_dir())
 }
 
+/// Fit a GPX to the saved map.
+fn fit_route(state: &AppState, name: String, gpx: String) -> Result<routes::OpenRoute, String> {
+    let (area, _) = loader::load(&state.area_dir()).map_err(|_| "set your home first")?;
+    let preview = routes::preview(&area, &routes::plan(&area, &gpx)?);
+    Ok(routes::OpenRoute { name, gpx, preview })
+}
+
+/// Take in a GPX file: fit it to the map, and keep it for later if it fits.
+#[tauri::command]
+fn add_route(
+    file: String,
+    gpx: String,
+    state: State<'_, AppState>,
+) -> Result<routes::OpenRoute, String> {
+    let mut route = fit_route(&state, String::new(), gpx)?;
+    route.name = routes::save(&state.routes_dir(), &file, &route.gpx)
+        .map_err(|e| format!("the route was not saved: {e}"))?;
+    Ok(route)
+}
+
+/// Saved routes, newest first.
+#[tauri::command]
+fn list_routes(state: State<'_, AppState>) -> Vec<String> {
+    routes::saved(&state.routes_dir())
+}
+
+#[tauri::command]
+fn open_route(name: String, state: State<'_, AppState>) -> Result<routes::OpenRoute, String> {
+    let path = routes::find(&state.routes_dir(), &name)?;
+    let gpx = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+    fit_route(&state, name, gpx)
+}
+
+#[tauri::command]
+fn delete_route(name: String, state: State<'_, AppState>) -> Result<(), String> {
+    let path = routes::find(&state.routes_dir(), &name)?;
+    std::fs::remove_file(path).map_err(|e| e.to_string())
+}
+
+/// One past ride, for its summary screen.
+#[tauri::command]
+fn ride_detail(file: String, state: State<'_, AppState>) -> Result<routes::RideDetail, String> {
+    let dir = state.rides_dir();
+    let ride = rides::read_finished(&dir, &file).map_err(|e| e.to_string())?;
+    let summary = Summary::of(file, &ride);
+    Ok(routes::detail(summary, &ride))
+}
+
 /// The FIT file for a ride, less its first and last `trim_m`.
 fn fit_file(ride: &Ride, trim_m: f64) -> Result<Vec<u8>, String> {
     let kept = fit::trimmed(&ride.samples, trim_m);
@@ -861,6 +918,7 @@ async fn connect(
         feel_pct,
         heart,
         resume,
+        gpx,
     } = options;
     let mut config = RideConfig::default();
     config.feel.slider_pct = feel_pct.clamp(0.0, 100.0);
@@ -912,6 +970,20 @@ async fn connect(
     if let Some((_, _, last)) = &interrupted {
         start = rejoin(&area, last)?;
     }
+    // A route starts where its file does.
+    let route = match gpx.filter(|_| interrupted.is_none() && !demo) {
+        Some(xml) => {
+            let m = routes::plan(&area, &xml)?;
+            let (segment, dir) = m.legs[0];
+            start = Start {
+                segment,
+                dir,
+                at_m: m.start_at_m,
+            };
+            Some(Route::new(&m))
+        }
+        None => None,
+    };
     let mass_kg = config.rider.mass_kg;
     let feel_pct = config.feel.slider_pct;
     let (bike, info) = if real {
@@ -949,6 +1021,9 @@ async fn connect(
         }
     };
     let mut engine = Engine::new(config, area.clone(), start);
+    if let Some(route) = route {
+        engine.set_route(route);
+    }
     let elapsed_s = interrupted.map_or(0.0, |(_, _, last)| {
         engine.carry_on_from(last.distance_m);
         last.elapsed_s
@@ -1283,6 +1358,11 @@ pub fn run() {
             save_mass,
             save_unfinished,
             list_rides,
+            ride_detail,
+            add_route,
+            list_routes,
+            open_route,
+            delete_route,
             export_ride,
             show_export,
             open_strava,
