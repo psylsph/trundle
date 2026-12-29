@@ -226,12 +226,42 @@
   })
 </script>
 
-<div bind:this={node} class="map" role="img" aria-label="Road map"></div>
+<div class="wrap">
+  <div bind:this={node} class="map" role="img" aria-label="Road map"></div>
+  {#if follow}
+    <div
+      class="compass"
+      style="transform: rotate({-bearing}deg)"
+      title="North"
+      aria-hidden="true"
+    >
+      <svg viewBox="0 0 40 40" width="42" height="42">
+        <circle cx="20" cy="20" r="18" fill="#1b2128" fill-opacity="0.8" stroke="#333c45" />
+        <text x="20" y="11" fill="#e6e9ec" font-size="7" text-anchor="middle" font-family="system-ui">
+          N
+        </text>
+        <path d="M20 13 L23.5 26 L20 23 L16.5 26 Z" fill="#e85d24" />
+        <path d="M20 27 L23.5 26 L20 23 L16.5 26 Z" fill="#55606b" />
+      </svg>
+    </div>
+  {/if}
+</div>
 
 <style>
+  .wrap {
+    position: relative;
+    width: 100%;
+    height: 100%;
+  }
   .map {
     width: 100%;
     height: 100%;
+  }
+  .compass {
+    position: absolute;
+    top: 0.6rem;
+    right: 0.6rem;
+    pointer-events: none;
   }
   :global(.map-end) {
     background: #7a2b1d;
