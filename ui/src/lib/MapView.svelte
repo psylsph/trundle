@@ -27,8 +27,8 @@
     end?: [number, number] | null
     /** Terrain tiles for the pitched map (§8 Stage B); null keeps it flat. */
     dem?: { url: string; maxZoom: number } | null
-    /** Tilt the camera and drape roads over real ground. */
-    threeD?: boolean
+    /** Camera: flat, tilted 3D, or street-level first person. */
+    mode?: '2d' | '3d' | 'fp'
     /** Buildings and woodland GeoJSON (§8 Stage B). */
     overlays?: unknown | null
     onPick?: (lon: number, lat: number) => void
@@ -42,7 +42,7 @@
     centre = null,
     end = null,
     dem = null,
-    threeD = false,
+    mode = '2d',
     overlays = null,
     onPick,
   }: Props = $props()
@@ -79,6 +79,7 @@
       },
       center: [-2.6, 52.4],
       zoom: 9,
+      maxPitch: 85,
       attributionControl: false,
     })
     m.on('load', () => {
@@ -182,7 +183,7 @@
 
   $effect(() => {
     if (!ready || !map) return
-    if (threeD && map.getSource('dem')) {
+    if (mode !== '2d' && map.getSource('dem')) {
       map.setTerrain({ source: 'dem' })
     } else {
       map.setTerrain(null)
@@ -191,21 +192,28 @@
 
   $effect(() => {
     if (!map || !position) return
-    rider ??= new Marker({
-      element: element(
-        'rider',
-        '<svg viewBox="-12 -12 24 24" width="34" height="34"><path d="M0 -11 L8 9 L0 4 L-8 9 Z" fill="#e85d24" stroke="#fff" stroke-width="1.5"/></svg>',
-      ),
-      rotationAlignment: 'map',
-    })
-    rider.setLngLat(position).setRotation(bearing).addTo(map)
+    if (mode === 'fp') {
+      // The camera is the rider: no marker in your own face.
+      rider?.remove()
+    } else {
+      rider ??= new Marker({
+        element: element(
+          'rider',
+          '<svg viewBox="-12 -12 24 24" width="26" height="26"><path d="M0 -11 L8 9 L0 4 L-8 9 Z" fill="#e85d24" stroke="#fff" stroke-width="1.5"/></svg>',
+        ),
+        rotationAlignment: 'map',
+      })
+      rider.setLngLat(position).setRotation(bearing).addTo(map)
+    }
     if (follow) {
-      // Direction of travel up the screen in both flat and tilted views.
-      const pitch = threeD ? 55 : 0
-      if (!following) map.jumpTo({ center: position, zoom: 16, pitch, bearing })
+      // Direction of travel up the screen in every view.
+      const pitch = mode === 'fp' ? 85 : mode === '3d' ? 55 : 0
+      const zoom = mode === 'fp' ? 20 : 16
+      if (!following) map.jumpTo({ center: position, zoom, pitch, bearing })
       else
         map.easeTo({
           center: position,
+          zoom,
           pitch,
           bearing,
           duration: 60,
@@ -229,19 +237,25 @@
 <div class="wrap">
   <div bind:this={node} class="map" role="img" aria-label="Road map"></div>
   {#if follow}
-    <div
-      class="compass"
-      style="transform: rotate({-bearing}deg)"
-      title="North"
-      aria-hidden="true"
-    >
+    <div class="compass" title="North" aria-hidden="true">
       <svg viewBox="0 0 40 40" width="42" height="42">
         <circle cx="20" cy="20" r="18" fill="#1b2128" fill-opacity="0.8" stroke="#333c45" />
-        <text x="20" y="11" fill="#e6e9ec" font-size="7" text-anchor="middle" font-family="system-ui">
-          N
-        </text>
-        <path d="M20 13 L23.5 26 L20 23 L16.5 26 Z" fill="#e85d24" />
-        <path d="M20 27 L23.5 26 L20 23 L16.5 26 Z" fill="#55606b" />
+        <!-- Rotate inside the SVG: CSS-rotated text rasterises soft. -->
+        <g transform={`rotate(${-bearing} 20 20)`}>
+          <text
+            x="20"
+            y="11"
+            fill="#e6e9ec"
+            font-size="8"
+            font-weight="700"
+            text-anchor="middle"
+            font-family="system-ui"
+          >
+            N
+          </text>
+          <path d="M20 13 L23.5 26 L20 23 L16.5 26 Z" fill="#e85d24" />
+          <path d="M20 27 L23.5 26 L20 23 L16.5 26 Z" fill="#55606b" />
+        </g>
       </svg>
     </div>
   {/if}

@@ -26,7 +26,7 @@
   let debugOpen = $state(false)
   let err = $state<string | null>(null)
   let dem = $state<{ url: string; maxZoom: number } | null>(null)
-  let threeD = $state(true)
+  let view = $state<'2d' | '3d' | 'fp'>('3d')
   let overlaysGeo = $state<unknown>(null)
 
   // Terrain and 3D overlays (§8 Stage B), fetched once; without them the
@@ -127,14 +127,30 @@
   {#if frame?.debug.braking}<span class="warn">BRAKE</span>{/if}
   {#if !info.simulated}<span class="muted">{info.name}</span>{/if}
   <span class="spacer"></span>
-  <button
-    class:ghost={!threeD}
-    class:chosen={threeD}
-    onclick={() => (threeD = !threeD)}
-    data-testid="toggle-3d"
-    disabled={!dem}
-    >3D</button
-  >
+  <div class="seg" role="group" aria-label="Map view">
+    <button
+      class:ghost={view !== '2d'}
+      class:chosen={view === '2d'}
+      onclick={() => (view = '2d')}
+      data-testid="view-2d"
+      >2D</button
+    >
+    <button
+      class:ghost={view !== '3d'}
+      class:chosen={view === '3d'}
+      onclick={() => (view = '3d')}
+      data-testid="view-3d"
+      >3D</button
+    >
+    <button
+      class:ghost={view !== 'fp'}
+      class:chosen={view === 'fp'}
+      onclick={() => (view = 'fp')}
+      data-testid="view-fp"
+      title="First person"
+      >1st</button
+    >
+  </div>
   <button class="ghost" onclick={() => (debugOpen = !debugOpen)}>F1 debug</button>
   <button class="ghost" onclick={onFinish} data-testid="disconnect">Finish</button>
 </header>
@@ -165,7 +181,7 @@
     bearing={frame?.bearing_deg ?? 0}
     end={frame?.end_of_map ?? null}
     {dem}
-    {threeD}
+    mode={view}
     overlays={overlaysGeo}
     onPick={(lon, lat) => {
       if (debugOpen) teleportAt(lon, lat).catch(report)
@@ -234,5 +250,9 @@
     position: relative;
     flex: 1;
     min-height: 0;
+  }
+  .seg {
+    display: flex;
+    gap: 0.25rem;
   }
 </style>
