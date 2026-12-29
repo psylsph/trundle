@@ -54,6 +54,16 @@ describe('the ground', () => {
     expect(hill[0]).toBe(60)
   })
 
+  it('slopes from one road to another beside it, with no step', () => {
+    const at = (y: number, h: number) => road({ pts: [[0, y, h], [240, y, h]] })
+    const roads = [at(100, 50), at(118, 54)]
+    const { height } = levelled({ roads, shapes: [], heights: new Float32Array(SIDE * SIDE).fill(52) })
+    expect(height(120, 100)).toBeCloseTo(49.78, 0)
+    expect(height(120, 118)).toBeCloseTo(53.78, 0)
+    for (let y = 98; y < 120; y += 4)
+      expect(Math.abs(height(120, y + 4) - height(120, y))).toBeLessThan(2.2)
+  })
+
   it('carries on below a bridge', () => {
     expect(flat(road({ bridge: true })).height(120, 100)).toBe(60)
   })

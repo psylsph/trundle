@@ -71,7 +71,7 @@ pub fn from_terrarium(rgb: [u8; 3]) -> f64 {
 
 /// How tiles are drawn. Goes up whenever that changes, so that a set drawn by
 /// an earlier version is not used again.
-pub const REVISION: u32 = 3;
+pub const REVISION: u32 = 4;
 
 /// Latitude of a (fractional) Web Mercator tile row, degrees.
 fn row_to_lat(row: f64, zoom: u8) -> f64 {
@@ -101,19 +101,19 @@ fn lat_to_y(lat: f64, zoom: u8) -> u32 {
 }
 
 /// Give every gap (NaN) the height of the nearest known cell, working outwards,
-/// so that no gap ends in a cliff. `grid` is 256 × 256.
-fn fill_gaps(grid: &mut [f64]) {
+/// so that no gap ends in a cliff. `grid` has rows of `across` cells.
+pub(crate) fn fill_gaps(grid: &mut [f64], across: usize) {
     let mut edge: VecDeque<usize> = (0..grid.len()).filter(|&i| grid[i].is_finite()).collect();
     if edge.len() == grid.len() {
         return;
     }
     while let Some(i) = edge.pop_front() {
-        let (x, y) = (i % 256, i / 256);
+        let (x, y) = (i % across, i / across);
         let next = [
             (x > 0).then(|| i - 1),
-            (x < 255).then(|| i + 1),
-            (y > 0).then(|| i - 256),
-            (y < 255).then(|| i + 256),
+            (x + 1 < across).then(|| i + 1),
+            (y > 0).then(|| i - across),
+            (i + across < grid.len()).then(|| i + across),
         ];
         for n in next.into_iter().flatten() {
             if !grid[n].is_finite() {
@@ -138,7 +138,7 @@ fn png_of(grid: &[f64]) -> Vec<u8> {
 }
 
 /// The cached DTM file a catalogue row points at.
-fn dtm_file(cache: &AreaCache, entry: &crate::cache::CatalogEntry) -> PathBuf {
+pub(crate) fn dtm_file(cache: &AreaCache, entry: &crate::cache::CatalogEntry) -> PathBuf {
     let name = format!(
         "dtm_{:.0}_{:.0}_{:.0}.tif",
         entry.bbox.min_e,
@@ -192,7 +192,19 @@ impl Ground {
         }
         None
     }
+
+    /// As [`at`](Self::at), and just off the map the height at its edge, so
+    /// that the land does not end in a cliff.
+    pub fn at_or_beside(&mut self, e: f64, n: f64) -> Option<f64> {
+        self.at(e, n).or_else(|| {
+            let (_, [x, y]) = nearest_edge(&self.rasters, e, n)?;
+            ((x - e).hypot(y - n) < BESIDE_M).then(|| self.at(x, y))?
+        })
+    }
 }
+
+/// How far the edge of the map is carried outwards for [`Ground`].
+const BESIDE_M: f64 = 3000.0;
 
 /// Half a road and its verge, metres.
 const VERGE_M: f64 = 4.0;
@@ -200,7 +212,7 @@ const VERGE_M: f64 = 4.0;
 const BLEND_M: f64 = 12.0;
 /// A tunnel longer than this goes through a hill, which stays where it is; a
 /// shorter one is an underpass.
-const UNDERPASS_M: f64 = 60.0;
+pub(crate) const UNDERPASS_M: f64 = 60.0;
 /// What a bridge counts for against a road beneath it, which must stay open.
 const BRIDGE_WEIGHT: f64 = 0.01;
 
@@ -417,7 +429,7 @@ impl<'a> Painter<'a> {
         if grid.iter().all(|v| !v.is_finite()) {
             return Ok(None); // No DTM here at all; MapLibre keeps it flat.
         }
-        fill_gaps(&mut grid);
+        fill_gaps(&mut grid, 256);
         level_roads(&mut grid, &places, self.spans, (zoom, x, y));
         let png = png_of(&grid);
         Ok(Some(DemTile { zoom, x, y, png }))
@@ -752,7 +764,7 @@ mod tests {
                 }
             })
             .collect();
-        fill_gaps(&mut grid);
+        fill_gaps(&mut grid, 256);
         for y in [0, 100, 255] {
             assert_eq!(grid[y * 256 + 127], y as f64);
             assert!((grid[y * 256 + 255] - y as f64).abs() <= 128.0);

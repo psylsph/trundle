@@ -76,8 +76,8 @@ pub struct Coverage {
 }
 
 /// Raise when the same downloads would give a different map, so that saved
-/// ones are built again. 1: bridleways.
-pub const REVISION: u32 = 1;
+/// ones are built again. 1: bridleways. 2: no steps in road heights.
+pub const REVISION: u32 = 2;
 
 impl Coverage {
     /// Blocks touching the circle of `radius_m` round a BNG point.

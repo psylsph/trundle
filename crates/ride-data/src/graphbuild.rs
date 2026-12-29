@@ -675,7 +675,7 @@ const OFFSET_M: f64 = 1.5;
 /// A single sample this far from *both* neighbours, while those neighbours
 /// agree with each other, is an isolated spike and gets replaced (§5.4 step 4).
 const SPIKE_M: f64 = 4.0;
-/// Moving-average window along the continuous road (§5.4 step 5).
+/// Averaging window along the continuous road (§5.4 step 5).
 const SMOOTH_M: f64 = 30.0;
 /// Gradient is computed over this span (§5.4 step 7).
 const GRADE_WINDOW_M: f64 = 20.0;
@@ -1015,7 +1015,6 @@ fn smooth_chain(graph: &Graph, seg_elev: &mut [Vec<f64>], chain: &[usize]) {
         ext_cum.push(d);
         ext_elev.push(elev[0] + g0 * d);
     }
-    let real_start = ext_cum.len();
     ext_cum.extend_from_slice(&cum);
     ext_elev.extend_from_slice(&elev);
     let last = n - 1;
@@ -1025,34 +1024,38 @@ fn smooth_chain(graph: &Graph, seg_elev: &mut [Vec<f64>], chain: &[usize]) {
         ext_elev.push(elev[last] + g1 * (d - cum[last]));
     }
 
-    // Sliding centred window over the extended array: both bounds move
-    // monotonically with `i`.
-    let total = ext_cum.len();
-    let mut smoothed = vec![0.0; total];
-    let (mut lo, mut hi) = (0usize, 0usize);
-    let (mut sum, mut count) = (0.0, 0usize);
-    for i in 0..total {
-        while hi < total && ext_cum[hi] <= ext_cum[i] + half {
-            sum += ext_elev[hi];
-            count += 1;
-            hi += 1;
-        }
-        while lo < hi && ext_cum[lo] < ext_cum[i] - half {
-            sum -= ext_elev[lo];
-            count -= 1;
-            lo += 1;
-        }
-        smoothed[i] = if count > 0 {
-            sum / count as f64
-        } else {
-            ext_elev[i]
-        };
+    // The mean of the line through the points, not of the points: they sit
+    // [`RESAMPLE_M`] apart, so the window's ends fall right on some of them,
+    // and counting those in or out by a rounding error made steps on slopes.
+    let mut area = vec![0.0; ext_cum.len()];
+    for i in 1..area.len() {
+        let width = ext_cum[i] - ext_cum[i - 1];
+        area[i] = area[i - 1] + width * (ext_elev[i] + ext_elev[i - 1]) / 2.0;
     }
+    // Area under the line up to `x`; `k` only ever moves forward.
+    let up_to = |x: f64, k: &mut usize| {
+        while *k + 2 < ext_cum.len() && ext_cum[*k + 1] < x {
+            *k += 1;
+        }
+        let (a, b) = (*k, *k + 1);
+        let (width, into) = (ext_cum[b] - ext_cum[a], x - ext_cum[a]);
+        let slope = if width > 0.0 {
+            (ext_elev[b] - ext_elev[a]) / width
+        } else {
+            0.0
+        };
+        area[a] + into * (ext_elev[a] + slope * into / 2.0)
+    };
+    let (mut lo, mut hi) = (0, 0);
+    let smoothed: Vec<f64> = cum
+        .iter()
+        .map(|&x| (up_to(x + half, &mut hi) - up_to(x - half, &mut lo)) / SMOOTH_M)
+        .collect();
 
     // Drop the ghosts and split the real points back into segments.
     for (k, &sid) in chain.iter().enumerate() {
         let (start, len) = spans[k];
-        seg_elev[sid] = smoothed[real_start + start..real_start + start + len].to_vec();
+        seg_elev[sid] = smoothed[start..start + len].to_vec();
     }
 }
 
@@ -1112,7 +1115,8 @@ fn remove_spikes(elev: &mut [f64]) {
 }
 
 /// Set every road meeting at a junction node to the same height there, so the
-/// surface is continuous across the junction (§5.4 step 6).
+/// surface is continuous across the junction (§5.4 step 6). The change eases
+/// off over [`SMOOTH_M`] of each road, or there would be a bump there.
 fn equalise_junctions(graph: &Graph, seg_elev: &mut [Vec<f64>]) {
     let mut node_points: Vec<Vec<(usize, usize)>> = vec![Vec::new(); graph.node_count()];
     for id in 0..graph.segment_count() {
@@ -1122,6 +1126,8 @@ fn equalise_junctions(graph: &Graph, seg_elev: &mut [Vec<f64>]) {
             node_points[seg.to as usize].push((id, seg.points.len() - 1));
         }
     }
+    // How far each road's first and last points are to move.
+    let mut shift = vec![[0.0; 2]; graph.segment_count()];
     for pts in node_points {
         if pts.len() < 2 {
             continue;
@@ -1129,7 +1135,18 @@ fn equalise_junctions(graph: &Graph, seg_elev: &mut [Vec<f64>]) {
         let mean: f64 =
             pts.iter().map(|&(sid, pi)| seg_elev[sid][pi]).sum::<f64>() / pts.len() as f64;
         for &(sid, pi) in &pts {
-            seg_elev[sid][pi] = mean;
+            shift[sid][usize::from(pi > 0)] = mean - seg_elev[sid][pi];
+        }
+    }
+    for (id, [first, last]) in shift.into_iter().enumerate() {
+        let cum = cumulative(&segment(graph, id).points);
+        let total = cum.last().copied().unwrap_or(0.0);
+        let ease = SMOOTH_M.min(total);
+        if ease <= 0.0 {
+            continue;
+        }
+        for (h, d) in seg_elev[id].iter_mut().zip(cum) {
+            *h += first * (1.0 - d / ease).max(0.0) + last * (1.0 - (total - d) / ease).max(0.0);
         }
     }
 }
@@ -1480,6 +1497,33 @@ mod tests {
             assert_eq!(prof.grade_pct.len(), seg.points.len());
             for &gr in &prof.grade_pct {
                 assert!((gr - 10.0).abs() < 0.5, "grade {gr} not ~10%");
+            }
+        }
+    }
+
+    #[test]
+    fn an_even_slope_has_no_steps() {
+        // Off the axes, so that points are a rounding error off 5 m apart.
+        let roads = vec![way(
+            1,
+            &[[0.0, 0.0], [700.0, 310.0]],
+            &[("highway", "residential")],
+        )];
+        let g = build_graph(&roads, &default_filter()).unwrap();
+        let (a, b, c) = (0.15, 0.1, 0.0);
+        for (id, prof) in attach_elevation(&g, &mut Plane { a, b, c })
+            .iter()
+            .enumerate()
+        {
+            for (p, h) in g
+                .segment(id as u32)
+                .unwrap()
+                .points
+                .iter()
+                .zip(&prof.elev_m)
+            {
+                let ground = a * p[0] + b * p[1];
+                assert!((h - ground).abs() < 1e-3, "{h} on ground of {ground}");
             }
         }
     }

@@ -485,7 +485,6 @@ pub struct AppState {
     fetching_overlays: Arc<AsyncMutex<()>>,
     /// What the first-person scenery is cut from, for the ride in progress.
     scene: Arc<Mutex<Option<Scene>>>,
-    hills: Arc<Mutex<Option<Hills>>>,
     store: Arc<Store>,
     geocoder: Arc<Geocoder>,
     data_dir: PathBuf,
@@ -504,7 +503,6 @@ impl AppState {
             preparing: Arc::default(),
             fetching_overlays: Arc::default(),
             scene: Arc::default(),
-            hills: Arc::default(),
             store: Arc::new(store),
             geocoder: Arc::default(),
             data_dir,
@@ -1263,27 +1261,17 @@ async fn scene_square(x: i32, y: i32, state: State<'_, AppState>) -> Result<Resp
     .map_err(|e| e.to_string())?
 }
 
-/// The hills round a place; see [`Hills::around`]. The first call for a map
-/// takes seconds.
+/// The hills round a place; see [`Hills::around`]. Seconds, for ground
+/// not surveyed before.
 #[tauri::command]
-async fn scene_hills(
-    e: f64,
-    n: f64,
-    again: bool,
-    state: State<'_, AppState>,
-) -> Result<Response, String> {
+async fn scene_hills(e: f64, n: f64, state: State<'_, AppState>) -> Result<Response, String> {
     let area = {
         let guard = state.session.lock().await;
         guard.as_ref().ok_or("not connected")?.area.clone()
     };
-    let (hills, dir) = (state.hills.clone(), state.data_dir.join("areas"));
+    let dir = state.data_dir.join("areas");
     tauri::async_runtime::spawn_blocking(move || {
-        let mut hills = hills.lock().unwrap();
-        if again || hills.is_none() {
-            let cache = AreaCache::open(dir)?;
-            *hills = Some(Hills::survey(&cache, &area)?);
-        }
-        Ok(hills.as_ref().map_or(Vec::new(), |h| h.around(e, n)))
+        Ok(Hills::survey(&AreaCache::open(dir)?, &area)?.around(e, n))
     })
     .await
     .map_err(|e| e.to_string())?

@@ -92,6 +92,10 @@ only.
 - The 3D ground is levelled to each road's own heights (`dem::level_roads`): its
   points are ~6 m apart, too coarse for the gap where a road passes under a
   railway. Raise `dem::REVISION` when tiles are drawn differently, or old ones stay.
+- Road heights are smoothed as a continuous line (`graphbuild::smooth_chain`), never
+  as a mean of points: points 5 m apart sit on the window's ends, and rounding made
+  steps on every slope. Raise `loader::REVISION` when built maps change.
+- Heights for the far hills are kept beside each raster (`*.far`, `scene::far_block`).
 - MapLibre 6 needs `setWorkerUrl` (see `MapView.svelte`) or the map is blank.
 - MapLibre 6 filter shapes bite at `addLayer` time: `['in', expr, ['literal', [...]]]`
   for the haystack, but `!in` is legacy-only (`['!in', 'prop', 'v1', ...]`, string

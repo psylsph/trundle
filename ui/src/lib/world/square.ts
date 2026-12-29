@@ -124,40 +124,51 @@ export function parse(bytes: ArrayBuffer): Source {
   return { roads, shapes, heights: new Float32Array(bytes, 4 + length) }
 }
 
+/** The ground is a road's own height this far from its edge, and as it was
+ * from here on, metres. */
+const LEVEL = 4.4
+const EASED = 15
+
 /** The ground, levelled to the roads: heights and a way to ask for one. */
 export function levelled({ roads, heights }: Source) {
   const H = heights.slice()
-  const best = new Float32Array(H.length).fill(1e9)
-  const level = new Float32Array(H.length)
-  const REACH = 13
+  // How firmly roads hold each point, 0 to 1, and their heights, weighted.
+  const hold = new Float32Array(H.length)
+  const weight = new Float64Array(H.length)
+  const sum = new Float64Array(H.length)
   const node = (v: number) => v / STEP + PAD
   for (const road of roads) {
     // The ground carries on below a bridge.
     if (road.bridge) continue
     const half = halfOf(road)
+    const reach = half + EASED
     for (let k = 1; k < road.pts.length; k++) {
       const [a, b] = [road.pts[k - 1], road.pts[k]]
-      const i0 = Math.max(0, Math.floor(node(Math.min(a[0], b[0]) - REACH)))
-      const i1 = Math.min(SIDE - 1, Math.ceil(node(Math.max(a[0], b[0]) + REACH)))
-      const j0 = Math.max(0, Math.floor(node(Math.min(a[1], b[1]) - REACH)))
-      const j1 = Math.min(SIDE - 1, Math.ceil(node(Math.max(a[1], b[1]) + REACH)))
+      const i0 = Math.max(0, Math.floor(node(Math.min(a[0], b[0]) - reach)))
+      const i1 = Math.min(SIDE - 1, Math.ceil(node(Math.max(a[0], b[0]) + reach)))
+      const j0 = Math.max(0, Math.floor(node(Math.min(a[1], b[1]) - reach)))
+      const j1 = Math.min(SIDE - 1, Math.ceil(node(Math.max(a[1], b[1]) + reach)))
       const [dx, dy] = [b[0] - a[0], b[1] - a[1]]
       const len2 = dx * dx + dy * dy || 1
       for (let j = j0; j <= j1; j++)
         for (let i = i0; i <= i1; i++) {
           const [x, y] = [(i - PAD) * STEP, (j - PAD) * STEP]
           const t = clamp(((x - a[0]) * dx + (y - a[1]) * dy) / len2, 0, 1)
-          const d = Math.hypot(x - a[0] - t * dx, y - a[1] - t * dy) - half
+          const d = Math.max(0, Math.hypot(x - a[0] - t * dx, y - a[1] - t * dy) - half)
+          if (d >= EASED) continue
           const n = j * SIDE + i
-          if (d < best[n]) {
-            best[n] = d
-            level[n] = lerp(a[2], b[2], t)
-          }
+          const firm = 1 - smooth(LEVEL, EASED, d)
+          // The nearest road counts most, changing smoothly to the next: a
+          // sudden change would be a step in the ground between them.
+          const w = firm / (d * d + 1) ** 2
+          hold[n] = Math.max(hold[n], firm)
+          weight[n] += w
+          sum[n] += w * lerp(a[2], b[2], t)
         }
     }
   }
   for (let n = 0; n < H.length; n++)
-    if (best[n] < 11) H[n] = lerp(level[n] - 0.22, H[n], smooth(4.4, 11, best[n]))
+    if (weight[n] > 0) H[n] = lerp(H[n], sum[n] / weight[n] - 0.22, hold[n])
 
   /** Ground height, on the triangles as drawn. */
   const height = (x: number, y: number) => {

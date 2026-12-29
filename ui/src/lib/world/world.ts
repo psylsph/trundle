@@ -32,7 +32,7 @@ const CELLS_A_FRAME = 2
 /** Where the scenery comes from. */
 export interface Supply {
   square: (x: number, y: number) => Promise<ArrayBuffer>
-  hills: (e: number, n: number, again: boolean) => Promise<ArrayBuffer>
+  hills: (e: number, n: number) => Promise<ArrayBuffer>
 }
 
 /** Where to look from: metres east, north and up, and radians. */
@@ -412,12 +412,11 @@ export class World {
 
   // ---- The hills beyond ----
   private async lay(e: number, n: number) {
-    const again = this.hillsStale
     this.hillsAsked = true
     this.hillsStale = false
     const [ce, cn] = [e, n].map((v) => Math.round(v / 40) * 40)
     try {
-      const bytes = await this.supply.hills(ce, cn, again)
+      const bytes = await this.supply.hills(ce, cn)
       const done = await this.hillsBuilder.run('hills', ce, cn, bytes)
       if (this.gone || !('hills' in done)) return
       const { ground: mesh, picture: pixels, size, trees } = done.hills

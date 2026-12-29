@@ -125,8 +125,8 @@ export async function sceneSquare(x: number, y: number): Promise<ArrayBuffer> {
 }
 
 /** Heights of the hills round a place, for `world/hills.ts`. */
-export async function sceneHills(e: number, n: number, again: boolean): Promise<ArrayBuffer> {
-  return invoke('scene_hills', { e, n, again })
+export async function sceneHills(e: number, n: number): Promise<ArrayBuffer> {
+  return invoke('scene_hills', { e, n })
 }
 
 /** Names of the saved routes, newest first. */
