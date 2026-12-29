@@ -65,8 +65,8 @@ cargo tauri build             # or: ./scripts/install-desktop.sh on Linux
 
 ## Data and privacy
 
-- App data (saved areas, DTM tiles, ride logs) lives in the per-user data dir
-  under `dev.psylsph.trundle`; the `TRUNDLE_DATA` env var overrides it.
+- App data (saved areas, DTM tiles, ride logs) lives in the per-user app data
+  directory; the `TRUNDLE_DATA` env var overrides it.
 - Map data comes from OpenStreetMap (via Overpass) and Environment Agency
   LIDAR, cached locally; rides then work fully offline.
 
