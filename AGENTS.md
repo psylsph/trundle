@@ -24,7 +24,7 @@ EA LIDAR / Overpass data routes — read it before touching map data.
 | Path | What it is |
 | --- | --- |
 | `crates/ride-core/` | Physics, road graph, nav, engine, GPX, area types. Pure: no IO/async/clock/networking/Tauri. |
-| `crates/ride-trainer/` | FTMS codec (`ftms`, pure/sync), simulator (`sim`), BLE spike (`ble`, throwaway; the only module that touches the radio). |
+| `crates/ride-trainer/` | FTMS codec (`ftms`, pure/sync), simulator (`sim`), trainer state machine over a `Link` (`driver`, no radio), Spike A program + `BtleLink` (`ble`; the only module that touches the radio). |
 | `crates/ride-data/` | Coordinate transforms, DTM sampling, 5 km tile grid, `Source` trait + Overpass/EA LIDAR sources, persistent cache + SQLite DTM catalogue, edge prefetch, and the graph build (`graphbuild`: OSM→`Graph` topology + §5.4 elevation/gradient + `build_area` → `AreaPack`). |
 | `crates/ride-record/` | Recorder, FIT writer (Stage 4). Skeleton only so far. |
 | `crates/ride-cli/` | `ride-cli spike ble` / `spike hill`; `run <script.toml>` scripted rides; `build-village` writes the fixture area pack. |
@@ -57,8 +57,10 @@ only.
   internally, WGS84 only at edges, `thiserror` typed errors, seeded for golden
   tests. Same inputs + same seed ⇒ byte-identical outputs.
 - `ride-trainer::ftms` and `ride-trainer::sim` stay pure/sync; only `ble.rs`
-  touches the radio, and it is throwaway (Stage 3 `BleTrainer` replaces it
-  behind a trait).
+  touches the radio. Trainer logic goes in `driver.rs`, tested with a
+  simulator-backed `Link`, never in `ble.rs`.
+- Gradient feel: the slider is the share of the true gradient sent to the
+  trainer (100 % = real hill, default 50 %).
 - FTMS decoding follows spec Table 4.10 literally: **only bit 0 of the flags
   is inverted**; Total Distance is UINT24; Resistance is raw UINT8; bit 8 gates
   expended energy. See `fixtures/ftms/byte-layout.md` §7 for open questions.
@@ -132,6 +134,11 @@ only.
    hill check. Not built: live extension of a running area (prefetch decisions
    exist in `tiles`/`cache`, nothing merges new tiles mid-ride), cached-area
    viewer/delete screen.
+
+9. ⏳ Task 9 code done, **never run against hardware**: `FtmsTrainer` +
+   `BtleLink`, reconnect/fade/auto-pause, power sanity filter, trainer choice
+   and feel slider in the app. **Stage 3 gate open** (needs the KICKR and a
+   Bluetooth adapter; run `ride-cli spike ble` first).
 
 Never commit the rider's home location: it lives in the app data dir
 (`LOCAL_RIDE_DATA` overrides) or gitignored `cache/`.
