@@ -19,6 +19,7 @@
 //!   [`source::RoadFilter`] policy (applied at graph-build time, not in sources)
 //! - `tiles` — the 5 km BNG tile grid and [`tiles::Bbox`]
 //! - `overpass` — [`overpass::OverpassSource`]: all `highway` ways in a box
+//! - `openmap` — Ordnance Survey buildings where OpenStreetMap has none
 //! - `ealidar` — [`ealidar::EaLidarSource`]: England 1 m DTM via GeoServer WCS
 //! - `cache` — [`cache::AreaCache`] (permanent `cache/areas/<tile-id>/` + SQLite
 //!   DTM catalogue) and [`cache::CachedSource`] (cache wrapper, manual refresh)
@@ -41,6 +42,7 @@ pub mod geocode;
 pub mod graphbuild;
 pub mod live;
 pub mod loader;
+pub mod openmap;
 pub mod overlays;
 pub mod overpass;
 pub mod scene;

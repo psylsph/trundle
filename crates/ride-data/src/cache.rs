@@ -6,6 +6,7 @@
 //! ```text
 //! cache/areas/
 //!   catalog.sqlite        DTM catalogue: tile id, bbox, source, date
+//!   os_buildings_SU.bin   Ordnance Survey buildings of a 100 km square, packed
 //!   t64_100/
 //!     roads.json          cached Overpass ways (unfiltered)
 //!     dtm_<e>_<n>_<w>.tif raw EA LIDAR GeoTIFF of one box within the tile
@@ -173,6 +174,25 @@ impl AreaCache {
         std::fs::create_dir_all(&dir).map_err(cache_err)?;
         let text = serde_json::json!(lines).to_string();
         std::fs::write(dir.join("rail_bridges.json"), text).map_err(cache_err)
+    }
+
+    /// Saved Ordnance Survey buildings for a tile, as rings of `[lon, lat]`.
+    pub fn cached_os_buildings(
+        &self,
+        tile: TileId,
+    ) -> Result<Option<Vec<Vec<[f64; 2]>>>, DataError> {
+        match std::fs::read(self.tile_dir(tile).join("os_buildings.json")) {
+            Ok(bytes) => Ok(serde_json::from_slice(&bytes).ok()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(cache_err(e)),
+        }
+    }
+
+    pub fn put_os_buildings(&self, tile: TileId, rings: &[Vec<[f64; 2]>]) -> Result<(), DataError> {
+        let dir = self.tile_dir(tile);
+        std::fs::create_dir_all(&dir).map_err(cache_err)?;
+        let text = serde_json::json!(rings).to_string();
+        std::fs::write(dir.join("os_buildings.json"), text).map_err(cache_err)
     }
 
     // ---- DTM ------------------------------------------------------------------

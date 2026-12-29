@@ -119,6 +119,9 @@ fn parse_rail_bridges(json: &str) -> Result<Vec<Vec<[f64; 2]>>, DataError> {
         .collect())
 }
 
+/// A house of two storeys, for buildings of unknown height.
+pub const HOUSE_HEIGHT_M: f64 = 8.0;
+
 /// Height in metres of a building way: the `height` tag, else storeys times
 /// 3 m, else a default two-storey house.
 fn building_height(tags: &std::collections::BTreeMap<String, String>) -> f64 {
@@ -131,7 +134,7 @@ fn building_height(tags: &std::collections::BTreeMap<String, String>) -> f64 {
     {
         return (l * 3.0).clamp(2.0, 300.0);
     }
-    8.0
+    HOUSE_HEIGHT_M
 }
 
 /// Parse the overlay query into a WGS84 GeoJSON FeatureCollection: one

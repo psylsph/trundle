@@ -30,13 +30,13 @@ use ride_data::coords::{bng_to_wgs84, wgs84_to_bng};
 use ride_data::geocode::{Geocoder, Place};
 use ride_data::live::LiveSource;
 use ride_data::loader::{self, Coverage, Progress, Snap, compass};
-use ride_data::overlays;
 use ride_data::overpass::OverpassSource;
 use ride_data::scene::{Hills, Scene};
 use ride_data::source::DataError;
 use ride_data::store::{HomeChoice, Setup, SetupDraft, Store};
 use ride_data::tiles::Bbox;
 use ride_data::tiles::TileId;
+use ride_data::{openmap, overlays};
 use ride_record::fit;
 use ride_record::log::{Header, Note, Ride, RideLog, Sample};
 use ride_record::recorder::Recorder;
@@ -1155,13 +1155,26 @@ async fn download_overlays(
 ) -> Result<(), DataError> {
     let _one_at_a_time = state.fetching_overlays.lock().await;
     let cache = AreaCache::open(state.data_dir.join("areas"))?;
-    let (tiles, source) = (coverage.road_tiles(), OverpassSource::new()?);
-    overlays::download_rail_bridges(&cache, &tiles, &source, refresh).await?;
+    let tiles = coverage.road_tiles();
+    // Neither service being out keeps the other's from the rider.
+    let os = openmap::download(&cache, &tiles, refresh).await;
+    download_osm(state, &cache, &tiles, refresh).await?;
+    os
+}
+
+async fn download_osm(
+    state: &AppState,
+    cache: &AreaCache,
+    tiles: &BTreeSet<TileId>,
+    refresh: bool,
+) -> Result<(), DataError> {
+    let source = OverpassSource::new()?;
+    overlays::download_rail_bridges(cache, tiles, &source, refresh).await?;
     let one_file = state.area_dir().join("overlays_v2");
     if one_file.exists() && !refresh {
         return Ok(());
     }
-    overlays::download(&cache, &tiles, &source, refresh).await?;
+    overlays::download(cache, tiles, &source, refresh).await?;
     // What was just fetched takes its place.
     let _ = std::fs::remove_file(one_file);
     Ok(())
@@ -1231,10 +1244,12 @@ fn saved_overlays(
     cache: &AreaCache,
     tiles: &BTreeSet<TileId>,
 ) -> Result<(serde_json::Value, usize), DataError> {
-    match one_file_overlays(dir) {
-        Some(geojson) => Ok((geojson, 0)),
-        None => overlays::saved(cache, tiles),
-    }
+    let (mut geojson, missing) = match one_file_overlays(dir) {
+        Some(geojson) => (geojson, 0),
+        None => overlays::saved(cache, tiles)?,
+    };
+    let unasked = openmap::fill_gaps(&mut geojson, cache, tiles)?;
+    Ok((geojson, missing + unasked))
 }
 
 /// Get the ride's map ready to be cut into scenery, with whatever buildings

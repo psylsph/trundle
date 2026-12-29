@@ -110,6 +110,9 @@ only.
 - If overpass-api.de cannot be reached, `OverpassSource` switches to
   overpass.private.coffee (rider's choice, 2026-12-29: that operator then sees the
   area's bounding box). A busy reply does not switch.
+- Buildings OSM lacks come from OS OpenMap Local (`openmap`): a zip per 100 km
+  square, of which only `_Building.shp` is fetched by byte range (47 MB for SU) and
+  kept in `areas/`. An OS building is left out if any OSM one overlaps it.
 - OSM road geometry via Overpass, cached permanently in `fixtures/overpass/`;
   overpass-api.de returns 406 without `User-Agent` and `Accept: application/json`.
 - Validated on Hardknott Pass: DTM summit 393.4 m vs published 393 m; cleaned

@@ -3526,6 +3526,7 @@ name = "ride-data"
 version = "0.1.4"
 dependencies = [
  "async-trait",
+ "flate2",
  "georaster",
  "image",
  "lonlat_bng",

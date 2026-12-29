@@ -58,6 +58,7 @@ accepts.
 | 2D map | MapLibre GL | Open source, vector maps, pitched view, offline GeoJSON |
 | 3D view | Three.js (Stage C) | Full control over a stylised world; pitched MapLibre (Stage B) tried first as the cheap trial |
 | Roads | OpenStreetMap | Open, routable, tagged with surface, bridges and one-ways |
+| Buildings | OpenStreetMap, then OS OpenMap Local where it has none | Whole estates are unmapped in OSM; OS outlines cover Great Britain (simplified, OGL) |
 | Gradient data | 1 m LIDAR in England, coarser fallback elsewhere | Accuracy here decides whether the ride feels right |
 | Storage | SQLite plus one append-only log per ride | Simple, local and recoverable |
 

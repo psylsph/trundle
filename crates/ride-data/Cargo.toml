@@ -6,6 +6,7 @@ description = "Map and elevation download, area building and cache for Trundle"
 
 [dependencies]
 ride-core.workspace = true
+flate2.workspace = true
 georaster.workspace = true
 image.workspace = true
 lonlat_bng.workspace = true
