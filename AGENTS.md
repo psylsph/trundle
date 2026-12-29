@@ -42,6 +42,7 @@ cargo test --workspace
 cargo run -p ride-cli -- spike hill <tile.tif> --line "<BNG line>"
 cargo run -p ride-cli -- build-village   # writes fixtures/village/pack.bin
 cargo run -p ride-cli -- run fixtures/village/hill-loop.toml
+cargo run -p ride-cli -- build-area "lat,lon" --radius-km 10   # live services, into cache/
 cargo run -p ride-data --example tilebox -- --margin-m 300 <lat,lon ...>
 cd ui && npm run lint && npm run test:run && npm run build
 ```
@@ -71,6 +72,9 @@ only.
 
 ## Data routes (detail in SPIKES.md)
 
+- EA LIDAR requests are capped at **50 MB**, so download 2.5 km blocks
+  (26 MB), never a whole 5 km tile.
+- MapLibre 6 needs `setWorkerUrl` (see `MapView.svelte`) or the map is blank.
 - EA LIDAR DTM 1 m via GeoServer **WCS 2.0.1 GetCoverage**; axis labels are
   **E/N** (EPSG:27700), not long/lat; needs a `User-Agent` header; coverage id
   and bbox recipe in `SPIKES.md`.
@@ -119,5 +123,17 @@ only.
    plus elevation/merge tests are green. **Reality check still to do (§5.4):**
    compare three known local hills against GPS/signs via the debug panel before
    any 3D work.
+
+8. ⏳ Task 8 code done: first run (weight, radius, postcode/coords search,
+   click your road, direction), `loader` (2.5 km DTM blocks, saved pack,
+   offline relaunch), 2D ride UI, junction panel with look-ahead past
+   pass-through nodes and roundabout exit choice, elevation strip, end-of-map
+   U-turn. **Stage 2 gate open:** needs a 10 km / 10-turn ride and the home
+   hill check. Not built: live extension of a running area (prefetch decisions
+   exist in `tiles`/`cache`, nothing merges new tiles mid-ride), cached-area
+   viewer/delete screen.
+
+Never commit the rider's home location: it lives in the app data dir
+(`LOCAL_RIDE_DATA` overrides) or gitignored `cache/`.
 
 Git: private repo `psylsph/local-ride` on GitHub (`origin`, branch `main`).

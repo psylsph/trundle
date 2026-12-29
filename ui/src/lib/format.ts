@@ -23,3 +23,30 @@ export function formatSpeed(mps: number): string {
 export function formatDistance(m: number): string {
   return `${mToKm(m).toFixed(2)} km`
 }
+/** Ride time as h:mm:ss, or m:ss under an hour. */
+export function formatDuration(seconds: number): string {
+  const s = Math.max(0, Math.floor(seconds))
+  const h = Math.floor(s / 3600)
+  const m = Math.floor((s % 3600) / 60)
+  const ss = String(s % 60).padStart(2, '0')
+  return h > 0 ? `${h}:${String(m).padStart(2, '0')}:${ss}` : `${m}:${ss}`
+}
+
+/** A compass bearing in words. */
+export function compassName(deg: number): string {
+  const names = ['north', 'north-east', 'east', 'south-east', 'south', 'south-west', 'west', 'north-west']
+  return names[((Math.round(deg / 45) % 8) + 8) % 8]
+}
+
+/** Rough download for an area: 26 MB per 2.5 km block touching the circle. */
+export function areaDownloadGb(radiusKm: number): number {
+  return (Math.PI * (radiusKm + 1.4) ** 2 * (26 / 6.25)) / 1000
+}
+
+/** "lat, lon" typed straight in, or null if it is something else. */
+export function parseLatLon(text: string): { lat: number; lon: number } | null {
+  const m = /^\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*$/.exec(text)
+  if (!m) return null
+  const [lat, lon] = [Number(m[1]), Number(m[2])]
+  return Math.abs(lat) <= 90 && Math.abs(lon) <= 180 ? { lat, lon } : null
+}

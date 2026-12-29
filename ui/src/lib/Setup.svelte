@@ -1,0 +1,197 @@
+<script lang="ts">
+  // First run (implementation-plan §5.1): weight and area size, find home,
+  // download the roads round it, click your own road and pick a direction.
+  import { prepareArea, saveSetup, searchPlace, snapRoad } from './bridge'
+  import { areaDownloadGb, compassName, parseLatLon } from './format'
+  import MapView from './MapView.svelte'
+  import type { Place, Progress, Setup, Snap } from './types'
+
+  interface Props {
+    previous: Setup | null
+    onDone: () => void
+    onCancel: () => void
+  }
+
+  let { previous, onDone, onCancel }: Props = $props()
+
+  // The form starts from the saved values and is the rider's from then on.
+  // svelte-ignore state_referenced_locally
+  let mass = $state(previous?.mass_kg ?? 85)
+  // svelte-ignore state_referenced_locally
+  let radius = $state(previous?.radius_km ?? 10)
+  let query = $state('')
+  let places = $state<Place[]>([])
+  let refresh = $state(false)
+  let progress = $state<Progress | null>(null)
+  let busy = $state(false)
+  let err = $state<string | null>(null)
+
+  let geojson = $state.raw<unknown>(null)
+  let centre = $state<[number, number] | null>(null)
+  let snap = $state<Snap | null>(null)
+  let bearing = $state(0)
+
+  async function attempt(work: () => Promise<void>) {
+    busy = true
+    err = null
+    try {
+      await work()
+    } catch (e) {
+      err = String(e)
+    } finally {
+      busy = false
+      progress = null
+    }
+  }
+
+  function search(ev: SubmitEvent) {
+    ev.preventDefault()
+    const typed = parseLatLon(query)
+    if (typed) {
+      download({ name: query, ...typed })
+      return
+    }
+    attempt(async () => {
+      places = await searchPlace(query)
+      if (places.length === 0) err = 'Nothing found. Try a postcode, or "lat, lon".'
+    })
+  }
+
+  function download(place: Place) {
+    attempt(async () => {
+      geojson = await prepareArea(place.lat, place.lon, radius, refresh, (p) => {
+        progress = p
+      })
+      centre = [place.lon, place.lat]
+    })
+  }
+
+  function pick(lon: number, lat: number) {
+    attempt(async () => {
+      snap = await snapRoad(lon, lat)
+      bearing = snap.bearings[0] ?? 0
+    })
+  }
+
+  function save() {
+    const s = snap
+    if (!s) return
+    attempt(async () => {
+      await saveSetup({
+        mass_kg: mass,
+        radius_km: radius,
+        home: { lon: s.position[0], lat: s.position[1], bearing_deg: bearing },
+      })
+      onDone()
+    })
+  }
+</script>
+
+{#if !geojson}
+  <section class="form">
+    <h1>Set up your rides</h1>
+    <label>
+      Rider plus bike, kg
+      <input type="number" min="30" max="250" bind:value={mass} disabled={busy} />
+    </label>
+    <label>
+      Trainer
+      <select disabled>
+        <option>Simulated bike (KICKR CORE support is not built yet)</option>
+      </select>
+    </label>
+    <label>
+      Area radius: {radius} km
+      <input type="range" min="5" max="25" bind:value={radius} disabled={busy} />
+    </label>
+    <p class="muted">
+      About {areaDownloadGb(radius).toFixed(1)} GB of 1 m elevation data, downloaded once. England
+      only.
+    </p>
+    <form onsubmit={search}>
+      <label>
+        Home postcode, place, or "lat, lon"
+        <input type="text" bind:value={query} disabled={busy} data-testid="home-query" />
+      </label>
+      <button disabled={busy || query.trim() === ''}>Search</button>
+    </form>
+    <p class="muted small">
+      A search goes to OpenStreetMap's Nominatim. Home itself is stored only on this computer.
+    </p>
+    {#each places as place (place.name + place.lat)}
+      <button class="ghost place" disabled={busy} onclick={() => download(place)}>
+        {place.name}
+      </button>
+    {/each}
+    <label class="check">
+      <input type="checkbox" bind:checked={refresh} disabled={busy} />
+      Download map data again, ignoring the saved copy
+    </label>
+    {#if progress}
+      <p data-testid="progress">
+        Downloading {progress.stage}: {progress.done + 1} of {progress.total}
+      </p>
+      <progress max={progress.total} value={progress.done}></progress>
+    {:else if busy}
+      <p>Working…</p>
+    {/if}
+    {#if err}<p class="err">{err}</p>{/if}
+    <button class="ghost" disabled={busy} onclick={onCancel}>Cancel</button>
+  </section>
+{:else}
+  <header>
+    <span>
+      {#if snap}
+        Start on <strong>{snap.name ?? 'unnamed road'}</strong>, heading
+      {:else}
+        Click the road outside your door.
+      {/if}
+    </span>
+    {#if snap}
+      {#each snap.bearings as b (b)}
+        <button class={['ghost', { chosen: bearing === b }]} onclick={() => (bearing = b)}>
+          {compassName(b)}
+        </button>
+      {/each}
+      <button disabled={busy} onclick={save} data-testid="save-home">Save home</button>
+    {/if}
+    {#if err}<span class="err">{err}</span>{/if}
+    <span class="spacer"></span>
+    <button class="ghost" onclick={() => (geojson = null)}>Back</button>
+  </header>
+  <div class="map">
+    <MapView {geojson} {centre} position={snap?.position ?? null} {bearing} onPick={pick} />
+  </div>
+{/if}
+
+<style>
+  .form {
+    margin: auto;
+    width: min(30rem, 92%);
+    display: flex;
+    flex-direction: column;
+    gap: 0.7rem;
+    padding: 1rem 0;
+    overflow: auto;
+  }
+  h1 {
+    margin: 0;
+  }
+  label,
+  form {
+    display: flex;
+    flex-direction: column;
+    gap: 0.3rem;
+  }
+  .check {
+    flex-direction: row;
+    align-items: center;
+  }
+  .place {
+    text-align: left;
+  }
+  .map {
+    flex: 1;
+    min-height: 0;
+  }
+</style>

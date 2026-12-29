@@ -2,15 +2,54 @@
 // tests and the browser-dev fallback can stub it in one place.
 
 import { Channel, invoke } from '@tauri-apps/api/core'
-import type { Frame, MsgLog, RideCmd, TrainerInfo } from './types'
+import type {
+  AppInfo,
+  Frame,
+  MsgLog,
+  Place,
+  Progress,
+  RideCmd,
+  Setup,
+  Snap,
+  TrainerInfo,
+} from './types'
+
+export async function appInfo(): Promise<AppInfo> {
+  return invoke('app_info')
+}
+
+export async function searchPlace(query: string): Promise<Place[]> {
+  return invoke('search_place', { query })
+}
+
+export async function prepareArea(
+  lat: number,
+  lon: number,
+  radiusKm: number,
+  refresh: boolean,
+  onProgress: (p: Progress) => void,
+): Promise<unknown> {
+  const progress = new Channel<Progress>()
+  progress.onmessage = onProgress
+  return invoke('prepare_area', { lat, lon, radiusKm, refresh, progress })
+}
+
+export async function snapRoad(lon: number, lat: number): Promise<Snap> {
+  return invoke('snap_road', { lon, lat })
+}
+
+export async function saveSetup(setup: Setup): Promise<void> {
+  await invoke('save_setup', { setup })
+}
 
 export async function connect(
   seed: number,
+  demo: boolean,
   onFrame: (frame: Frame) => void,
 ): Promise<TrainerInfo> {
   const channel = new Channel<Frame>()
   channel.onmessage = onFrame
-  return invoke('connect', { seed, channel })
+  return invoke('connect', { seed, demo, channel })
 }
 
 export async function disconnect(): Promise<void> {

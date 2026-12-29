@@ -17,6 +17,11 @@ export interface JunctionView {
   chosen: number | null
   locked: boolean
   distance_m: number
+  /** Entering a roundabout: `exits` are its exits in the order passed. */
+  roundabout: boolean
+  /** Index taken if the rider does nothing. */
+  default_exit: number
+  dead_end: boolean
 }
 
 export interface Snapshot {
@@ -63,6 +68,15 @@ export interface Telemetry {
 
 export interface Frame {
   snap: Snapshot
+  /** [lon, lat] */
+  position_wgs84: [number, number]
+  /** Compass bearing of travel, degrees. */
+  bearing_deg: number
+  /** [distance_m, elevation_m] along the path ahead. */
+  ahead: [number, number][]
+  elapsed_s: number
+  /** [lon, lat] where the road ahead leaves the map, if it does. */
+  end_of_map: [number, number] | null
   debug: DebugInfo
   tel: Telemetry
   simulated: boolean
@@ -110,3 +124,39 @@ export const FAULTS: { name: string; label: string; expected: string }[] = [
   { name: 'power_spike', label: '2,500 W spike', expected: 'rejected by sanity filter' },
   { name: 'malformed', label: 'Malformed frame', expected: 'logged and ignored' },
 ]
+export interface HomeChoice {
+  lat: number
+  lon: number
+  bearing_deg: number
+}
+
+export interface Setup {
+  mass_kg: number
+  radius_km: number
+  home: HomeChoice
+}
+
+export interface AppInfo {
+  setup: Setup | null
+  has_area: boolean
+}
+
+export interface Place {
+  name: string
+  lat: number
+  lon: number
+}
+
+export interface Progress {
+  stage: 'roads' | 'elevation'
+  done: number
+  total: number
+}
+
+export interface Snap {
+  /** [lon, lat] on the road. */
+  position: [number, number]
+  name: string | null
+  /** Ways you could set off, compass degrees; one on a one-way road. */
+  bearings: number[]
+}

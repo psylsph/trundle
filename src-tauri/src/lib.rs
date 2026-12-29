@@ -6,21 +6,26 @@
 //! [`RideCmd`] messages.
 
 use std::collections::VecDeque;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
-use tauri::State;
 use tauri::ipc::Channel;
-use tokio::sync::{Mutex as AsyncMutex, mpsc};
+use tauri::{Manager, State};
+use tokio::sync::Mutex as AsyncMutex;
 
 use ride_core::area::AreaPack;
 use ride_core::engine::{DebugInfo, Engine, RideAction, RideConfig, Snapshot, Start};
 use ride_core::graph::Dir;
+use ride_data::cache::{AreaCache, CachedSource};
 use ride_data::coords::{bng_to_wgs84, wgs84_to_bng};
+use ride_data::geocode::{Geocoder, Place};
+use ride_data::live::LiveSource;
+use ride_data::loader::{self, Coverage, Progress, Snap, compass};
+use ride_data::store::{HomeChoice, Setup, Store};
 use ride_trainer::ftms::{
-    BikeData, ControlCommand, SimParams, decode_bike_data, decode_control_response,
+    BikeData, ControlCommand, ResultCode, SimParams, decode_bike_data, decode_control_response,
 };
 use ride_trainer::sim::{Fault, SimBike, SimulationMode};
 use ride_trainer::{Trainer, TrainerInfo};
@@ -38,12 +43,27 @@ pub const PRESETS_W: [f64; 5] = [100.0, 150.0, 200.0, 250.0, 300.0];
 const SPRINT_W: f64 = 700.0;
 const SPRINT_S: f64 = 5.0;
 
+/// The elevation strip: how far ahead, and how often it is sampled.
+const AHEAD_M: f64 = 1000.0;
+const AHEAD_STEP_M: f64 = 20.0;
+/// A dead end this close to unmapped ground is the end of the map.
+const EDGE_MARGIN_M: f64 = 60.0;
+
 /// One frame pushed to the UI at 20 Hz.
 #[derive(Clone, Serialize)]
 pub struct Frame {
     pub snap: Snapshot,
     /// Rider position in WGS84 [lon, lat] for the map; BNG stays internal.
     pub position_wgs84: [f64; 2],
+    /// Compass bearing of travel, degrees.
+    pub bearing_deg: f64,
+    /// `[distance_m, elevation_m]` along the path ahead.
+    pub ahead: Vec<[f64; 2]>,
+    /// Ride time, excluding pauses.
+    pub elapsed_s: f64,
+    /// `[lon, lat]` of the edge of the map, when the road ahead runs out
+    /// there.
+    pub end_of_map: Option<[f64; 2]>,
     pub debug: DebugInfo,
     pub tel: ride_trainer::sim::Telemetry,
     pub simulated: bool,
@@ -103,39 +123,68 @@ pub enum RideCmd {
 struct Session {
     engine: Engine,
     sim: SimBike,
-    channel: Option<Channel<Frame>>,
-    action_tx: mpsc::Sender<RideAction>,
+    channel: Channel<Frame>,
+    /// The area being ridden, so the map and the engine can never disagree.
+    area: AreaPack,
+    /// `None` on the demo village, which has no edge.
+    coverage: Option<Coverage>,
     /// Desired direct power while the sim is in DirectPower mode (§5).
     direct_w: f64,
     time_scale_idx: usize,
     coasting: bool,
     sprint_until_s: f64,
+    elapsed_s: f64,
+    /// Control held and the trainer started (build plan §4, steps 3–4).
+    controlled: bool,
+    /// Last gradient sent, so only changes go out.
+    last_grade: Option<f64>,
+    /// Earliest time to ask for control again after a refusal.
+    retry_control_s: f64,
 }
 
 /// Shared shell state; cheap to clone (all `Arc`s), so the ride loop and the
-/// commands share one instance. Nothing awaits inside a lock.
+/// commands share one instance. Nothing awaits inside a std-mutex section.
 #[derive(Clone)]
 pub struct AppState {
-    /// Async: commands and the loop both await this lock; nothing awaits
-    /// inside a std-mutex critical section.
     session: Arc<AsyncMutex<Option<Session>>>,
-    action_rx: Arc<Mutex<Option<mpsc::Receiver<RideAction>>>>,
     messages: Arc<Mutex<VecDeque<MsgLog>>>,
-    info: Arc<Mutex<Option<TrainerInfo>>>,
-    /// The area the running session navigates, so the map and the engine
-    /// can never disagree.
-    area: Arc<Mutex<Option<AreaPack>>>,
+    /// Built but not yet confirmed: waiting for the rider to click home.
+    pending: Arc<Mutex<Option<(AreaPack, Coverage)>>>,
+    /// Held for the length of a download, so two cannot run at once.
+    preparing: Arc<AsyncMutex<()>>,
+    store: Arc<Store>,
+    geocoder: Arc<Geocoder>,
+    data_dir: PathBuf,
 }
 
 impl AppState {
-    fn new() -> Self {
-        Self {
-            session: Arc::new(AsyncMutex::new(None)),
-            action_rx: Arc::new(Mutex::new(None)),
-            messages: Arc::new(Mutex::new(VecDeque::new())),
-            info: Arc::new(Mutex::new(None)),
-            area: Arc::new(Mutex::new(None)),
+    fn new(data_dir: PathBuf) -> Result<Self, String> {
+        let store = Store::open(&data_dir.join("settings.sqlite")).map_err(|e| e.to_string())?;
+        Ok(Self {
+            session: Arc::default(),
+            messages: Arc::default(),
+            pending: Arc::default(),
+            preparing: Arc::default(),
+            store: Arc::new(store),
+            geocoder: Arc::default(),
+            data_dir,
+        })
+    }
+
+    fn area_dir(&self) -> PathBuf {
+        self.data_dir.join("area")
+    }
+
+    fn has_area(&self) -> bool {
+        self.area_dir().join("pack.bin").exists()
+    }
+
+    /// The area being set up, else the one being ridden, else the saved one.
+    async fn current_area(&self) -> Result<(AreaPack, Coverage), String> {
+        if let Some(p) = self.pending.lock().unwrap().clone() {
+            return Ok(p);
         }
+        loader::load(&self.area_dir()).map_err(|e| e.to_string())
     }
 
     fn log(&self, at_s: f64, to: bool, bytes: &[u8], decoded: String) {
@@ -160,15 +209,16 @@ fn hex(bytes: &[u8]) -> String {
         .join(" ")
 }
 
-/// The village fixture ships with the repo; `LOCAL_RIDE_AREA` overrides it
-/// until home-area handling lands (§11 task 7).
-fn load_area() -> Result<AreaPack, String> {
-    let path: PathBuf = match std::env::var_os("LOCAL_RIDE_AREA") {
-        Some(p) => PathBuf::from(p),
-        None => Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures/village/pack.bin"),
+/// The hand-built village, for trying test mode before setting home.
+/// `LOCAL_RIDE_AREA` points at another pack.
+fn demo_area() -> Result<AreaPack, String> {
+    let bytes = match std::env::var_os("LOCAL_RIDE_AREA") {
+        Some(p) => std::fs::read(&p).map_err(|e| format!("{}: {e}", p.display()))?,
+        None => include_bytes!("../../fixtures/village/pack.bin").to_vec(),
     };
-    let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-    bincode::deserialize(&bytes).map_err(|e| e.to_string())
+    let mut pack: AreaPack = bincode::deserialize(&bytes).map_err(|e| e.to_string())?;
+    pack.graph.finish();
+    Ok(pack)
 }
 
 fn describe_command(bytes: &[u8]) -> String {
@@ -216,7 +266,7 @@ fn describe_bike(b: &BikeData) -> String {
 
 /// The 20 Hz ride loop (§4.4): drain keys, step the engine, speak FTMS to the
 /// sim (the radio lands here behind `Trainer` in Stage 3), push one frame.
-async fn run_loop(state: AppState, mut action_rx: mpsc::Receiver<RideAction>) {
+async fn run_loop(state: AppState) {
     let mut ticker = tokio::time::interval(TICK);
     loop {
         ticker.tick().await;
@@ -225,9 +275,6 @@ async fn run_loop(state: AppState, mut action_rx: mpsc::Receiver<RideAction>) {
             let Some(s) = guard.as_mut() else {
                 continue;
             };
-            while let Ok(a) = action_rx.try_recv() {
-                s.engine.press(a);
-            }
             let dt = 0.05 * TIME_SCALES[s.time_scale_idx];
 
             // Sprint expiry (S key: 5 s at 700 W — §5).
@@ -237,27 +284,29 @@ async fn run_loop(state: AppState, mut action_rx: mpsc::Receiver<RideAction>) {
                 s.sim.set_direct_power(s.direct_w);
             }
 
+            // Take control on connect, and again whenever it is lost.
+            if !s.sim.connected() {
+                s.controlled = false;
+            } else if !s.controlled && s.sim.elapsed_s() >= s.retry_control_s {
+                s.controlled = true;
+                s.last_grade = None;
+                s.retry_control_s = s.sim.elapsed_s() + 1.0;
+                send(&state, s, ControlCommand::RequestControl);
+                send(&state, s, ControlCommand::Start);
+            }
             // Gradient out as FTMS bytes: the sim speaks the radio's codec,
             // so test mode exercises the real message path (§5).
-            let sent = s.engine.debug().sent_grade_pct;
-            let params = SimParams {
-                grade_pct: sent,
-                ..SimParams::default()
-            };
-            if let Ok(bytes) = ControlCommand::SetSimulation(params).encode() {
-                state.log(s.sim.elapsed_s(), true, &bytes, describe_command(&bytes));
-                match s.sim.control_response(&bytes) {
-                    Ok(Some(resp)) => {
-                        state.log(s.sim.elapsed_s(), false, &resp, describe_response(&resp));
-                    }
-                    Ok(None) => {}
-                    Err(e) => {
-                        state.log(s.sim.elapsed_s(), false, &[], format!("control error: {e}"))
-                    }
-                }
+            let grade_pct = s.engine.debug().sent_grade_pct;
+            if s.controlled && s.last_grade != Some(grade_pct) {
+                s.last_grade = Some(grade_pct);
+                let params = SimParams {
+                    grade_pct,
+                    ..SimParams::default()
+                };
+                send(&state, s, ControlCommand::SetSimulation(params));
             }
             for resp in s.sim.poll_responses() {
-                state.log(s.sim.elapsed_s(), false, &resp, describe_response(&resp));
+                receive(&state, s, &resp);
             }
             if let Some(frame_bytes) = s.sim.tick(dt) {
                 let decoded = match decode_bike_data(&frame_bytes) {
@@ -270,65 +319,204 @@ async fn run_loop(state: AppState, mut action_rx: mpsc::Receiver<RideAction>) {
             let mut tel = s.sim.latest();
             tel.connected = s.sim.connected();
             let snap = s.engine.step(dt, tel.power_w, RideAction::Camera);
-            let position_wgs84 = bng_to_wgs84(snap.position[0], snap.position[1])
-                .map(|(lon, lat)| [lon, lat])
-                .unwrap_or([0.0, 0.0]);
+            let debug = s.engine.debug();
+            if !debug.paused {
+                s.elapsed_s += dt;
+            }
             let frame = Frame {
+                position_wgs84: lonlat(snap.position),
+                bearing_deg: compass(snap.heading),
+                ahead: s.engine.profile_ahead(AHEAD_M, AHEAD_STEP_M),
+                elapsed_s: s.elapsed_s,
+                end_of_map: end_of_map(s, &snap),
                 snap,
-                position_wgs84,
-                debug: s.engine.debug(),
+                debug,
                 tel,
                 simulated: true,
                 time_scale: TIME_SCALES[s.time_scale_idx],
             };
             // `Channel::send` only queues onto the webview bridge.
-            if let Some(ch) = &s.channel {
-                let _ = ch.send(frame);
-            }
+            let _ = s.channel.send(frame);
         }
     }
 }
 
-/// Connect the simulated bike and start the ride loop. `seed` fixes the noise
-/// stream so two runs are byte-identical (§5).
+/// One command to the trainer, logged both ways.
+fn send(state: &AppState, s: &mut Session, command: ControlCommand) {
+    let Ok(bytes) = command.encode() else {
+        return;
+    };
+    state.log(s.sim.elapsed_s(), true, &bytes, describe_command(&bytes));
+    match s.sim.control_response(&bytes) {
+        Ok(Some(resp)) => receive(state, s, &resp),
+        Ok(None) => {}
+        Err(e) => state.log(s.sim.elapsed_s(), false, &[], format!("control error: {e}")),
+    }
+}
+
+/// A Control Point reply. A refusal means asking for control again.
+fn receive(state: &AppState, s: &mut Session, resp: &[u8]) {
+    state.log(s.sim.elapsed_s(), false, resp, describe_response(resp));
+    if decode_control_response(resp).is_ok_and(|r| r.result == ResultCode::ControlNotPermitted) {
+        s.controlled = false;
+    }
+}
+
+fn lonlat(p: [f64; 2]) -> [f64; 2] {
+    bng_to_wgs84(p[0], p[1])
+        .map(|(lat, lon)| [lon, lat])
+        .unwrap_or([0.0, 0.0])
+}
+
+fn end_of_map(s: &Session, snap: &Snapshot) -> Option<[f64; 2]> {
+    let coverage = s.coverage.as_ref()?;
+    let j = snap.junction.as_ref().filter(|j| j.dead_end)?;
+    let p = s.area.graph.node(j.node)?.pos;
+    coverage
+        .near_edge(p[0], p[1], EDGE_MARGIN_M)
+        .then(|| lonlat(p))
+}
+
+/// What the start screen needs to decide between first run and ready.
+#[derive(Serialize)]
+pub struct AppInfo {
+    setup: Option<Setup>,
+    has_area: bool,
+}
+
+#[tauri::command]
+fn app_info(state: State<'_, AppState>) -> Result<AppInfo, String> {
+    Ok(AppInfo {
+        setup: state.store.setup().map_err(|e| e.to_string())?,
+        has_area: state.has_area(),
+    })
+}
+
+/// Postcode search. The query goes to Nominatim (build plan §10).
+#[tauri::command]
+async fn search_place(query: String, state: State<'_, AppState>) -> Result<Vec<Place>, String> {
+    state
+        .geocoder
+        .search(&state.store, &query)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// Download (or read from cache) and build the area round a point. Returns
+/// its roads for the rider to click their own.
+#[tauri::command]
+async fn prepare_area(
+    lat: f64,
+    lon: f64,
+    radius_km: f64,
+    refresh: bool,
+    progress: Channel<Progress>,
+    state: State<'_, AppState>,
+) -> Result<serde_json::Value, String> {
+    let _one_at_a_time = state
+        .preparing
+        .try_lock()
+        .map_err(|_| "already downloading an area")?;
+    let (e, n) = wgs84_to_bng(lat, lon).map_err(|e| e.to_string())?;
+    let coverage = Coverage::around(e, n, radius_km.clamp(2.0, 25.0) * 1000.0);
+    let cache = AreaCache::open(state.data_dir.join("areas")).map_err(|e| e.to_string())?;
+    let source = CachedSource::new(LiveSource::new().map_err(|e| e.to_string())?, cache);
+    let fetched = loader::fetch(&source, coverage, refresh, move |p| {
+        let _ = progress.send(p);
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    let (pack, coverage) =
+        tauri::async_runtime::spawn_blocking(move || loader::build(fetched, &Default::default()))
+            .await
+            .map_err(|e| e.to_string())?
+            .map_err(|e| e.to_string())?;
+    let geojson = geojson_of(&pack);
+    *state.pending.lock().unwrap() = Some((pack, coverage));
+    Ok(geojson)
+}
+
+/// The road nearest a click, for confirming home.
+#[tauri::command]
+async fn snap_road(lon: f64, lat: f64, state: State<'_, AppState>) -> Result<Snap, String> {
+    let (pack, _) = state.current_area().await?;
+    loader::snap(&pack, lat, lon).map_err(|e| e.to_string())
+}
+
+/// Confirm home: anchor it on the area, save both, ready to ride offline.
+#[tauri::command]
+async fn save_setup(setup: Setup, state: State<'_, AppState>) -> Result<(), String> {
+    if !(30.0..=250.0).contains(&setup.mass_kg) {
+        return Err("weight must be between 30 and 250 kg".into());
+    }
+    let (mut pack, coverage) = state.current_area().await?;
+    let HomeChoice {
+        lat,
+        lon,
+        bearing_deg,
+    } = setup.home;
+    loader::place_home(&mut pack, lat, lon, bearing_deg).map_err(|e| e.to_string())?;
+    loader::save(&state.area_dir(), &pack, &coverage).map_err(|e| e.to_string())?;
+    state.store.save_setup(&setup).map_err(|e| e.to_string())?;
+    *state.pending.lock().unwrap() = None;
+    Ok(())
+}
+
+/// Connect the simulated bike and start riding, from home or round the demo
+/// village. `seed` fixes the noise stream so two runs are byte-identical (§5).
 #[tauri::command]
 async fn connect(
     seed: u64,
+    demo: bool,
     channel: Channel<Frame>,
     state: State<'_, AppState>,
 ) -> Result<TrainerInfo, String> {
-    let area = load_area()?;
-    let mut sim = SimBike::new(seed);
-    let info = sim.connect().await.map_err(|e| e.to_string())?;
-    let engine_area = area.clone();
-    let engine = Engine::new(
-        RideConfig::default(),
-        area,
-        Start {
+    let mut config = RideConfig::default();
+    let (area, coverage, start) = if demo {
+        let start = Start {
             segment: 0,
             dir: Dir::Forward,
             at_m: 5.0,
-        },
-    );
+        };
+        (demo_area()?, None, start)
+    } else {
+        let setup = state
+            .store
+            .setup()
+            .map_err(|e| e.to_string())?
+            .ok_or("set your home first")?;
+        config.rider.mass_kg = setup.mass_kg;
+        let (mut area, coverage) = loader::load(&state.area_dir()).map_err(|e| e.to_string())?;
+        let h = setup.home;
+        let (home, dir) = loader::place_home(&mut area, h.lat, h.lon, h.bearing_deg)
+            .map_err(|e| e.to_string())?;
+        let start = Start {
+            segment: home.segment,
+            dir,
+            at_m: home.at_m,
+        };
+        (area, Some(coverage), start)
+    };
+    let mut sim = SimBike::new(seed);
+    let info = sim.connect().await.map_err(|e| e.to_string())?;
     sim.set_direct_power(180.0);
-    let (action_tx, action_rx) = mpsc::channel::<RideAction>(64);
     let session = Session {
-        engine,
+        engine: Engine::new(config, area.clone(), start),
         sim,
-        channel: Some(channel),
-        action_tx,
+        channel,
+        area,
+        coverage,
         direct_w: 180.0,
         time_scale_idx: 0,
         coasting: false,
         sprint_until_s: 0.0,
+        elapsed_s: 0.0,
+        controlled: false,
+        last_grade: None,
+        retry_control_s: 0.0,
     };
+    state.messages.lock().unwrap().clear();
     *state.session.lock().await = Some(session);
-    *state.action_rx.lock().unwrap() = Some(action_rx);
-    *state.info.lock().unwrap() = Some(info.clone());
-    *state.area.lock().unwrap() = Some(engine_area);
-    let st = state.inner().clone();
-    let rx = state.action_rx.lock().unwrap().take().expect("just set");
-    tauri::async_runtime::spawn(run_loop(st, rx));
     Ok(info)
 }
 
@@ -382,13 +570,13 @@ async fn ride_command(cmd: RideCmd, state: State<'_, AppState>) -> Result<(), St
             s.time_scale_idx = idx;
         }
         RideCmd::Brake { held } => {
-            let _ = s.action_tx.try_send(RideAction::Brake(held));
+            s.engine.press(RideAction::Brake(held));
         }
         RideCmd::SelectExit { index } => {
-            let _ = s.action_tx.try_send(RideAction::SelectExit(index as i32));
+            s.engine.press(RideAction::SelectExit(index as i32));
         }
         RideCmd::UTurn => {
-            let _ = s.action_tx.try_send(RideAction::UTurn);
+            s.engine.press(RideAction::UTurn);
         }
         RideCmd::PauseToggle => {
             let action = if s.engine.debug().paused {
@@ -396,13 +584,13 @@ async fn ride_command(cmd: RideCmd, state: State<'_, AppState>) -> Result<(), St
             } else {
                 RideAction::Pause
             };
-            let _ = s.action_tx.try_send(action);
+            s.engine.press(action);
         }
         RideCmd::Camera => {
-            let _ = s.action_tx.try_send(RideAction::Camera);
+            s.engine.press(RideAction::Camera);
         }
         RideCmd::GoHome => {
-            let _ = s.action_tx.try_send(RideAction::GoHome);
+            s.engine.press(RideAction::GoHome);
         }
         RideCmd::Fault { name } => {
             let fault = Fault::from_name(&name).ok_or_else(|| format!("unknown fault {name}"))?;
@@ -420,45 +608,36 @@ async fn disconnect(state: State<'_, AppState>) -> Result<(), String> {
     if let Some(s) = guard.as_mut() {
         s.sim.disconnect().await.map_err(|e| e.to_string())?;
     }
+    *guard = None;
     Ok(())
 }
 
 /// The graph as WGS84 GeoJSON for the map (BNG stays internal, §1).
-#[tauri::command]
-fn graph_geojson(state: State<'_, AppState>) -> Result<serde_json::Value, String> {
-    let area = state
-        .area
-        .lock()
-        .unwrap()
-        .clone()
-        .unwrap_or_else(|| load_area().expect("village fixture present"));
+fn geojson_of(area: &AreaPack) -> serde_json::Value {
     let graph = &area.graph;
-    let mut lines = Vec::new();
-    for id in 0..graph.segment_count() as u32 {
-        let Some(seg) = graph.segment(id) else {
-            continue;
-        };
-        let coords: Vec<[f64; 2]> = seg
-            .points
-            .iter()
-            .map(|p| {
-                let (lon, lat) = bng_to_wgs84(p[0], p[1]).unwrap_or((0.0, 0.0));
-                [lon, lat]
+    let lines: Vec<_> = (0..graph.segment_count() as u32)
+        .filter_map(|id| graph.segment(id))
+        .map(|seg| {
+            let coords: Vec<[f64; 2]> = seg.points.iter().map(|&p| lonlat(p)).collect();
+            serde_json::json!({
+                "type": "Feature",
+                "properties": {
+                    "id": seg.id,
+                    "name": seg.tags.name.as_deref().unwrap_or("unnamed"),
+                },
+                "geometry": { "type": "LineString", "coordinates": coords },
             })
-            .collect();
-        lines.push(serde_json::json!({
-            "type": "Feature",
-            "properties": {
-                "id": id,
-                "name": seg.tags.name.clone().unwrap_or_else(|| "unnamed".into()),
-            },
-            "geometry": { "type": "LineString", "coordinates": coords },
-        }));
-    }
-    Ok(serde_json::json!({
-        "type": "FeatureCollection",
-        "features": lines,
-    }))
+        })
+        .collect();
+    serde_json::json!({ "type": "FeatureCollection", "features": lines })
+}
+
+/// The roads of the ride in progress.
+#[tauri::command]
+async fn graph_geojson(state: State<'_, AppState>) -> Result<serde_json::Value, String> {
+    let guard = state.session.lock().await;
+    let s = guard.as_ref().ok_or("not connected")?;
+    Ok(geojson_of(&s.area))
 }
 
 /// Debug panel teleport: click a road on the map (§4.4).
@@ -473,9 +652,8 @@ async fn teleport_at(lon: f64, lat: f64, state: State<'_, AppState>) -> Result<(
         .engine
         .nearest([easting, northing])
         .ok_or("no road near click")?;
-    s.action_tx
-        .try_send(RideAction::Teleport { segment, at_m })
-        .map_err(|e| e.to_string())
+    s.engine.press(RideAction::Teleport { segment, at_m });
+    Ok(())
 }
 
 /// Debug panel: the message ring, newest last (§4.4).
@@ -486,8 +664,23 @@ fn messages(state: State<'_, AppState>) -> Vec<MsgLog> {
 
 pub fn run() {
     tauri::Builder::default()
-        .manage(AppState::new())
+        .setup(|app| {
+            // `LOCAL_RIDE_DATA` moves settings and downloads elsewhere.
+            let data_dir = match std::env::var_os("LOCAL_RIDE_DATA") {
+                Some(dir) => PathBuf::from(dir),
+                None => app.path().app_data_dir()?,
+            };
+            let state = AppState::new(data_dir)?;
+            tauri::async_runtime::spawn(run_loop(state.clone()));
+            app.manage(state);
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
+            app_info,
+            search_place,
+            prepare_area,
+            snap_road,
+            save_setup,
             connect,
             disconnect,
             ride_command,

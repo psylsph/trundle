@@ -32,13 +32,27 @@ export function isTypingTarget(target: unknown): boolean {
   return false
 }
 
-/** `←`/`→` step through the ranked exits, wrapping, never locked-out. */
+/**
+ * Exit indices in the order they lie, leftmost first. Turning back is the `U`
+ * key, except on a roundabout where going all the way round is an exit.
+ */
+export function exitsLeftToRight(junction: JunctionView): number[] {
+  // Turning back sits at the far right: UK traffic goes round clockwise.
+  const angle = (i: number) => (junction.exits[i].uturn ? -180 : junction.exits[i].dev_deg)
+  return junction.exits
+    .map((_, i) => i)
+    .filter((i) => junction.roundabout || !junction.exits[i].uturn)
+    .sort((a, b) => angle(b) - angle(a))
+}
+
+/** `←`/`→` move one exit left or right, wrapping; nothing once locked. */
 export function exitStep(junction: JunctionView | null, dir: 1 | -1): RideCmd | null {
-  if (!junction || junction.locked || junction.exits.length === 0) return null
-  const n = junction.exits.length
-  const cur = junction.chosen ?? 0
-  const next = (((cur + dir) % n) + n) % n
-  return { kind: 'selectExit', index: next }
+  if (!junction || junction.locked) return null
+  const order = exitsLeftToRight(junction)
+  const n = order.length
+  if (n === 0) return null
+  const cur = Math.max(0, order.indexOf(junction.chosen ?? junction.default_exit))
+  return { kind: 'selectExit', index: order[(((cur + dir) % n) + n) % n] }
 }
 
 /**

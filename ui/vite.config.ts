@@ -11,6 +11,8 @@ export default defineConfig({
     port: 1420,
     strictPort: true,
   },
+  // The MapLibre worker is an ES module.
+  worker: { format: 'es' },
   test: {
     environment: 'jsdom',
     include: ['src/**/*.test.ts'],

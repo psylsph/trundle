@@ -88,9 +88,14 @@ describe('key map', () => {
       chosen: 0,
       locked: false,
       distance_m: 40,
+      roundabout: false,
+      default_exit: 0,
+      dead_end: false,
     }
-    expect(exitStep(j, -1)).toEqual({ kind: 'selectExit', index: 2 })
-    expect(exitStep(j, 1)).toEqual({ kind: 'selectExit', index: 1 })
+    // Left is the exit that lies to the left (positive deviation).
+    expect(exitStep(j, -1)).toEqual({ kind: 'selectExit', index: 1 })
+    expect(exitStep(j, 1)).toEqual({ kind: 'selectExit', index: 2 })
+    expect(exitStep({ ...j, chosen: 1 }, -1)).toEqual({ kind: 'selectExit', index: 2 })
     const locked: JunctionView = { ...j, locked: true }
     expect(exitStep(locked, 1)).toBeNull()
     expect(exitStep(null, 1)).toBeNull()
@@ -106,6 +111,9 @@ describe('key map', () => {
       chosen: null,
       locked: false,
       distance_m: 40,
+      roundabout: false,
+      default_exit: 0,
+      dead_end: false,
     }
     expect(keyCmd(down('ArrowRight'), { ...simCtx, junction: j })).toEqual({
       kind: 'selectExit',

@@ -1,0 +1,188 @@
+<script lang="ts">
+  // The ride screen (build plan §9): map, the three big figures, elevation
+  // ahead, junction choices, keyboard map and debug panel.
+  import { fetchMessages, rideCommand, teleportAt } from './bridge'
+  import DebugPanel from './DebugPanel.svelte'
+  import ElevationStrip from './ElevationStrip.svelte'
+  import { formatDistance, formatDuration } from './format'
+  import JunctionPanel from './JunctionPanel.svelte'
+  import { keyCmd } from './keys'
+  import MapView from './MapView.svelte'
+  import type { Frame, MsgLog, RideCmd, TrainerInfo } from './types'
+
+  interface Props {
+    frame: Frame | null
+    info: TrainerInfo
+    geojson: unknown
+    onFinish: () => void
+  }
+
+  let { frame, info, geojson, onFinish }: Props = $props()
+
+  let msgs = $state<MsgLog[]>([])
+  let debugOpen = $state(false)
+  let err = $state<string | null>(null)
+
+  const report = (e: unknown) => {
+    err = String(e)
+  }
+
+  function send(cmd: RideCmd) {
+    rideCommand(cmd).catch(report)
+  }
+
+  function onKey(ev: KeyboardEvent) {
+    const cmd = keyCmd(
+      {
+        code: ev.code,
+        shiftKey: ev.shiftKey,
+        repeat: ev.repeat,
+        type: ev.type === 'keyup' ? 'keyup' : 'keydown',
+        target: ev.target,
+      },
+      { simulated: info.simulated, junction: frame?.snap.junction ?? null },
+    )
+    if (cmd === 'debug') {
+      debugOpen = !debugOpen
+      ev.preventDefault()
+    } else if (cmd) {
+      ev.preventDefault()
+      send(cmd)
+    }
+  }
+
+  // Window blur releases every held key (§5): no stuck brake or sprint.
+  function onBlur() {
+    send({ kind: 'coast', held: false })
+    send({ kind: 'brake', held: false })
+  }
+
+  // Debug panel message ring: poll at 2 Hz while it is open.
+  $effect(() => {
+    if (!debugOpen) return
+    const timer = window.setInterval(() => {
+      fetchMessages()
+        .then((m) => {
+          msgs = m
+        })
+        .catch(() => {})
+    }, 500)
+    return () => window.clearInterval(timer)
+  })
+</script>
+
+<svelte:window onkeydown={onKey} onkeyup={onKey} onblur={onBlur} />
+
+<header>
+  {#if frame?.simulated}<span class="badge" data-testid="test-badge">TEST MODE</span>{/if}
+  <div class="big">
+    <b>{frame ? Math.round(frame.tel.power_w) : 0}</b><small>W</small>
+  </div>
+  <div class="big">
+    <b>{frame ? (frame.snap.speed * 3.6).toFixed(1) : '0.0'}</b><small>km/h</small>
+  </div>
+  <div class="big">
+    <b>{frame ? frame.snap.gradient_ahead.toFixed(1) : '0.0'}</b><small>% gradient</small>
+  </div>
+  <div class="small-stats">
+    <span>{frame ? formatDistance(frame.snap.distance) : '—'}</span>
+    <span>{formatDuration(frame?.elapsed_s ?? 0)}</span>
+    <span>{frame ? Math.round(frame.tel.cadence_rpm) : 0} rpm</span>
+  </div>
+  {#if (frame?.time_scale ?? 1) !== 1}<span>×{frame?.time_scale}</span>{/if}
+  {#if frame?.debug.paused}<span class="warn">PAUSED</span>{/if}
+  {#if frame?.debug.braking}<span class="warn">BRAKE</span>{/if}
+  <span class="spacer"></span>
+  <button class="ghost" onclick={() => (debugOpen = !debugOpen)}>F1 debug</button>
+  <button class="ghost" onclick={onFinish} data-testid="disconnect">Finish</button>
+</header>
+
+{#if frame && !frame.tel.connected}
+  <div class="banner" data-testid="disconnect-banner">
+    Trainer connection lost. Gradient will be restored on reconnect.
+  </div>
+{/if}
+{#if frame?.end_of_map}
+  <div class="banner" data-testid="end-of-map">
+    The road ahead leaves the downloaded map.
+    <button onclick={() => send({ kind: 'uturn' })}>U-turn (U)</button>
+  </div>
+{/if}
+{#if err}<div class="banner" data-testid="error-banner">{err}</div>{/if}
+
+<div class="ride">
+  <MapView
+    {geojson}
+    follow
+    position={frame?.position_wgs84 ?? null}
+    bearing={frame?.bearing_deg ?? 0}
+    end={frame?.end_of_map ?? null}
+    onPick={(lon, lat) => {
+      if (debugOpen) teleportAt(lon, lat).catch(report)
+    }}
+  />
+  {#if frame?.snap.junction}
+    <JunctionPanel
+      junction={frame.snap.junction}
+      onChoose={(index) => send({ kind: 'selectExit', index })}
+    />
+  {/if}
+</div>
+
+<ElevationStrip ahead={frame?.ahead ?? []} />
+
+{#if debugOpen}
+  <DebugPanel {frame} {msgs} {send} onError={report} />
+{/if}
+
+<style>
+  .big {
+    display: flex;
+    align-items: baseline;
+    gap: 0.3rem;
+    font-variant-numeric: tabular-nums;
+  }
+  .big b {
+    font-size: clamp(2.8rem, 6vw, 5.5rem);
+    line-height: 1;
+    min-width: 2.2em;
+    text-align: right;
+  }
+  .big small {
+    color: #9aa4ad;
+    font-size: 1rem;
+  }
+  .small-stats {
+    display: flex;
+    flex-direction: column;
+    font-size: 1.3rem;
+    font-variant-numeric: tabular-nums;
+  }
+  .badge {
+    background: #e85d24;
+    color: #fff;
+    font-weight: 700;
+    font-size: 0.75rem;
+    padding: 0.15rem 0.5rem;
+    border-radius: 3px;
+    letter-spacing: 0.06em;
+  }
+  .warn {
+    color: #f2b134;
+    font-weight: 700;
+    font-size: 1.3rem;
+  }
+  .banner {
+    background: #7a2b1d;
+    padding: 0.4rem 0.8rem;
+    display: flex;
+    gap: 0.8rem;
+    align-items: center;
+    font-size: 1.1rem;
+  }
+  .ride {
+    position: relative;
+    flex: 1;
+    min-height: 0;
+  }
+</style>
