@@ -353,6 +353,17 @@ and `FixtureSource` implementations, so this can change without touching ride
 code. Overpass needs `User-Agent` and `Accept: application/json` or it returns
 406.
 
+### Buildings
+
+OpenStreetMap first, then Ordnance Survey's OpenMap Local where OSM has none:
+whole estates are unmapped in OSM, and without this roads ran through empty
+ground. OS outlines cover Great Britain (simplified, OGL), one zip per 100 km
+square; only the building layer is fetched, by byte range (about a third of
+the zip), and kept whole, so a growing map needs no second download. An OS
+building is left out where any OSM one overlaps it; a building of unknown
+height is drawn as a two-storey house. The same buildings feed the map views
+and the Stage C world.
+
 ### Elevation
 
 | Place | Source |
@@ -437,16 +448,20 @@ Visual stages:
   proved suspect under software GL.)
 - **Stage C — local world:** Three.js: terrain chunks ~250 m with LOD; road
   surfaces over smoothed terrain, rider on the left; buildings from map
-  outlines with estimated heights; hedges, verges, walls, trees, fields
+  outlines with estimated heights — OS OpenMap Local fills what OSM lacks
+  (§7) — standing level on slopes, floors at the highest ground round them and
+  long buildings stepping down a hill; hedges, verges, walls, trees, fields
   instanced from a fixed seed (Blender available for assets); fog; moving
   coordinate origin; low/medium/high presets. Recognisable from road shape,
   hills and building positions; not photoreal. Target 60 fps main machine,
   30 fps on low. The rider judged a prototype and said yes (29 December 2026).
   Built in steps, each ridden before the next: (1) the live world, **built**;
-  (2) what the simple view shows and this does not yet: route line on the road,
-  junction turns, friends and ghost, railway bridges; (3) settings, and a check
-  on Windows. It is a choice, "Rider's View", and the simple view stays for
-  slower graphics and whenever the detailed one cannot draw.
+  (2) under way — the route is now painted on the road in the detailed view
+  too, and it follows the way home; junction turns, friends and ghost and
+  railway bridges remain; (3) settings, and a check on Windows (the display
+  settings during a ride below are already built). It is a choice, "Rider's
+  View", and the simple view stays for slower graphics and whenever the
+  detailed one cannot draw.
   - Display settings (window, power shown, rider's view, scenery detail) can be
     changed during a ride: Display button or D. F11 fills the screen. Automatic
     detail steps down when slow; a chosen level stays.

@@ -42,9 +42,9 @@ These need the rider and the trainer, not code. Until they pass, the app is
 - **GPX extras** (PLAN.md §8): "Ride to the start", and temporary polyline
   roads for unmatched sections instead of only the matched share.
 - **Stage C, in steps** (PLAN.md §9; the rider said yes on 2026-12-29): step 1,
-  the live world, is built and waits for a real ride. Then step 2 (route line,
-  junction turns, friends and ghost, railway bridges) and step 3 (settings,
-  Windows check).
+  the live world, is built and waits for a real ride. Step 2 is under way —
+  the route line on the road is built; junction turns, friends and ghost and
+  railway bridges remain. Then step 3 (settings, Windows check).
 
 ### P2 — backlog, in order
 
@@ -90,6 +90,17 @@ accounts, free steering, traffic, mobile. Rejected: ESP32 handlebar buttons
 
 ## Recently done (2026-12-29)
 
+- Detailed scenery (Stage C step 2, begun): the route painted on the road in
+  the Rider's View, following the ride and the way home; houses level on
+  slopes, long ones stepping down the hill
+- Buildings from Ordnance Survey OpenMap Local where OSM has none: whole
+  estates were unmapped, so roads ran through empty ground; the building layer
+  of each 100 km square is fetched by byte range and kept, overlaps dropped
+  (PLAN.md §7)
+- Display settings during a ride, full screen (F11), and a bigger window
+- Setup shows the saved area's radius and what is really left to download
+- 3D ground: road heights without steps, open underpasses, far hills kept on
+  disk
 - Generate route: distance, terrain (flat, rolling, hilly) and shape (loop,
   one way), seeded and scored; "Show Another" through up to six seeds
   (`ride-core::generate`)
@@ -123,7 +134,7 @@ accounts, free steering, traffic, mobile. Rejected: ESP32 handlebar buttons
 | 8 | First run, loader, offline relaunch, 2D ride UI, junction panel, live area extension | ✅ (cached-area viewer open) |
 | 9 | Real trainer: `FtmsTrainer` + `BtleLink`, reconnect/fade/auto-pause, feel slider | ✅ (Stage 3 gate met: 56-minute ride) |
 | 10 | v1: recorder + crash recovery, past rides + FIT, heart rate, summary, GPX, take me home, generated routes, friends/ghost | ✅ |
-| 11 | Stage B pitched map live; Stage C step 1 of 3 built | ✅ / ⏳ |
+| 11 | Stage B pitched map live; Stage C step 1 built, step 2 under way | ✅ / ⏳ |
 | 12 | Packaging: rename, data-dir migration, release installers | ✅ (v0.1.4) |
 
 ## Validation record (Stage 0 spikes and real rides)
