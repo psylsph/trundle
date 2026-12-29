@@ -13,16 +13,14 @@
     /** For routes just made up: keep it without riding, or see the next. */
     onSave?: () => void
     onAnother?: () => void
-    /** Which of how many, for the next. */
-    place?: string
   }
 
-  let { name, route, busy, onRide, onCancel, onSave, onAnother, place }: Props = $props()
+  let { name, route, busy, onRide, onCancel, onSave, onAnother }: Props = $props()
 </script>
 
 <section class="preview">
   <h1>Route Preview</h1>
-  <p class="muted">{name}{place ? ` (${place})` : ''}</p>
+  <p class="muted">{name}</p>
   <p class="figures">
     {formatDistance(route.distance_m)}, {Math.round(route.climbing_m)} m of climbing
   </p>

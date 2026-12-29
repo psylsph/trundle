@@ -7,9 +7,9 @@ use std::time::SystemTime;
 use serde::Serialize;
 
 use ride_core::area::AreaPack;
+use ride_core::generate::{self, Shape, Terrain, Wish};
 use ride_core::gpx::{self, Matched};
 use ride_core::graph::Dir;
-use ride_core::rounds;
 use ride_data::coords::{bng_to_wgs84, wgs84_to_bng};
 use ride_record::log::Ride;
 use ride_record::rides::Summary;
@@ -191,17 +191,27 @@ pub fn preview(area: &AreaPack, m: &Matched) -> RoutePreview {
     }
 }
 
-/// Round trips from home of about `metres`, best first.
-pub fn make(area: &AreaPack, metres: f64) -> Vec<MadeRoute> {
+/// Routes from home that suit `wish`, best first.
+pub fn make(area: &AreaPack, wish: Wish) -> Vec<MadeRoute> {
     let Some(home) = &area.home else {
         return Vec::new();
     };
-    rounds::rounds(&area.graph, home.segment, home.at_m, metres)
+    generate::generate(area, home.segment, home.at_m, wish)
         .into_iter()
-        .map(|round| {
-            let preview = preview(area, &round.way);
+        .map(|route| {
+            let preview = preview(area, &route.way);
             let km = (preview.distance_m / 1000.0).round();
-            let name = format!("{km} km {} Loop", towards(crate::compass(round.heading)));
+            let terrain = match wish.terrain {
+                Terrain::Flat => "Flat",
+                Terrain::Rolling => "Rolling",
+                Terrain::Hilly => "Hilly",
+            };
+            let shape = match wish.shape {
+                Shape::Loop => "Loop",
+                Shape::OneWay => "One Way",
+            };
+            let way = towards(crate::compass(route.heading));
+            let name = format!("{km} km {terrain} {shape} {way}");
             MadeRoute {
                 gpx: to_gpx(&name, &preview.line),
                 name,
@@ -307,11 +317,19 @@ mod tests {
             segment: 0,
             at_m: 20.0,
         });
-        let made = (4..12).flat_map(|h| make(&area, f64::from(h) * 250.0));
+        let made = (4..12).flat_map(|h| {
+            let wish = Wish {
+                metres: f64::from(h) * 250.0,
+                terrain: Terrain::Rolling,
+                shape: Shape::Loop,
+                seed: 1,
+            };
+            make(&area, wish)
+        });
         let mut found = 0;
         for route in made {
             found += 1;
-            assert!(route.name.contains(" km ") && route.name.ends_with(" Loop"));
+            assert!(route.name.contains(" km Rolling Loop "));
             let (_, again) = fit(&area, &track(&route.gpx).unwrap()).unwrap();
             assert!((again.distance_m - route.preview.distance_m).abs() < 30.0);
             assert!(again.matched_pct > 99.0);

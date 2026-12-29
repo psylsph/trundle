@@ -21,6 +21,7 @@ use tokio::sync::Mutex as AsyncMutex;
 use ride_core::area::AreaPack;
 use ride_core::company::{Companion, Friends, Ghost, Pace};
 use ride_core::engine::{DebugInfo, Engine, RideAction, RideConfig, Snapshot, Start};
+use ride_core::generate::Wish;
 use ride_core::gpx::{Matched, Route};
 use ride_core::graph::Dir;
 use ride_data::cache::{AreaCache, CachedSource};
@@ -868,12 +869,13 @@ fn add_route(
     Ok(routes::OpenRoute { name, preview })
 }
 
-/// Make up round trips from home. Nothing is saved until one is chosen.
+/// Make up routes from home. Nothing is saved until one is chosen.
 #[tauri::command]
 async fn make_routes(
-    km: f64,
+    wish: Wish,
     state: State<'_, AppState>,
 ) -> Result<Vec<routes::MadeRoute>, String> {
+    let km = wish.metres / 1000.0;
     if !(1.0..=300.0).contains(&km) {
         return Err("choose a distance between 1 and 300 km".into());
     }
@@ -887,13 +889,13 @@ async fn make_routes(
     let made = tauri::async_runtime::spawn_blocking(move || {
         let (mut area, _) = loader::load(&dir).map_err(|_| "set your home first")?;
         loader::place_home(&mut area, h.lat, h.lon, h.bearing_deg).map_err(|e| e.to_string())?;
-        Ok::<_, String>(routes::make(&area, km * 1000.0))
+        Ok::<_, String>(routes::make(&area, wish))
     })
     .await
     .map_err(|e| e.to_string())??;
     if made.is_empty() {
         return Err(format!(
-            "No round trip of about {km} km was found on your map. Try another distance."
+            "No route of about {km} km was found on your map. Try another distance."
         ));
     }
     Ok(made)

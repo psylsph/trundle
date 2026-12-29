@@ -16,6 +16,7 @@ import type {
   RideSummary,
   OpenRoute,
   RoutePreview,
+  RouteWish,
   Setup,
   SetupDraft,
   Snap,
@@ -96,9 +97,9 @@ export async function addRoute(file: string, gpx: string): Promise<OpenRoute> {
   return invoke('add_route', { file, gpx })
 }
 
-/** Make up round trips from home, best first. */
-export async function makeRoutes(km: number): Promise<MadeRoute[]> {
-  return invoke('make_routes', { km })
+/** Make up routes from home, best first. */
+export async function makeRoutes(wish: RouteWish): Promise<MadeRoute[]> {
+  return invoke('make_routes', { wish })
 }
 
 /** Names of the saved routes, newest first. */

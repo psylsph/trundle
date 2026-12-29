@@ -383,7 +383,10 @@ Validated so far on Hardknott Pass only (see §11.1 spike B).
 - Dead end: turn round automatically. Roundabout: choose exit, travel
   clockwise. One-ways obeyed.
 - "Take me home": Dijkstra on the graph, preselect each turn; a chosen
-  off-route exit reroutes; arriving at home offers to finish. **Not built.**
+  off-route exit reroutes; arriving at home offers to finish. **Built
+  2026-12-29** (`ride-core::home`, on the shared search in `path`): `H` or the
+  button; turning round, in the road or a dead end, must save 250 m; it is
+  not kept across a crash.
 
 ### GPX
 
@@ -399,9 +402,9 @@ free ride with "Return to route"; at the end, carry on or finish.
 Viterbi match, preview, saved routes (`routes/` in the data dir), turns
 preselected, out-and-back turns made in the road, rejoining by riding back onto
 the route, and the route ahead drawn in purple in every view. **Not built:**
-"Ride to the start" (it always starts at the route's start), polyline roads for
-unmatched parts (the preview gives the matched share), and picking the route up
-again after a crash.
+"Ride to the start" (it always starts at the route's start) and polyline roads
+for unmatched parts (the preview gives the matched share). The ride log names
+the route and how far along it was, so a ride cut short carries on along it.
 
 ## 9. Screens and visuals
 
@@ -419,7 +422,8 @@ Visual stages:
   hillshade trial (removed when it proved suspect under software GL),
   Overpass buildings/woodland/water/parks overlays, first-person camera mode.
   It is the cheap test of whether 3D adds enough.
-- **Stage C — local world:** not started. Three.js: terrain chunks ~250 m with
+- **Stage C — local world:** a prototype was made on 2026-12-29 for the rider to
+  judge, outside the app; nothing goes in until they decide. Three.js: terrain chunks ~250 m with
   LOD; road surfaces over smoothed terrain, rider on the left; buildings from
   map outlines with estimated heights; hedges, verges, walls, trees, fields
   instanced from a fixed seed (Blender available for assets); fog; moving
@@ -554,19 +558,25 @@ the UI lint/tests/build. No CI step calls a live map service.
 
 ## 14. Backlog
 
-- **AI riding friends** (planned, not built): virtual companions on the ride
-  map that keep you company on solo spins. Simple models first, per the
-  rider: start as scripted pace partners (hold a target power/pace, chat
-  canned lines at junctions), then graduate to small local models — the
-  home machine already runs llama.cpp/Gemma-class models for other projects —
-  for conversation or pacing advice while riding. Offline-first like the map:
-  no cloud, local model behind a trait, optional. Never blocks the ride; the
-  engine doesn't depend on the friend existing.
-- ESP32 handlebar buttons for turns, braking, U-turn
+- **AI riding friends** (first step built 2026-12-29, `ride-core::company`):
+  Robin, Alex and Jo hold an easy, steady or brisk pace, wait or press on to
+  stay within sight, and say canned lines about the road. Still to do, ask
+  first: small local models for conversation or pacing advice. Offline-first
+  like the map: no cloud, local model behind a trait, optional. Never blocks
+  the ride; the engine doesn't depend on the friend existing.
+- ~~Generate route~~ (built 2026-12-29, `ride-core::generate`): distance,
+  terrain (flat, rolling, hilly) and shape (loop, one way) on the start
+  screen; a pure, seeded function on the same search as "take me home", scored
+  on distance error, climb per km, repeats and main roads. "Show Another" goes
+  through up to six, then uses a new seed. Saved in `routes/` only when ridden
+  or kept. Terrain is the nearest the map has: a hilly area has no flat 20 km
+  loop, and the preview shows the climbing.
+- ~~ESP32 handlebar buttons~~ (not wanted, rider's decision 2026-12-29)
 - ~~Heart rate strap~~ (built: matched a watch 2026-12-29; one 28 s gap to
   explain — strap events now shown in debug and saved as log notes)
 - ERG mode and structured workouts
-- Ghost of a previous ride
+- ~~Ghost of a previous ride~~ (built 2026-12-29: "Race This Ride" on a past
+  ride's summary)
 - "Roads ridden" map
 - Real local weather and wind
 - Climb detection and personal bests

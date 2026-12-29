@@ -1,8 +1,9 @@
 <script lang="ts">
   // Trundle main window: start screen, first-run setup, ride.
-  import { addRoute, appInfo, connect, disconnect, rideMap, saveUnfinished } from './lib/bridge'
+  import { addRoute, appInfo, connect, disconnect, makeRoutes, rideMap, saveUnfinished } from './lib/bridge'
   import { FRIENDS, pacesOf } from './lib/company'
   import { describeRide, rideDate } from './lib/format'
+  import Generate from './lib/Generate.svelte'
   import { POWER_WINDOWS, savedPowerWindow } from './lib/power'
   import Ride from './lib/Ride.svelte'
   import RoutePreview from './lib/RoutePreview.svelte'
@@ -18,6 +19,7 @@
     OpenRoute,
     RideMap,
     RideSummary,
+    RouteWish,
     TrainerInfo,
   } from './lib/types'
 
@@ -29,6 +31,13 @@
   let showRoutes = $state(false)
   /** The route open for a look before riding. */
   let route = $state.raw<OpenRoute | null>(null)
+  let wish = $state.raw<RouteWish>({
+    metres: 20_000,
+    terrain: 'rolling',
+    shape: 'loop',
+    ...JSON.parse(localStorage.getItem('wish') ?? '{}'),
+    seed: Date.now() % 1_000_000,
+  })
   /** Routes just made up, and the one being looked at. */
   let made = $state.raw<MadeRoute[]>([])
   let look = $state(0)
@@ -105,14 +114,40 @@
     }
   }
 
+  /** Make up some routes; each time different ones. */
+  async function generate() {
+    busy = true
+    err = null
+    saved = null
+    try {
+      wish = { ...wish, seed: wish.seed + 1 }
+      localStorage.setItem('wish', JSON.stringify(wish))
+      made = await makeRoutes(wish)
+      look = 0
+    } catch (e) {
+      err = String(e)
+    } finally {
+      busy = false
+    }
+  }
+
+  function another() {
+    if (look + 1 < made.length) look += 1
+    else generate()
+  }
+
   /** Keep the made-up route on show, then ride it if asked. */
   async function keepMade(riding: boolean) {
     busy = true
     err = null
     try {
       const { name } = await addRoute(`${made[look].name}.gpx`, made[look].gpx)
-      if (riding) await ride({ route: name })
-      else made = []
+      if (riding) {
+        await ride({ route: name })
+      } else {
+        made = []
+        showRoutes = true
+      }
     } catch (e) {
       err = String(e)
     } finally {
@@ -203,25 +238,17 @@
     <RoutePreview
       name={made[look].name}
       route={made[look].preview}
-      place={made.length > 1 ? `${look + 1} of ${made.length}` : undefined}
       {busy}
       onRide={() => keepMade(true)}
       onSave={() => keepMade(false)}
-      onAnother={made.length > 1 ? () => (look = (look + 1) % made.length) : undefined}
+      onAnother={another}
       onCancel={() => {
         made = []
         err = null
       }}
     />
   {:else if showRoutes}
-    <Routes
-      onClose={() => (showRoutes = false)}
-      onOpen={(r) => (route = r)}
-      onMade={(routes) => {
-        made = routes
-        look = 0
-      }}
-    />
+    <Routes onClose={() => (showRoutes = false)} onOpen={(r) => (route = r)} />
   {:else if showRides}
     <Rides onClose={() => (showRides = false)} onOpen={(file) => (viewing = file)} />
   {:else}
@@ -255,12 +282,15 @@
       >
         {busy ? (real ? 'Finding Trainer…' : 'Loading…') : 'Ride from Home'}
       </button>
+      {#if app?.setup && app.has_area}
+        <Generate bind:wish {busy} onGenerate={generate} />
+      {/if}
       <button
         class="ghost"
         onclick={() => (showRoutes = true)}
         disabled={busy || !app?.setup || !app.has_area}
       >
-        Routes
+        Saved Routes
       </button>
       <button class="ghost" onclick={() => (settingUp = true)} disabled={busy}>
         {app?.setup ? 'Change Home, Weight or Area' : 'Set Up Home'}

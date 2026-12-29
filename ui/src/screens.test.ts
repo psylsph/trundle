@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 import App from './App.svelte'
 import type { RideOptions } from './lib/bridge'
+import type { RouteWish } from './lib/types'
 
 vi.mock('./lib/bridge', async (original) => ({
   ...(await original<typeof import('./lib/bridge')>()),
@@ -26,9 +27,15 @@ vi.mock('./lib/bridge', async (original) => ({
     saved.push(name)
     return { name, preview }
   },
-  makeRoutes: async (km: number) => {
-    if (km > 100) throw new Error('No round trip')
-    return ['North', 'South'].map((n) => ({ name: `${km} km ${n} Loop`, gpx: n, preview }))
+  makeRoutes: async (wish: RouteWish) => {
+    wishes.push(wish)
+    if (wish.metres > 100_000) throw new Error('No route')
+    const km = wish.metres / 1000
+    return ['North', 'South'].map((n) => ({
+      name: `${km} km ${wish.terrain} ${n} ${wishes.length}`,
+      gpx: n,
+      preview,
+    }))
   },
   openRoute: async (name: string) => ({ name, preview }),
   deleteRoute: async (name: string) => {
@@ -37,6 +44,7 @@ vi.mock('./lib/bridge', async (original) => ({
 }))
 
 const asked = vi.hoisted((): RideOptions[] => [])
+const wishes = vi.hoisted((): RouteWish[] => [])
 const ride = vi.hoisted(() => ({
   file: '1.ride',
   started_unix_ms: 0,
@@ -178,7 +186,7 @@ describe('company', () => {
 describe('routes', () => {
   it('are previewed when added, kept for later, and deleted only when confirmed', async () => {
     const screen = await start()
-    await fireEvent.click(screen.getByText('Routes'))
+    await fireEvent.click(screen.getByText('Saved Routes'))
     const file = new File(['<gpx/>'], 'Loop.gpx')
     // jsdom's File has no `text`.
     file.text = async () => '<gpx/>'
@@ -203,31 +211,39 @@ describe('routes', () => {
     expect(saved).toEqual([])
   })
 
-  it('are made up to a distance, looked through, and saved or ridden', async () => {
+  it('are generated to order, looked through, and saved or ridden', async () => {
     const screen = await start()
-    await fireEvent.click(screen.getByText('Routes'))
-    const km = await screen.findByTestId('route-km')
+    const km = screen.getByTestId('route-km')
     await fireEvent.input(km, { target: { value: '200' } })
-    await fireEvent.click(screen.getByText('Make Routes'))
-    expect((await screen.findByTestId('routes-error')).textContent).toContain('No round trip')
+    await fireEvent.click(screen.getByText('Generate Route'))
+    expect((await screen.findByTestId('connect-error')).textContent).toContain('No route')
     await fireEvent.input(km, { target: { value: '30' } })
-    await vi.waitFor(() => screen.getByText('Make Routes'))
-    await fireEvent.click(screen.getByText('Make Routes'))
-
-    await screen.findByText('30 km North Loop (1 of 2)')
-    await fireEvent.click(screen.getByText('Show Another'))
-    screen.getByText('30 km South Loop (2 of 2)')
+    await fireEvent.change(screen.getByTestId('terrain'), { target: { value: 'hilly' } })
+    await fireEvent.change(screen.getByTestId('shape'), { target: { value: 'oneWay' } })
+    await fireEvent.click(screen.getByText('Generate Route'))
+    await screen.findByText('30 km hilly North 2')
+    expect(wishes[1]).toMatchObject({ metres: 30_000, terrain: 'hilly', shape: 'oneWay' })
+    expect(wishes[1].seed).not.toBe(wishes[0].seed)
     expect(labels(screen.container).filter((l) => lowerCased(l).length)).toEqual([])
+
+    // The next one, and after the last, new ones.
+    await fireEvent.click(screen.getByText('Show Another'))
+    await screen.findByText('30 km hilly South 2')
+    await fireEvent.click(screen.getByText('Show Another'))
+    await screen.findByText('30 km hilly North 3')
+    expect(wishes[2].seed).not.toBe(wishes[1].seed)
     // Only looking keeps nothing.
     expect(saved).toEqual([])
-    await fireEvent.click(screen.getByText('Save for Later'))
-    await screen.findByText('30 km South Loop')
-    expect(saved).toEqual(['30 km South Loop'])
 
-    await fireEvent.click(screen.getByText('Make Routes'))
+    await fireEvent.click(screen.getByText('Save for Later'))
+    await screen.findByText('30 km hilly North 3')
+    expect(saved).toEqual(['30 km hilly North 3'])
+    await fireEvent.click(screen.getByText('Back'))
+
+    await fireEvent.click(screen.getByText('Generate Route'))
     await fireEvent.click(await screen.findByText('Ride This Route'))
     expect((await screen.findByTestId('connect-error')).textContent).toContain('no trainer')
-    expect(asked.at(-1)).toMatchObject({ route: '30 km North Loop' })
+    expect(asked.at(-1)).toMatchObject({ route: '30 km hilly North 4' })
     saved.length = 0
   })
 })

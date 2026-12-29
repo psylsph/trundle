@@ -22,7 +22,7 @@ identifiers, paths or anything else the app writes. Crates are `ride-*`.
 
 | Path | What it is |
 | --- | --- |
-| `crates/ride-core/` | Physics, road graph, nav, engine, GPX, area types. Pure: no IO/async/clock/networking/Tauri. |
+| `crates/ride-core/` | Physics, road graph, nav, engine, GPX, path search, generated routes, friends/ghost, area types. Pure: no IO/async/clock/networking/Tauri. |
 | `crates/ride-trainer/` | FTMS codec (`ftms`, pure/sync), simulator (`sim`), trainer state machine over a `Link` (`driver`, no radio), heart rate strap (`heart`, no radio), Spike A program + `BtleLink`/`BtleHeart` (`ble`; the only module that touches the radio). |
 | `crates/ride-data/` | Coordinate transforms, DTM sampling, 5 km tile grid, `Source` trait + Overpass/EA LIDAR sources, persistent cache + SQLite DTM catalogue, edge prefetch, and the graph build (`graphbuild`: OSM→`Graph` topology + §5.4 elevation/gradient + `build_area` → `AreaPack`). |
 | `crates/ride-record/` | Ride log (`log`: one checksummed file per ride), writer thread (`recorder`), past and unfinished rides and summaries (`rides`), FIT export (`fit`). |
@@ -149,9 +149,8 @@ only.
    offline relaunch), 2D ride UI, junction panel with look-ahead past
    pass-through nodes and roundabout exit choice, elevation strip, end-of-map
    U-turn. **Stage 2 gate open:** needs a 10 km / 10-turn ride and the home
-   hill check. Not built: live extension of a running area (prefetch decisions
-   exist in `tiles`/`cache`, nothing merges new tiles mid-ride), cached-area
-   viewer/delete screen.
+   hill check. Within 2 km of the edge more map is downloaded and swapped in mid-ride
+   (`grow_map` in the shell). Not built: cached-area viewer/delete screen.
 
 9. ⏳ Task 9 code done; first ride through the app on the real KICKR 2026-12-29,
    including unplug and self-reconnect (see `PLAN.md` §11.1): `FtmsTrainer` +
@@ -166,7 +165,9 @@ only.
    under `TRUNDLE_DATA`), by default without the first and last 200 m; tests read
    it back with `fitparser`. Strava accepted an upload on 2026-12-29. Summary screen
    (figures worked out from the log) and GPX routes (`ride-core::gpx`, saved in
-   `routes/`; what is left out is in `PLAN.md` §8) built. Not built: take me home.
+   `routes/`; what is left out is in `PLAN.md` §8) built. Also built:
+   take me home (`home`), generated routes (`generate`), riding friends and the
+   ghost of a past ride (`company`); see `PLAN.md` §8 and §14.
 
 11. ⏳ Stage B (§8) code done, first check due on the next ride: pitched MapLibre
    with terrain rendered from the cached EA LIDAR DTM into Mapbox terrarium

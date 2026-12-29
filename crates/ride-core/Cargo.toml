@@ -5,6 +5,7 @@ edition.workspace = true
 description = "Physics, road graph, navigation, GPX, engine and area types for Trundle"
 
 [dependencies]
+rand.workspace = true
 serde.workspace = true
 bincode.workspace = true
 thiserror.workspace = true

@@ -3,6 +3,7 @@
 use quick_xml::Reader;
 use quick_xml::events::Event;
 
+use crate::area::AreaPack;
 use crate::graph::{Dir, Graph, SegmentId};
 use crate::nav;
 
@@ -254,6 +255,39 @@ impl Matched {
             None => length(graph, leg),
         };
         (from, to.max(from))
+    }
+
+    /// Every rise along the way added up, metres.
+    pub fn climbing(&self, area: &AreaPack) -> f64 {
+        let (mut up, mut last) = (0.0, None::<f64>);
+        for (i, &(id, dir)) in self.legs.iter().enumerate() {
+            let (Some(road), Some(profile)) = (area.graph.segment(id), area.profile(id)) else {
+                continue;
+            };
+            let (from, to) = self.span(&area.graph, i);
+            let length = road.length_m();
+            let [a, b] = match dir {
+                Dir::Forward => [from, to],
+                Dir::Reverse => [length - to, length - from],
+            };
+            let mut heights: Vec<f64> = area.elev_at(id, a).into_iter().collect();
+            let mut at = 0.0;
+            for (k, w) in road.points.windows(2).enumerate() {
+                at += (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]);
+                if at > a && at < b {
+                    heights.extend(profile.elev_m.get(k + 1));
+                }
+            }
+            heights.extend(area.elev_at(id, b));
+            if dir == Dir::Reverse {
+                heights.reverse();
+            }
+            for h in heights {
+                up += last.map_or(0.0, |l| (h - l).max(0.0));
+                last = Some(h);
+            }
+        }
+        up
     }
 }
 

@@ -1,0 +1,539 @@
+//! `generate` — routes made up for the rider: a distance, how hilly, and
+//! either round and back home or one way (build plan §14, "generate route").
+//!
+//! A loop lays a circle through home on the map, heads for three places on it
+//! in turn, and changes the circle's size until the length is right. One way
+//! heads for a single place. Many are tried, and the best kept. The same map,
+//! wish and seed always give the same routes; another seed gives others.
+
+use std::collections::HashSet;
+use std::f64::consts::{PI, TAU};
+
+use rand::rngs::StdRng;
+use rand::{Rng, SeedableRng};
+use serde::Deserialize;
+
+use crate::area::AreaPack;
+use crate::gpx::Matched;
+use crate::graph::{Dir, Graph, SegmentId};
+use crate::path::{From, cheapest};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Terrain {
+    Flat,
+    Rolling,
+    Hilly,
+}
+
+impl Terrain {
+    /// How far off the climbing is, 0 when it is right; `climb` in metres per
+    /// kilometre. As flat, or as hilly, as can be is never wrong.
+    fn off(self, climb: f64) -> f64 {
+        match self {
+            Terrain::Flat => (climb - 5.0).max(0.0) / 5.0,
+            Terrain::Rolling => ((climb - 11.0).abs() - 2.0).max(0.0) / 5.0,
+            Terrain::Hilly => (20.0 - climb).max(0.0) / 5.0,
+        }
+    }
+
+    /// How much longer than a level one a road of this mean gradient seems.
+    fn stretch(self, grade_pct: f64) -> f64 {
+        match self {
+            Terrain::Flat => 1.0 + 0.4 * grade_pct,
+            Terrain::Rolling => 1.0,
+            Terrain::Hilly => 1.0 / (1.0 + 0.2 * grade_pct),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Shape {
+    Loop,
+    OneWay,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize)]
+pub struct Wish {
+    pub metres: f64,
+    pub terrain: Terrain,
+    pub shape: Shape,
+    pub seed: u64,
+}
+
+/// Ways to set off from home that are tried.
+const HEADINGS: usize = 24;
+/// Different routes offered at most.
+const OFFERED: usize = 6;
+/// Roads wander: a way is about this much longer than its line on the map.
+const WANDER: f64 = 1.3;
+/// Near enough to the length asked for to stop looking, and to be offered.
+const CLOSE: f64 = 0.04;
+const OFFER: f64 = 0.15;
+/// How far from the circle to look for a road, at least.
+const NEAR_M: f64 = 600.0;
+/// How much longer a way may be to save turning round in a dead end.
+const TURN_M: f64 = 2000.0;
+/// How much longer a road ridden already may as well be.
+const AGAIN: f64 = 4.0;
+/// Routes that share this much of their roads are the same route.
+const SAME: f64 = 0.6;
+
+/// How much worse than the best is not worth offering.
+const WORSE: f64 = 0.6;
+
+/// One suggestion.
+#[derive(Clone, Debug)]
+pub struct Generated {
+    pub way: Matched,
+    pub length_m: f64,
+    pub climbing_m: f64,
+    /// Which way it lies from home, radians counter-clockwise from east.
+    pub heading: f64,
+}
+
+/// A metre of this road, in metres of quiet lane.
+fn dislike(highway: Option<&str>) -> f64 {
+    match highway.map(|h| h.trim_end_matches("_link")) {
+        Some("trunk") => 4.0,
+        Some("primary") => 2.5,
+        Some("secondary") => 1.4,
+        Some("tertiary" | "unclassified") => 1.0,
+        Some("residential" | "living_street") | None => 1.3,
+        Some("cycleway") => 1.5,
+        _ => 3.0,
+    }
+}
+
+/// Roads that lead somewhere: what is left when dead ends, and the roads that
+/// lead only to them, are taken away.
+fn through_roads(graph: &Graph) -> Vec<bool> {
+    let ends = |id: usize| {
+        let s = graph.segment(id as SegmentId);
+        s.map(|s| [s.from as usize, s.to as usize])
+    };
+    let mut at = vec![Vec::new(); graph.node_count()];
+    for id in 0..graph.segment_count() {
+        for node in ends(id).into_iter().flatten() {
+            at[node].push(id);
+        }
+    }
+    let mut kept = vec![true; graph.segment_count()];
+    let mut degree: Vec<usize> = at.iter().map(Vec::len).collect();
+    let mut tips: Vec<usize> = (0..at.len()).filter(|&n| degree[n] == 1).collect();
+    while let Some(tip) = tips.pop() {
+        let Some(&road) = at[tip].iter().find(|&&id| kept[id]) else {
+            continue;
+        };
+        kept[road] = false;
+        for node in ends(road).into_iter().flatten() {
+            degree[node] -= 1;
+            if degree[node] == 1 {
+                tips.push(node);
+            }
+        }
+    }
+    kept
+}
+
+/// Mean gradient of each road, up or down, percent.
+fn steepness(area: &AreaPack) -> Vec<f64> {
+    (0..area.graph.segment_count() as SegmentId)
+        .map(|id| {
+            let heights = area.profile(id).map_or(&[][..], |p| &p.elev_m);
+            let length = area.graph.segment(id).map_or(1.0, |s| s.length_m());
+            let moved: f64 = heights.windows(2).map(|w| (w[1] - w[0]).abs()).sum();
+            100.0 * moved / length.max(1.0)
+        })
+        .collect()
+}
+
+/// Routes from `at_m` along `home` that suit `wish`, best first and each by
+/// mostly different roads. Fewer, or none, where the map does not reach far
+/// enough. The map may not have the hills, or the flat, that was asked for:
+/// these are the nearest it has.
+pub fn generate(area: &AreaPack, home: SegmentId, at_m: f64, wish: Wish) -> Vec<Generated> {
+    let graph = &area.graph;
+    let Some(first) = graph.segment(home) else {
+        return Vec::new();
+    };
+    let finder = Finder {
+        area,
+        graph,
+        home,
+        at_m,
+        start: first.point_at(at_m).0,
+        through: through_roads(graph),
+        steep: steepness(area),
+        wish,
+    };
+    let mut rng = StdRng::seed_from_u64(wish.seed);
+    let turn = rng.random::<f64>();
+    let mut found: Vec<(f64, Generated)> = (0..HEADINGS)
+        .filter_map(|i| {
+            // Every try is a little out of true, so that no two seeds agree.
+            let nudge = [(); 3].map(|()| rng.random_range(-0.35..0.35));
+            finder.sized((i as f64 + turn) * TAU / HEADINGS as f64, nudge)
+        })
+        .collect();
+    found.sort_by(|a, b| a.0.total_cmp(&b.0));
+
+    let length = |ids: &mut dyn Iterator<Item = &SegmentId>| -> f64 {
+        ids.filter_map(|&id| graph.segment(id))
+            .map(|s| s.length_m())
+            .sum()
+    };
+    let mut offered: Vec<(HashSet<SegmentId>, Generated)> = Vec::new();
+    let best = found.first().map_or(0.0, |f| f.0);
+    for (badness, route) in found {
+        if badness > best + WORSE {
+            break;
+        }
+        let roads: HashSet<_> = route.way.legs.iter().map(|l| l.0).collect();
+        // Added up in the order ridden: a set's own order is not repeatable.
+        let mut ids: Vec<_> = roads.iter().copied().collect();
+        ids.sort_unstable();
+        let all = length(&mut ids.iter());
+        let new = offered
+            .iter()
+            .all(|(other, _)| length(&mut ids.iter().filter(|id| other.contains(id))) < SAME * all);
+        if new && offered.len() < OFFERED {
+            offered.push((roads, route));
+        }
+    }
+    offered.into_iter().map(|(_, route)| route).collect()
+}
+
+struct Finder<'a> {
+    area: &'a AreaPack,
+    graph: &'a Graph,
+    home: SegmentId,
+    at_m: f64,
+    start: [f64; 2],
+    through: Vec<bool>,
+    steep: Vec<f64>,
+    wish: Wish,
+}
+
+impl Finder<'_> {
+    /// The best route lying towards `heading`, and how bad it is.
+    fn sized(&self, heading: f64, nudge: [f64; 3]) -> Option<(f64, Generated)> {
+        let metres = self.wish.metres;
+        // The circle's radius, or how far off the end is.
+        let mut size = match self.wish.shape {
+            Shape::Loop => metres / (TAU * WANDER),
+            Shape::OneWay => metres / WANDER,
+        };
+        let mut best: Option<(f64, Generated)> = None;
+        for _ in 0..5 {
+            let Some((badness, route)) = self.route(heading, size, nudge) else {
+                // Off the map, or no way through: try nearer home.
+                size *= 0.8;
+                continue;
+            };
+            let off = route.length_m / metres;
+            if (off - 1.0).abs() < OFFER && best.as_ref().is_none_or(|b| badness < b.0) {
+                best = Some((badness, route));
+            }
+            if (off - 1.0).abs() < CLOSE {
+                break;
+            }
+            size /= off.clamp(0.5, 2.0);
+        }
+        best
+    }
+
+    fn route(&self, heading: f64, size: f64, nudge: [f64; 3]) -> Option<(f64, Generated)> {
+        let [e, n] = self.start;
+        let to = |[e, n]: [f64; 2], a: f64, d: f64| [e + d * a.cos(), n + d * a.sin()];
+        let mut goals = Vec::new();
+        match self.wish.shape {
+            Shape::Loop => {
+                let centre = to([e, n], heading, size);
+                for (quarter, nudge) in (1..4).zip(nudge) {
+                    let a = heading + PI + f64::from(quarter) * PI / 2.0 + nudge;
+                    let place = to(centre, a, size * (1.0 + nudge / 2.0));
+                    goals.push(self.road_near(place, (size * 0.4).max(NEAR_M))?);
+                }
+                goals.push((self.home, self.at_m));
+            }
+            Shape::OneWay => {
+                let place = to([e, n], heading, size);
+                goals.push(self.road_near(place, (size * 0.1).max(NEAR_M))?);
+            }
+        }
+
+        let one_way = self.graph.segment(self.home)?.tags.one_way;
+        let mut starts = vec![From {
+            leg: (self.home, Dir::Forward),
+            at_m: self.at_m,
+            cost: 0.0,
+        }];
+        if !one_way {
+            starts.push(From {
+                leg: (self.home, Dir::Reverse),
+                ..starts[0]
+            });
+        }
+        let mut used = HashSet::new();
+        let mut legs = Vec::new();
+        for &goal in &goals {
+            let part = cheapest(self.graph, &starts, goal, TURN_M, |id| {
+                let road = self.graph.segment(id);
+                dislike(road.and_then(|s| s.tags.highway.as_deref()))
+                    * self.wish.terrain.stretch(self.steep[id as usize])
+                    * if used.contains(&id) { AGAIN } else { 1.0 }
+            })?;
+            used.extend(part.iter().map(|l| l.0));
+            // On from there without turning round.
+            starts = vec![From {
+                leg: *part.last()?,
+                at_m: goal.1,
+                cost: 0.0,
+            }];
+            // Each part begins on the road the last one ended on.
+            legs.extend(&part[usize::from(!legs.is_empty())..]);
+        }
+        let way = Matched {
+            legs,
+            start_at_m: self.at_m,
+            end_at_m: goals.last()?.1,
+            turns: Vec::new(),
+            matched: 1.0,
+        };
+
+        // Having to turn round in a dead end spoils a route.
+        let turned = way.legs.windows(2).filter(|w| w[0].0 == w[1].0).count();
+        let (mut length, mut again, mut busy) = (0.0, 0.0, 0.0);
+        let mut seen = HashSet::new();
+        for (i, leg) in way.legs.iter().enumerate() {
+            let (from, to) = way.span(self.graph, i);
+            let road = to - from;
+            length += road;
+            if !seen.insert(leg.0) {
+                again += road;
+            }
+            let highway = self.graph.segment(leg.0)?.tags.highway.as_deref();
+            busy += road * (dislike(highway) - 1.0);
+        }
+        if length <= 0.0 {
+            return None;
+        }
+        let climbing_m = way.climbing(self.area);
+        let climb = climbing_m / (length / 1000.0);
+        let badness = (length / self.wish.metres - 1.0).abs()
+            + 1.5 * again / length
+            + 0.3 * busy / length
+            + 0.2 * turned as f64
+            + 0.5 * self.wish.terrain.off(climb);
+        let route = Generated {
+            way,
+            length_m: length,
+            climbing_m,
+            heading,
+        };
+        Some((badness, route))
+    }
+
+    /// The middle of the nearest pleasant road that goes somewhere.
+    fn road_near(&self, place: [f64; 2], within_m: f64) -> Option<(SegmentId, f64)> {
+        self.graph
+            .within(place, within_m)
+            .into_iter()
+            .filter(|&(id, ..)| {
+                let road = self.graph.segment(id);
+                self.through[id as usize]
+                    && road.is_some_and(|s| dislike(s.tags.highway.as_deref()) < 2.0)
+            })
+            .min_by(|a, b| a.2.total_cmp(&b.2).then(a.0.cmp(&b.0)))
+            .map(|(id, at, _)| (id, at))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::area::SegmentProfile;
+    use crate::graph::{Segment, SegmentTags};
+
+    const BLOCK: f64 = 400.0;
+
+    /// A town of square blocks, `n` each way, with home up a 200 m close off
+    /// its middle. Every eighth street is a trunk road. The north is hilly.
+    fn town(n: usize) -> (AreaPack, SegmentId) {
+        let mut g = Graph::new();
+        let road = |g: &mut Graph, a: u32, b: u32, highway: &str| {
+            let (p, q) = (g.node(a).unwrap().pos, g.node(b).unwrap().pos);
+            let points = (0..=8)
+                .map(|i| [0, 1].map(|k| p[k] + (q[k] - p[k]) * f64::from(i) / 8.0))
+                .collect();
+            g.add_segment(Segment {
+                id: g.segment_count() as u32,
+                from: a,
+                to: b,
+                points,
+                tags: SegmentTags {
+                    highway: Some(highway.into()),
+                    ..SegmentTags::default()
+                },
+            })
+        };
+        let at = |x: usize, y: usize| (y * n + x) as u32;
+        for y in 0..n {
+            for x in 0..n {
+                g.add_node([x as f64 * BLOCK, y as f64 * BLOCK]);
+            }
+        }
+        for y in 0..n {
+            for x in 0..n {
+                let class = |i: usize| if i % 8 == 3 { "trunk" } else { "unclassified" };
+                if x + 1 < n {
+                    road(&mut g, at(x, y), at(x + 1, y), class(y));
+                }
+                if y + 1 < n {
+                    road(&mut g, at(x, y), at(x, y + 1), class(x));
+                }
+            }
+        }
+        let mid = g.node(at(n / 2, n / 2)).unwrap().pos;
+        let end = g.add_node([mid[0] + 140.0, mid[1] + 140.0]);
+        let home = road(&mut g, at(n / 2, n / 2), end, "residential");
+        g.finish();
+        let middle = mid[1];
+        let height = |[x, y]: [f64; 2]| {
+            let up = ((y - middle) / 1_000.0).clamp(0.0, 1.0);
+            // 20 m up and down again every 800 m.
+            up * 20.0 * (1.0 - (TAU * (x + y) / 800.0).cos()) / 2.0
+        };
+        let profiles = (0..g.segment_count() as u32)
+            .map(|id| {
+                let points = &g.segment(id).unwrap().points;
+                SegmentProfile {
+                    elev_m: points.iter().map(|&p| height(p)).collect(),
+                    grade_pct: vec![0.0; points.len()],
+                }
+            })
+            .collect();
+        (AreaPack::new(g, profiles, None).unwrap(), home)
+    }
+
+    fn wish(metres: f64) -> Wish {
+        Wish {
+            metres,
+            terrain: Terrain::Rolling,
+            shape: Shape::Loop,
+            seed: 1,
+        }
+    }
+
+    fn assert_joined(g: &Graph, legs: &[(SegmentId, Dir)]) {
+        for w in legs.windows(2) {
+            let node = |(id, dir): (SegmentId, Dir), end: bool| {
+                let s = g.segment(id).unwrap();
+                if (dir == Dir::Forward) == end {
+                    s.to
+                } else {
+                    s.from
+                }
+            };
+            assert_eq!(node(w[0], true), node(w[1], false));
+        }
+    }
+
+    #[test]
+    fn loops_are_the_length_asked_and_come_home_by_other_roads() {
+        let (area, home) = town(41);
+        let g = &area.graph;
+        for metres in [5_000.0, 15_000.0, 30_000.0] {
+            let found = generate(&area, home, 100.0, wish(metres));
+            assert!(found.len() > 2, "{metres}: {}", found.len());
+            for r in &found {
+                assert!((r.length_m / metres - 1.0).abs() < OFFER, "{}", r.length_m);
+                let (first, last) = (r.way.legs[0], *r.way.legs.last().unwrap());
+                assert_eq!((first.0, last.0), (home, home));
+                assert_joined(g, &r.way.legs);
+                // Only the close, and now and then a street, is ridden twice.
+                let mut seen = HashSet::new();
+                let legs = r.way.legs.iter();
+                let twice = legs.filter(|l| l.0 != home && !seen.insert(l.0)).count();
+                assert!(twice * 10 <= r.way.legs.len(), "{metres}: {twice}");
+                let trunk =
+                    r.way.legs.iter().filter(|l| {
+                        g.segment(l.0).unwrap().tags.highway.as_deref() == Some("trunk")
+                    });
+                assert!(trunk.count() * 4 < r.way.legs.len());
+            }
+        }
+    }
+
+    #[test]
+    fn one_way_ends_somewhere_else() {
+        let (area, home) = town(41);
+        let one_way = Wish {
+            shape: Shape::OneWay,
+            ..wish(6_000.0)
+        };
+        let found = generate(&area, home, 100.0, one_way);
+        assert!(found.len() > 2);
+        for r in found {
+            assert!((r.length_m / 6_000.0 - 1.0).abs() < OFFER);
+            assert_joined(&area.graph, &r.way.legs);
+            let end = r.way.legs.last().unwrap().0;
+            let end = area.graph.segment(end).unwrap().point_at(r.way.end_at_m).0;
+            let start = area.graph.segment(home).unwrap().point_at(100.0).0;
+            assert!((end[0] - start[0]).hypot(end[1] - start[1]) > 3_000.0);
+        }
+    }
+
+    #[test]
+    fn hilly_climbs_and_flat_does_not() {
+        let (area, home) = town(41);
+        let climb = |terrain| {
+            let wish = Wish {
+                terrain,
+                ..wish(12_000.0)
+            };
+            let best = generate(&area, home, 100.0, wish).swap_remove(0);
+            best.climbing_m / (best.length_m / 1000.0)
+        };
+        let (flat, rolling, hilly) = (
+            climb(Terrain::Flat),
+            climb(Terrain::Rolling),
+            climb(Terrain::Hilly),
+        );
+        assert!(flat < 5.0, "{flat}");
+        assert!((8.0..=14.0).contains(&rolling), "{rolling}");
+        assert!(hilly > 15.0, "{hilly}");
+    }
+
+    #[test]
+    fn a_seed_gives_the_same_routes_and_another_seed_others() {
+        let (area, home) = town(41);
+        let legs = |seed| {
+            let wish = Wish {
+                seed,
+                ..wish(12_000.0)
+            };
+            let found = generate(&area, home, 100.0, wish);
+            found.into_iter().map(|r| r.way.legs).collect::<Vec<_>>()
+        };
+        assert_eq!(legs(1), legs(1));
+        assert_ne!(legs(1)[0], legs(2)[0]);
+    }
+
+    #[test]
+    fn a_map_too_small_offers_nothing() {
+        let (area, home) = town(9);
+        assert!(!generate(&area, home, 100.0, wish(5_000.0)).is_empty());
+        assert!(generate(&area, home, 100.0, wish(60_000.0)).is_empty());
+    }
+
+    #[test]
+    fn dead_ends_are_not_through_roads() {
+        let (area, home) = town(5);
+        let through = through_roads(&area.graph);
+        assert!(!through[home as usize]);
+        assert_eq!(through.iter().filter(|t| !**t).count(), 1);
+    }
+}

@@ -3510,6 +3510,7 @@ dependencies = [
  "bincode",
  "proptest",
  "quick-xml 0.38.4",
+ "rand 0.9.5",
  "serde",
  "thiserror 2.0.27",
 ]

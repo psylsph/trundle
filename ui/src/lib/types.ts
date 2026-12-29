@@ -253,7 +253,15 @@ export interface OpenRoute {
   preview: RoutePreview
 }
 
-/** A round trip made up from home; kept only if saved or ridden. */
+/** What kind of route to make up; the same wish and seed give the same ones. */
+export interface RouteWish {
+  metres: number
+  terrain: 'flat' | 'rolling' | 'hilly'
+  shape: 'loop' | 'oneWay'
+  seed: number
+}
+
+/** A route made up from home; kept only if saved or ridden. */
 export interface MadeRoute extends OpenRoute {
   gpx: string
 }
