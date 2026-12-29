@@ -595,17 +595,11 @@ impl Engine {
     /// staggered crossroads, else the default.
     fn turn(&mut self) -> (SegmentId, Dir) {
         let choices = nav::choices(&self.area.graph, self.seg, self.dir);
-        let routed = self.route_choice((self.seg, self.dir), &choices);
         let then = self.then.take();
         let idx = self
             .chosen
             .take()
-            .or_else(|| {
-                choices
-                    .iter()
-                    .position(|c| then == Some((c.hop.segment, c.hop.dir)))
-            })
-            .or(routed)
+            .or_else(|| self.preselected((self.seg, self.dir), &choices, then))
             .unwrap_or(0)
             .min(choices.len() - 1);
         let choice = &choices[idx];
@@ -718,15 +712,9 @@ impl Engine {
                 let next = if nav::is_decision(&ranked) {
                     let choices = nav::choices(&self.area.graph, seg, dir);
                     let pending = then.take();
-                    let routed = self.route_choice((seg, dir), &choices);
                     let idx = chosen
                         .take()
-                        .or_else(|| {
-                            choices
-                                .iter()
-                                .position(|c| pending == Some((c.hop.segment, c.hop.dir)))
-                        })
-                        .or(routed)
+                        .or_else(|| self.preselected((seg, dir), &choices, pending))
                         .unwrap_or(0)
                         .min(choices.len() - 1);
                     then = choices[idx].then.as_ref().map(|e| (e.segment, e.dir));
@@ -797,6 +785,23 @@ impl Engine {
         }
     }
 
+    /// The choice made before the rider makes one: the second turn `then` of a
+    /// staggered crossroads, or else the route's. Where the way on from `then`
+    /// is part of the choice too, the route still picks among those.
+    fn preselected(
+        &self,
+        arriving: (SegmentId, Dir),
+        choices: &[nav::Choice],
+        then: Option<(SegmentId, Dir)>,
+    ) -> Option<usize> {
+        let routed = self.route_choice(arriving, choices);
+        let by_then = |c: &nav::Choice| then == Some((c.hop.segment, c.hop.dir));
+        routed
+            .filter(|&i| by_then(&choices[i]))
+            .or_else(|| choices.iter().position(by_then))
+            .or(routed)
+    }
+
     fn route_choice(&self, arriving: (SegmentId, Dir), choices: &[nav::Choice]) -> Option<usize> {
         let ways: Vec<_> = choices
             .iter()
@@ -835,28 +840,25 @@ impl Engine {
         let ranked = nav::exits(&self.area.graph, next.segment, next.dir, 0.0);
         let dead_end = ranked.iter().all(|e| e.uturn);
         let arriving = (next.segment, next.dir);
-        let routed;
+        let preselected;
         let (exits, roundabout, default_exit) =
             match nav::roundabout_exits(&self.area.graph, next.segment, next.dir) {
                 Some(ring) => {
                     let def = nav::roundabout_default(&self.area.graph, next.segment, &ring);
-                    routed = self.route_ring(arriving, &ring);
+                    preselected = self.route_ring(arriving, &ring);
                     (ring, true, def)
                 }
                 None => {
                     let choices = nav::choices(&self.area.graph, next.segment, next.dir);
-                    routed = self.route_choice(arriving, &choices);
+                    // Part-way over a staggered crossroads, the turn already picked.
+                    preselected = self.preselected(arriving, &choices, self.then);
                     (choices.iter().map(nav::Choice::exit).collect(), false, 0)
                 }
             };
-        // Part-way over a staggered crossroads, show the turn already picked.
-        let pending = exits
-            .iter()
-            .position(|e: &Exit| self.then == Some((e.segment, e.dir)));
         Some(JunctionView {
             node,
             exits,
-            chosen: self.chosen.or(pending).or(routed),
+            chosen: self.chosen.or(preselected),
             locked: nav::is_locked(next.distance_m),
             distance_m: next.distance_m,
             roundabout,
@@ -1180,6 +1182,59 @@ mod tests {
                 }
             }
             assert_eq!((e.seg, e.dir), last);
+        }
+    }
+
+    /// A straight road 0-1-2-3-4 of one name, with a side road at each of 1, 2
+    /// and 3, which are 25 m apart.
+    #[test]
+    fn a_route_takes_any_turn_of_a_run_of_side_roads() {
+        let main = |from, to, a, b| (from, to, vec![[a, 0.0], [b, 0.0]], named("Main"));
+        let side = |from, to, x, name| (from, to, vec![[x, 0.0], [x, 200.0]], named(name));
+        let area = area(
+            vec![
+                [0.0, 0.0],
+                [200.0, 0.0],
+                [225.0, 0.0],
+                [250.0, 0.0],
+                [450.0, 0.0],
+                [200.0, 200.0],
+                [225.0, 200.0],
+                [250.0, 200.0],
+            ],
+            vec![
+                main(0, 1, 0.0, 200.0),
+                main(1, 2, 200.0, 225.0),
+                main(2, 3, 225.0, 250.0),
+                main(3, 4, 250.0, 450.0),
+                side(1, 5, 200.0, "First"),
+                side(2, 6, 225.0, "Second"),
+                side(3, 7, 250.0, "Third"),
+            ],
+            |_| 0.0,
+        );
+        for (legs, there) in [
+            (vec![0, 4], [200.0, 150.0]),
+            (vec![0, 1, 5], [225.0, 125.0]),
+            (vec![0, 1, 2, 6], [250.0, 100.0]),
+            (vec![0, 1, 2, 3], [350.0, 0.0]),
+        ] {
+            let mut e = engine(area.clone(), 0, 50.0);
+            let last = legs[legs.len() - 1];
+            let way = legs.iter().map(|&s| (s, Dir::Forward)).collect();
+            e.set_route(follow(&area, way));
+            // Friends up the road take the same turns.
+            let ahead = e.place_ahead(300.0).unwrap().position;
+            let off = (ahead[0] - there[0]).hypot(ahead[1] - there[1]);
+            assert!(off < 0.1, "{legs:?}: {ahead:?}");
+            for _ in 0..4000 {
+                let snap = e.step(0.05, 200.0, RideAction::Camera);
+                assert!(snap.route.unwrap().on_route, "{legs:?}");
+                if e.seg == last {
+                    break;
+                }
+            }
+            assert_eq!(e.seg, last);
         }
     }
 
