@@ -5,6 +5,7 @@
 //
 // x is east and y north, in metres from the square's south-west corner; in the
 // meshes, as in Three.js, y is up and z is south.
+import { buildBridge, type BridgePart } from './bridges'
 import { buildHouses } from './houses'
 import { along, headings } from './join'
 import { buildLamps } from './lamps'
@@ -32,7 +33,7 @@ export interface Road {
   /** x, y and height. */
   pts: Point[]
 }
-export interface Shape {
+export interface Shape extends Partial<Pick<BridgePart, 'part' | 'z'>> {
   kind: string
   ring: Point[]
 }
@@ -375,6 +376,9 @@ export function buildSquare(source: Source, ox: number, oy: number): Built {
   const nearRoad = stencil(null, 1.2)
   const onRoad = stencil(null, 0.2)
   const onPavement = stencil('pavement', 0)
+  const bridges = shapes.filter((s) => s.kind === 'bridge')
+  /** Nothing grows up through one. */
+  const isBridge = bridges.length ? stencil('bridge', 2) : () => false
   const parts: Record<string, Mesher> = {}
   const part = (name: string) => (parts[name] ??= new Mesher())
 
@@ -470,7 +474,7 @@ export function buildSquare(source: Source, ox: number, oy: number): Built {
         const near = k % 11 < 6
         const o = (k % 2 ? 1 : -1) * (half + 0.45 + (near ? r1 * 1.9 : 2.4 + r1 ** 2 * 15))
         const [x, y] = [a[0] + ux * r2 * l - uy * o, a[1] + uy * r2 * l + ux * o]
-        if (!isIn(x, y) || nearHouse(x, y)) continue
+        if (!isIn(x, y) || nearHouse(x, y) || isBridge(x, y)) continue
         if (onRoad(x, y) || onPavement(x, y) || (nearRoad(x, y) && Math.abs(o) > half + 1.3)) continue
         if (!near && isTown(x, y)) continue
         if (isWood(x, y) && r3 < 0.6) continue
@@ -505,6 +509,7 @@ export function buildSquare(source: Source, ox: number, oy: number): Built {
         (x, y) =>
           isIn(x, y) &&
           !onRoad(x, y) &&
+          !isBridge(x, y) &&
           (isTown(x, y) || (road.pavement.some(Boolean) && isLived(x, y))),
         height,
         part,
@@ -533,7 +538,8 @@ export function buildSquare(source: Source, ox: number, oy: number): Built {
         if (at && isIn(b[0], b[1], MARGIN - 4)) {
           const mid = [(at[0] + b[0]) / 2, (at[1] + b[1]) / 2]
           const blocked = [at, mid, b].some(
-            ([x, y]) => nearRoad(x, y) || nearHouse(x, y) || isTown(x, y) || isWater(x, y),
+            ([x, y]) =>
+              nearRoad(x, y) || nearHouse(x, y) || isTown(x, y) || isWater(x, y) || isBridge(x, y),
           )
           const [x, y] = [mid[0] + ox, mid[1] + oy]
           if (!blocked && !open(mid[0], mid[1]) && free(mid, run))
@@ -622,6 +628,7 @@ export function buildSquare(source: Source, ox: number, oy: number): Built {
       const x = i * GRID - ox + (luck(1) - 0.5) * 5.4
       const y = j * GRID - oy + (luck(2) - 0.5) * 5.4
       if (!isIn(x, y) || nearRoad(x, y) || nearHouse(x, y) || isWater(x, y)) continue
+      if (isBridge(x, y)) continue
       let [kind, scale] = [-1, 0]
       if (isWood(x, y)) {
         kind = [0.28, 0.5, 0.72, 0.86, 1].findIndex((to) => luck(3) < to)
@@ -639,6 +646,8 @@ export function buildSquare(source: Source, ox: number, oy: number): Built {
     const all = ring.map((p) => p[k])
     return (Math.min(...all) + Math.max(...all)) / 2
   }
+  for (const { ring, part: which, z } of bridges)
+    if (which && z && isIn(middle(ring, 0), middle(ring, 1))) buildBridge({ ring, part: which, z }, part)
   const houses = shapes.filter(
     (s) => s.kind === 'building' && isIn(middle(s.ring, 0), middle(s.ring, 1)),
   )

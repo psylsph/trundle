@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest'
+import { buildBridge, corners } from './bridges'
 import { boxes, buildHouses, stepped } from './houses'
 import { fromView, heightAhead, nextLevel, toView } from './eye'
 import { patch } from './hills'
 import { hourAt, sunAt } from './hour'
 import { along, headings } from './join'
-import { Line } from './line'
-import type { Frame } from '../types'
+import { leftOf, Line } from './line'
+import { knee } from './riders'
+import type { Companion, Frame } from '../types'
 import { buildLamps, lampsAlong } from './lamps'
 import { levelled, parse, skinOf, type Road } from './square'
 import { Mesher } from './util'
@@ -255,15 +257,47 @@ describe('the eye', () => {
   })
 })
 
+describe('a railway bridge', () => {
+  // With spare points along one side, and closed, as they come.
+  const ring = [[0, 0], [0, 1], [0, 2], [0, 5], [20, 5], [20, 0], [0, 0]]
+  const built = (kind: 'wall' | 'deck' | 'parapet') => {
+    const parts: Record<string, Mesher> = {}
+    buildBridge({ part: kind, ring, z: [59, 61.3] }, (name) => (parts[name] ??= new Mesher()))
+    return parts
+  }
+
+  it('has four corners', () => {
+    expect(corners(ring)).toHaveLength(4)
+  })
+
+  it('stands in the ground and keeps clear of the road', () => {
+    const up = (m: Mesher) => m.p.filter((_, i) => i % 3 === 1)
+    expect(Math.min(...up(built('wall').end0))).toBeLessThan(59)
+    expect(Math.min(...up(built('deck').trim))).toBe(59)
+    const { trim, end0 } = built('parapet')
+    expect([Math.min(...up(trim)), Math.max(...up(trim))]).toEqual([59, 61.3])
+    expect(Math.min(...up(end0))).toBeCloseTo(60.2)
+  })
+
+  it('faces outwards', () => {
+    const { p, n } = built('deck').trim
+    for (let i = 0; i < p.length; i += 3) {
+      if (n[i + 1]) continue
+      // From the middle, at 10 east and 2.5 north.
+      expect((p[i] - 10) * n[i] + (p[i + 2] + 2.5) * n[i + 2]).toBeGreaterThan(0)
+    }
+  })
+})
+
 describe('the line ridden', () => {
   /** Ride east, then turn north at the origin, a metre at a time. */
   const ride = (line: Line, way: (d: number) => [number, number], from: number, to: number) => {
     const out = []
     for (let d = from; d <= to; d++) {
       const [p, q] = [way(d), way(d + 0.01)]
-      const road = Array.from({ length: 13 }, (_, k) => way(d + 2 * k))
+      const road = Array.from({ length: 13 }, (_, k) => [...way(d + 2 * k), 50])
       const heading = Math.atan2(q[1] - p[1], q[0] - p[0])
-      out.push({ d, ...line.at({ snap: { position: p, heading, speed: 7 }, road } as unknown as Frame) })
+      out.push({ d, ...line.at({ snap: { position: p, heading, speed: 7 }, road, company: [] } as unknown as Frame) })
     }
     return out
   }
@@ -297,6 +331,52 @@ describe('the line ridden', () => {
     expect(back.every((s) => Number.isFinite(s.e + s.heading))).toBe(true)
     expect(Math.abs(back.at(-1)!.heading)).toBeCloseTo(Math.PI)
     expect(ride(line, (d) => [500, d], 0, 0)[0]).toMatchObject({ e: 500, n: 0 })
+  })
+})
+
+describe('other riders', () => {
+  const friend = (over: Partial<Companion>) =>
+    ({ name: 'Alex', ghost: false, ahead_m: 20, ...over }) as Companion
+
+  it('ride on the left, on the road, up its hills and round its corners', () => {
+    // East for 20 m, climbing one in ten, then north.
+    const road = Array.from({ length: 31 }, (_, k) => {
+      const d = 2 * k
+      return d < 20 ? [d, 0, d / 10] : [20, d - 20, d / 10]
+    })
+    const who = [friend({ ahead_m: 8 }), friend({ name: 'Jo', ahead_m: 40 })]
+    const snap = { position: [0, 0], heading: 0, speed: 7 }
+    const frame = { snap, road, company: who } as unknown as Frame
+    const [alex, jo] = new Line().company(frame)
+    expect(alex.e).toBeCloseTo(8, 1)
+    expect(alex.n).toBeGreaterThan(0)
+    expect(alex.up).toBeCloseTo(0.87)
+    expect(Math.tan(alex.pitch)).toBeCloseTo(0.1)
+    expect(jo.heading).toBeCloseTo(Math.PI / 2)
+    expect(jo.e).toBeLessThan(20)
+    expect(jo.n).toBeCloseTo(20)
+  })
+
+  it('are left out once behind or out of sight', () => {
+    const road = [[0, 0, 0], [30, 0, 0]]
+    const company = [-10, 25, 500].map((ahead_m) => friend({ ahead_m }))
+    const snap = { position: [0, 0], heading: 0, speed: 7 }
+    expect(new Line().company({ snap, road, company } as unknown as Frame)).toHaveLength(1)
+  })
+
+  it('pull out before they pass', () => {
+    expect(leftOf(friend({ ahead_m: 20 }), 1)).toBeCloseTo(1.4)
+    expect(leftOf(friend({ ahead_m: 1 }), 1)).toBeCloseTo(0.2)
+  })
+
+  it('bend their knees forwards, never further than a leg is long', () => {
+    for (let a = 0; a < 6.28; a += 0.3) {
+      const foot: [number, number] = [0.17 * Math.cos(a) - 0.05, 0.36 - 0.17 * Math.sin(a)]
+      const [x, y] = knee([-0.13, 1], foot)
+      expect(Math.hypot(x + 0.13, y - 1)).toBeCloseTo(0.45)
+      expect(Math.hypot(x - foot[0], y - foot[1])).toBeCloseTo(0.45, 1)
+      expect(x).toBeGreaterThan(0)
+    }
   })
 })
 

@@ -112,8 +112,8 @@ export interface Frame {
   bearing_deg: number
   /** [distance_m, elevation_m] along the path ahead. */
   ahead: [number, number][]
-  /** The next few metres of the same path, in BNG metres. */
-  road: [number, number][]
+  /** The start of the same path: east, north and height, metres. */
+  road: [number, number, number][]
   elapsed_s: number
   /** [lon, lat] where the road ahead leaves the map, if it does. */
   end_of_map: [number, number] | null

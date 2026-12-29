@@ -768,11 +768,15 @@ impl Engine {
             .collect()
     }
 
-    /// Where that path runs: a place every `step_m`, the rider's own first.
-    pub fn road_ahead(&self, horizon_m: f64, step_m: f64) -> Vec<[f64; 2]> {
+    /// Where that path runs, and its height: a place every `step_m`, the
+    /// rider's own first.
+    pub fn road_ahead(&self, horizon_m: f64, step_m: f64) -> Vec<[f64; 3]> {
         self.path_ahead(horizon_m, step_m)
             .into_iter()
-            .map_while(|(_, at)| Some(self.area.graph.segment(at.segment)?.point_at(at.at_m).0))
+            .map_while(|(_, at)| {
+                let [e, n] = self.area.graph.segment(at.segment)?.point_at(at.at_m).0;
+                Some([e, n, self.area.elev_at(at.segment, at.at_m)?])
+            })
             .collect()
     }
 
@@ -1615,7 +1619,9 @@ mod tests {
         let mut e = engine(split_road(), 0, 0.0);
         let straight = e.profile_ahead(150.0, 10.0);
         let road = e.road_ahead(150.0, 10.0);
-        assert_eq!((road.len(), road[0]), (16, e.pose().0));
+        let [x, y, h] = road[3];
+        let there = e.place_ahead(30.0).unwrap().position;
+        assert_eq!((road.len(), [x, y], h), (16, there, straight[3][1]));
         assert_eq!(straight.len(), 16);
         let j = e.step(0.05, 0.0, RideAction::Camera).junction.unwrap();
         let north = j.exits.iter().position(|x| x.segment == 2).unwrap();

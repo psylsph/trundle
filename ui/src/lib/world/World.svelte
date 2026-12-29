@@ -100,7 +100,7 @@
       if (!frame) return
       shown = glide(shown, toView(eyeOf(frame, line)), dt, SWING.street)
       try {
-        made.draw(fromView(shown), dt, left)
+        made.draw(fromView(shown), dt, left, line.company(frame))
       } catch (e) {
         cancelAnimationFrame(running)
         onProblem(String(e))

@@ -36,6 +36,8 @@ struct Shape {
     kind: String,
     bbox: Bbox,
     ring: Vec<Xy>,
+    /// Of a bridge: which part, and the heights of its underside and top.
+    part: Option<(String, [f64; 2])>,
 }
 
 #[derive(Serialize)]
@@ -55,6 +57,10 @@ struct Road<'a> {
 struct Outline<'a> {
     kind: &'a str,
     ring: Vec<Xy>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    part: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    z: Option<[f64; 2]>,
 }
 
 #[derive(Serialize)]
@@ -108,8 +114,14 @@ impl Scene {
                 .filter_map(|p| wgs84_to_bng(p[1].as_f64()?, p[0].as_f64()?).ok())
                 .map(|(e, n)| [e, n])
                 .collect();
+            let about = &f["properties"];
+            let part = about["part"].as_str().and_then(|part| {
+                let at = |key: &str| Some(about["road"].as_f64()? + about[key].as_f64()?);
+                Some((part.to_string(), [at("base")?, at("height")?]))
+            });
             Some(Shape {
-                kind: f["properties"]["kind"].as_str()?.into(),
+                kind: about["kind"].as_str()?.into(),
+                part,
                 bbox: around(&ring)?,
                 ring,
             })
@@ -191,6 +203,8 @@ impl Scene {
             .filter(|s| touches(&s.bbox, &bbox))
             .map(|s| Outline {
                 kind: &s.kind,
+                part: s.part.as_ref().map(|p| p.0.as_str()),
+                z: s.part.as_ref().map(|p| p.1.map(cm)),
                 ring: s.ring.iter().map(|&p| from_corner(p)).collect(),
             })
             .collect();
@@ -411,9 +425,33 @@ mod tests {
         assert_eq!(east["shapes"][0]["kind"], "building");
         let corner = east["shapes"][0]["ring"][0][0].as_f64().unwrap();
         assert!((corner - 60.0).abs() < 0.1, "{corner}");
+        assert!(east["shapes"][0].get("z").is_none());
 
         let (away, _) = open(&scene.square(2010, 1000).unwrap());
         assert_eq!(away, json!({ "roads": [], "shapes": [] }));
+    }
+
+    #[test]
+    fn a_bridge_comes_with_its_heights_above_the_sea() {
+        let tmp = tempfile::tempdir().unwrap();
+        let area = scene(tmp.path()).area;
+        let (lat, lon) = crate::coords::bng_to_wgs84(480_100.0, 240_100.0).unwrap();
+        let deck = json!({ "features": [{
+            "properties": {
+                "kind": "bridge", "part": "deck", "road": 54.5, "base": 5.0, "height": 6.2,
+            },
+            "geometry": { "type": "Polygon", "coordinates": [
+                [[lon, lat], [lon + 1e-4, lat], [lon, lat + 1e-4], [lon, lat]]
+            ] },
+        }] });
+        let cache = AreaCache::open(tmp.path()).unwrap();
+        let mut scene = Scene::new(&cache, area, &deck).unwrap();
+        let (here, _) = open(&scene.square(2000, 1000).unwrap());
+        let shape = &here["shapes"][0];
+        assert_eq!(
+            (&shape["part"], &shape["z"]),
+            (&json!("deck"), &json!([59.5, 60.7]))
+        );
     }
 
     #[test]

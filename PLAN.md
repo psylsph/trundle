@@ -463,13 +463,14 @@ Visual stages:
   hills and building positions; not photoreal. Target 60 fps main machine,
   30 fps on low. The rider judged a prototype and said yes (29 December 2026).
   Built in steps, each ridden before the next: (1) the live world, **built**;
-  (2) under way — the route is now painted on the road in the detailed view
+  (2) **built** — the route is now painted on the road in the detailed view
   too, it follows the way home, and corners are ridden round (`line.ts`: the
-  road averaged 8 m either way, the eyes aimed further on the faster the ride);
-  friends and ghost and railway bridges remain; (3) settings, and a check on Windows (the display
-  settings during a ride below are already built). It is a choice, "Rider's
-  View", and the simple view stays for slower graphics and whenever the
-  detailed one cannot draw.
+  road averaged 8 m either way, the eyes aimed further on the faster the
+  ride). Friends and the ghost are riders in the round (`riders.ts`), and
+  railway bridges come from `ride-data::bridges`, as on the 3D map; (3)
+  settings, and a check on Windows (the display settings during a ride below
+  are already built). It is a choice, "Rider's View", and the simple view
+  stays for slower graphics and whenever the detailed one cannot draw.
   - Display settings (window, power shown, rider's view, scenery detail) can be
     changed during a ride: Display button or D. F11 fills the screen. Automatic
     detail steps down when slow; a chosen level stays.

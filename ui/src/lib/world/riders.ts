@@ -1,0 +1,260 @@
+// The other riders on the road: friends, and the ghost of an earlier ride.
+import * as THREE from 'three'
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
+import { clamp, lerp } from './util'
+
+/** Someone to draw: where their wheels are, in metres and radians. */
+export interface Seen {
+  name: string
+  colour: string
+  ghost: boolean
+  e: number
+  n: number
+  up: number
+  heading: number
+  pitch: number
+}
+
+/** Seconds to close two thirds of a gap, as for the rider's own eyes. */
+const LAG = 0.12
+const TURN_LAG = 0.2
+/** Further than this in one go is a skip. */
+const JUMP = 50
+const WHEEL = 0.34
+const CRANK = 0.17
+/** Turns of the pedals a second: 85 rpm. */
+const CADENCE = 1.42
+
+type Spot = [number, number, number]
+// Forward, up and to the right of the point midway between the wheels.
+const HIP: Spot = [-0.13, 1.0, 0.1]
+const SHOULDER: Spot = [0.27, 1.38, 0.17]
+const HAND: Spot = [0.56, 1.0, 0.19]
+const HUB: Spot = [0, 0.27, 0.1]
+const REAR: Spot = [-0.42, WHEEL, 0]
+const FRONT: Spot = [0.58, WHEEL, 0]
+const THIGH = 0.45
+const SHIN = 0.45
+
+const SKIN = '#c98f6a'
+const DARK = '#15191c'
+
+/** The knee: where a thigh from `hip` meets a shin from `foot`, bent forwards. */
+export function knee(hip: [number, number], foot: [number, number]): [number, number] {
+  const [dx, dy] = [foot[0] - hip[0], foot[1] - hip[1]]
+  const d = Math.min(Math.hypot(dx, dy), THIGH + SHIN - 0.001)
+  const along = (THIGH ** 2 - SHIN ** 2 + d * d) / (2 * d)
+  const out = Math.sqrt(Math.max(0, THIGH ** 2 - along ** 2))
+  const [ux, uy] = [dx / d, dy / d]
+  return [hip[0] + ux * along - uy * out, hip[1] + uy * along + ux * out]
+}
+
+function painted(g: THREE.BufferGeometry, colour: string): THREE.BufferGeometry {
+  const c = new THREE.Color(colour)
+  const count = g.getAttribute('position').count
+  const colours = new Float32Array(count * 3)
+  for (let i = 0; i < count; i++) c.toArray(colours, i * 3)
+  g.setAttribute('color', new THREE.BufferAttribute(colours, 3))
+  g.deleteAttribute('uv')
+  return g
+}
+
+const UP = new THREE.Vector3(0, 1, 0)
+const between = (a: THREE.Vector3, b: THREE.Vector3) =>
+  new THREE.Matrix4().compose(
+    a.clone().add(b).multiplyScalar(0.5),
+    new THREE.Quaternion().setFromUnitVectors(UP, b.clone().sub(a).normalize()),
+    new THREE.Vector3(1, 1, 1),
+  )
+
+/** A rounded rod from `a` to `b`. */
+function rod(a: Spot, b: Spot, r: number, colour: string, sides = 6) {
+  const [p, q] = [new THREE.Vector3(...a), new THREE.Vector3(...b)]
+  const g = new THREE.CapsuleGeometry(r, p.distanceTo(q), 2, sides)
+  return painted(g.applyMatrix4(between(p, q)), colour)
+}
+const ball = (at: Spot, size: Spot, colour: string) =>
+  painted(new THREE.SphereGeometry(1, 12, 8).scale(...size).translate(...at), colour)
+const other = ([x, y, z]: Spot): Spot => [x, y, -z]
+const middle = ([x, y]: Spot): Spot => [x, y, 0]
+
+/** Everything that keeps still on the bike. */
+function bodyOf(colour: string) {
+  const [hub, head, saddle]: Spot[] = [middle(HUB), [0.44, 0.88, 0], [-0.17, 0.93, 0]]
+  const pairs = [SHOULDER, HAND].map((p) => [p, other(p)])
+  const elbow: Spot = [0.4, 1.12, 0.24]
+  return mergeGeometries([
+    // The bike.
+    rod(hub, head, 0.024, DARK),
+    rod(hub, saddle, 0.02, DARK),
+    rod([-0.14, 0.82, 0], head, 0.02, DARK),
+    rod(REAR, hub, 0.014, DARK),
+    rod(REAR, [-0.14, 0.82, 0], 0.012, DARK),
+    rod(FRONT, head, 0.018, DARK),
+    rod(other(HAND), HAND, 0.014, DARK),
+    rod([0.44, 0.92, 0], middle(HAND), 0.016, DARK),
+    rod([-0.29, 0.95, 0], [-0.06, 0.95, 0], 0.045, DARK),
+    // The rider.
+    ball([-0.13, 1.03, 0], [0.16, 0.13, 0.17], DARK),
+    rod([-0.08, 1.1, 0.055], [0.2, 1.36, 0.08], 0.12, colour, 10),
+    rod([-0.08, 1.1, -0.055], [0.2, 1.36, -0.08], 0.12, colour, 10),
+    ...pairs[0].map((shoulder, k) => {
+      const at = k ? other(elbow) : elbow
+      return rod(shoulder, at, 0.05, colour)
+    }),
+    ...pairs[1].map((hand, k) => rod(k ? other(elbow) : elbow, hand, 0.036, SKIN)),
+    rod([0.26, 1.42, 0], [0.34, 1.54, 0], 0.055, SKIN),
+    ball([0.38, 1.6, 0], [0.1, 0.12, 0.08], SKIN),
+    ball([0.355, 1.66, 0], [0.155, 0.095, 0.105], '#e9edef'),
+  ])
+}
+
+function wheelOf() {
+  const spokes = Array.from({ length: 7 }, (_, i) => {
+    const a = (i / 7) * Math.PI
+    const [x, y] = [Math.cos(a) * WHEEL, Math.sin(a) * WHEEL]
+    return rod([-x, -y, 0], [x, y, 0], 0.003, '#8d979c', 3)
+  })
+  return mergeGeometries([
+    painted(new THREE.TorusGeometry(WHEEL - 0.016, 0.016, 6, 28), DARK),
+    painted(new THREE.TorusGeometry(WHEEL - 0.045, 0.012, 4, 28), '#5b6468'),
+    ...spokes,
+  ])
+}
+
+interface Rider {
+  group: THREE.Group
+  body: THREE.BufferGeometry
+  wheels: THREE.Mesh[]
+  /** Thigh, shin and shoe of the right leg, then the left. */
+  legs: THREE.Mesh[][]
+  light: THREE.Mesh
+  at: Seen
+  spin: number
+  pedal: number
+  lean: number
+}
+
+export function createRiders(scene: THREE.Scene) {
+  const solid = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.7 })
+  const ghostly = new THREE.MeshStandardMaterial({
+    color: 0xdfeeff,
+    emissive: 0x9fc4e8,
+    emissiveIntensity: 0.5,
+    transparent: true,
+    opacity: 0.62,
+  })
+  const red = new THREE.MeshBasicMaterial({ color: new THREE.Color(5, 0.12, 0.08) })
+  const wheel = wheelOf()
+  const thigh = mergeGeometries([
+    rod([0, 0.02, 0], [0, 0.3, 0], 0.075, DARK, 8),
+    rod([0, 0.28, 0], [0, THIGH, 0], 0.056, SKIN, 8),
+  ])
+  const shin = mergeGeometries([
+    rod([0, 0, 0], [0, 0.26, 0], 0.052, SKIN, 8),
+    rod([0, 0.24, 0], [0, SHIN, 0], 0.036, '#f4f7f8', 8),
+  ])
+  const shoe = rod([-0.07, -0.03, 0], [0.12, -0.05, 0], 0.036, '#f4f7f8')
+  const lamp = new THREE.SphereGeometry(0.028, 8, 6)
+  const shared = [wheel, thigh, shin, shoe, lamp]
+  const riders = new Map<string, Rider>()
+
+  function add(who: Seen): Rider {
+    const material = who.ghost ? ghostly : solid
+    const group = new THREE.Group()
+    // Turned to the road first, then up the hill, then into the bend.
+    group.rotation.order = 'YZX'
+    const mesh = (g: THREE.BufferGeometry, at: Spot = [0, 0, 0]) => {
+      const m = new THREE.Mesh(g, material)
+      m.position.set(...at)
+      m.castShadow = !who.ghost
+      group.add(m)
+      return m
+    }
+    const body = bodyOf(who.colour)
+    mesh(body)
+    const wheels = [mesh(wheel, REAR), mesh(wheel, FRONT)]
+    const legs = [0, 1].map(() => [mesh(thigh), mesh(shin), mesh(shoe)])
+    const light = new THREE.Mesh(lamp, red)
+    light.position.set(-0.24, 0.84, 0)
+    group.add(light)
+    scene.add(group)
+    // No two in step.
+    const pedal = who.name.length * 1.7 + who.name.charCodeAt(0)
+    return { group, body, wheels, legs, light, at: { ...who }, spin: 0, pedal, lean: 0 }
+  }
+
+  function remove(name: string, r: Rider) {
+    scene.remove(r.group)
+    r.body.dispose()
+    riders.delete(name)
+  }
+
+  function pose(r: Rider) {
+    r.wheels.forEach((w) => (w.rotation.z = -r.spin))
+    r.legs.forEach(([upper, lower, foot], k) => {
+      const z = k ? -HIP[2] : HIP[2]
+      const a = r.pedal + k * Math.PI
+      const ankle: [number, number] = [
+        HUB[0] + CRANK * Math.cos(a) - 0.05,
+        HUB[1] - CRANK * Math.sin(a) + 0.09,
+      ]
+      const [x, y] = knee([HIP[0], HIP[1]], ankle)
+      const bone = (m: THREE.Mesh, from: [number, number], to: [number, number]) => {
+        m.position.set(from[0], from[1], z)
+        m.rotation.z = Math.atan2(to[1] - from[1], to[0] - from[0]) - Math.PI / 2
+      }
+      bone(upper, [HIP[0], HIP[1]], [x, y])
+      bone(lower, [x, y], ankle)
+      foot.position.set(ankle[0], ankle[1], z)
+      foot.rotation.z = -0.25 - 0.2 * Math.sin(a)
+    })
+  }
+
+  return {
+    /** Draw everyone in `seen` and nobody else. */
+    draw(seen: Seen[], dt: number, dark: boolean, spot: (e: number, n: number) => [number, number]) {
+      for (const [name, r] of riders)
+        if (!seen.some((who) => who.name === name)) remove(name, r)
+      for (const who of seen) {
+        let r = riders.get(who.name)
+        if (!r) riders.set(who.name, (r = add(who)))
+        const from = r.at
+        if (Math.hypot(who.e - from.e, who.n - from.n) > JUMP) r.at = { ...who }
+        else {
+          // All at one rate, height too, or their wheels would leave a slope.
+          const t = 1 - Math.exp(-dt / LAG)
+          const turn = Math.atan2(
+            Math.sin(who.heading - from.heading),
+            Math.cos(who.heading - from.heading),
+          )
+          const by = turn * (1 - Math.exp(-dt / TURN_LAG))
+          r.at = {
+            ...who,
+            e: lerp(from.e, who.e, t),
+            n: lerp(from.n, who.n, t),
+            up: lerp(from.up, who.up, t),
+            pitch: lerp(from.pitch, who.pitch, t),
+            heading: from.heading + by,
+          }
+          const went = Math.hypot(r.at.e - from.e, r.at.n - from.n)
+          const speed = dt > 0 ? went / dt : 0
+          r.spin = (r.spin + went / WHEEL) % (2 * Math.PI)
+          if (speed > 0.6) r.pedal = (r.pedal + dt * CADENCE * 2 * Math.PI) % (2 * Math.PI)
+          const wanted = dt > 0 ? clamp((speed * by) / dt / 9.81, -0.35, 0.35) : 0
+          r.lean = lerp(r.lean, wanted, 1 - Math.exp(-dt / 0.25))
+        }
+        const [x, z] = spot(r.at.e, r.at.n)
+        r.group.position.set(x, r.at.up, z)
+        r.group.rotation.set(-r.lean + 0.012 * Math.sin(r.pedal), r.at.heading, r.at.pitch)
+        r.light.visible = dark && !who.ghost
+        pose(r)
+      }
+    },
+    dispose() {
+      for (const [name, r] of riders) remove(name, r)
+      for (const g of shared) g.dispose()
+      for (const m of [solid, ghostly, red]) m.dispose()
+    },
+  }
+}

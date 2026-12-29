@@ -73,6 +73,8 @@ const AHEAD_STEP_M: f64 = 20.0;
 /// Enough road to round a corner by, and how closely it is followed.
 const ROAD_M: f64 = 24.0;
 const ROAD_STEP_M: f64 = 2.0;
+/// Other riders further ahead than this are not drawn. Friends stay nearer.
+const SIGHT_M: f64 = 160.0;
 /// A dead end this close to unmapped ground is the end of the map.
 const EDGE_MARGIN_M: f64 = 60.0;
 /// An interrupted ride may be picked up on a road this close to where it
@@ -98,8 +100,9 @@ pub struct Frame {
     pub bearing_deg: f64,
     /// `[distance_m, elevation_m]` along the path ahead.
     pub ahead: Vec<[f64; 2]>,
-    /// The next few metres of that path, for taking corners: BNG metres.
-    pub road: Vec<[f64; 2]>,
+    /// The start of that path, for taking corners and placing other riders:
+    /// east, north and height, metres.
+    pub road: Vec<[f64; 3]>,
     /// Ride time, excluding pauses.
     pub elapsed_s: f64,
     /// `[lon, lat]` of the edge of the map, when the road ahead runs out
@@ -885,11 +888,18 @@ async fn run_loop(state: AppState) {
                 }
                 s.grow_if_near_edge(&state, snap.position);
             }
+            // As far as the furthest rider who can still be made out.
+            let road_m = company
+                .iter()
+                .map(|who| who.ahead_m)
+                .filter(|&m| m < SIGHT_M)
+                .fold(0.0, f64::max)
+                + ROAD_M;
             let frame = Frame {
                 position_wgs84: lonlat(snap.position),
                 bearing_deg: compass(snap.heading),
                 ahead: s.engine.profile_ahead(AHEAD_M, AHEAD_STEP_M),
-                road: s.engine.road_ahead(ROAD_M, ROAD_STEP_M),
+                road: s.engine.road_ahead(road_m, ROAD_STEP_M),
                 elapsed_s: s.elapsed_s,
                 end_of_map: end_of_map(s, &snap),
                 map_loading: s.map_loading(),
@@ -1396,15 +1406,10 @@ async fn map_overlays(download: bool, state: State<'_, AppState>) -> Result<Over
     let dir = state.area_dir();
     tauri::async_runtime::spawn_blocking(move || {
         let tiles = coverage.road_tiles();
-        let (mut geojson, missing) = saved_overlays(&dir, &cache, &tiles)?;
-        let (lines, unasked) = overlays::saved_rail_bridges(&cache, &tiles)?;
-        let bridges = ride_data::bridges::features(&cache, &lines, &pack)?;
-        if let Some(all) = geojson["features"].as_array_mut() {
-            all.extend(bridges);
-        }
+        let (geojson, missing) = saved_overlays(&dir, &cache, &tiles, &pack)?;
         Ok(Overlays {
             geojson,
-            missing: missing + unasked,
+            missing,
             problem,
         })
     })
@@ -1422,19 +1427,24 @@ fn one_file_overlays(dir: &Path) -> Option<serde_json::Value> {
     serde_json::from_str(&text).ok()
 }
 
-/// The buildings, woods and fields kept for these tiles, and how many tiles
-/// have none yet.
+/// The buildings, woods and fields kept for these tiles, and the railway
+/// bridges over the roads of `area`; and how many tiles have none yet.
 fn saved_overlays(
     dir: &Path,
     cache: &AreaCache,
     tiles: &BTreeSet<TileId>,
+    area: &AreaPack,
 ) -> Result<(serde_json::Value, usize), DataError> {
     let (mut geojson, missing) = match one_file_overlays(dir) {
         Some(geojson) => (geojson, 0),
         None => overlays::saved(cache, tiles)?,
     };
     let unasked = openmap::fill_gaps(&mut geojson, cache, tiles)?;
-    Ok((geojson, missing + unasked))
+    let (lines, no_bridges) = overlays::saved_rail_bridges(cache, tiles)?;
+    if let Some(all) = geojson["features"].as_array_mut() {
+        all.extend(ride_data::bridges::features(cache, &lines, area)?);
+    }
+    Ok((geojson, missing + unasked + no_bridges))
 }
 
 /// Get the ride's map ready to be cut into scenery, with whatever buildings
@@ -1450,7 +1460,7 @@ async fn scene_open(state: State<'_, AppState>) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
         let cache = AreaCache::open(state.data_dir.join("areas"))?;
         let tiles = coverage.map(|c| c.road_tiles()).unwrap_or_default();
-        let (geojson, _) = saved_overlays(&state.area_dir(), &cache, &tiles)?;
+        let (geojson, _) = saved_overlays(&state.area_dir(), &cache, &tiles, &area)?;
         *state.scene.lock().unwrap() = Some(Scene::new(&cache, area, &geojson)?);
         Ok(())
     })

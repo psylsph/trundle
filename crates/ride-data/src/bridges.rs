@@ -124,33 +124,42 @@ fn build(line: &[Xy], area: &AreaPack, ground: &mut dyn FnMut(Xy) -> Option<f64>
             continue;
         }
 
-        let mut add = |s: (f64, f64), side: (f64, f64), lean: f64, height: (f64, f64), color| {
-            // The map stands a shape on the ground at the average of its
-            // corners. Extra ones at the road end put that on the road, which
-            // is level, rather than part way up the bank.
-            let (near, far) = if lean < 0.0 { (s.1, s.0) } else { s };
-            let extra = if lean == 0.0 { 1 } else { 12 };
-            let mut ring: Vec<Xy> = (0..=extra)
-                .map(|i| side.0 + (side.1 - side.0) * f64::from(i) / f64::from(extra))
-                .map(|w| point(near, w))
-                .collect();
-            ring.push(point(far, side.1));
-            ring.push(point(far, side.0));
-            ring.push(ring[0]);
-            let ring: Option<Vec<Xy>> = ring
-                .into_iter()
-                .map(|p| bng_to_wgs84(p[0], p[1]).ok().map(|(lat, lon)| [lon, lat]))
-                .collect();
-            out.extend(ring.map(|ring| {
-                json!({
-                    "type": "Feature",
-                    "properties": {
-                        "kind": "bridge", "base": height.0, "height": height.1, "color": color,
-                    },
-                    "geometry": { "type": "Polygon", "coordinates": [ring] },
-                })
-            }));
-        };
+        let mut add =
+            |s: (f64, f64), side: (f64, f64), lean: f64, height: (f64, f64), part: &str| {
+                let color = match part {
+                    "wall" => BRICK,
+                    "deck" => DECK,
+                    _ => COPING,
+                };
+                // The map stands a shape on the ground at the average of its
+                // corners. Extra ones at the road end put that on the road, which
+                // is level, rather than part way up the bank.
+                let (near, far) = if lean < 0.0 { (s.1, s.0) } else { s };
+                let extra = if lean == 0.0 { 1 } else { 12 };
+                let mut ring: Vec<Xy> = (0..=extra)
+                    .map(|i| side.0 + (side.1 - side.0) * f64::from(i) / f64::from(extra))
+                    .map(|w| point(near, w))
+                    .collect();
+                ring.push(point(far, side.1));
+                ring.push(point(far, side.0));
+                ring.push(ring[0]);
+                let ring: Option<Vec<Xy>> = ring
+                    .into_iter()
+                    .map(|p| bng_to_wgs84(p[0], p[1]).ok().map(|(lat, lon)| [lon, lat]))
+                    .collect();
+                out.extend(ring.map(|ring| {
+                    json!({
+                        "type": "Feature",
+                        "properties": {
+                            "kind": "bridge", "part": part, "color": color,
+                            "base": height.0, "height": height.1,
+                            // What those two are measured from.
+                            "road": road,
+                        },
+                        "geometry": { "type": "Polygon", "coordinates": [ring] },
+                    })
+                }));
+            };
         let w = DECK_M / 2.0;
         let under = rise - DECK_THICK_M;
         add(
@@ -158,20 +167,20 @@ fn build(line: &[Xy], area: &AreaPack, ground: &mut dyn FnMut(Xy) -> Option<f64>
             (-w, w),
             -1.0,
             (0.0, under),
-            BRICK,
+            "wall",
         );
-        add((to, to + INTO_BANK_M), (-w, w), 1.0, (0.0, under), BRICK);
+        add((to, to + INTO_BANK_M), (-w, w), 1.0, (0.0, under), "wall");
         // Between two roads, a pier.
         for pair in open.windows(2) {
             let gap = (pair[0].0 + pair[0].1, pair[1].0 - pair[1].1);
             if gap.1 - gap.0 > 0.5 {
-                add(gap, (-w, w), 0.0, (0.0, under), BRICK);
+                add(gap, (-w, w), 0.0, (0.0, under), "wall");
             }
         }
         let all = (from - INTO_BANK_M, to + INTO_BANK_M);
-        add(all, (-w, w), 0.0, (under, rise), DECK);
+        add(all, (-w, w), 0.0, (under, rise), "deck");
         for side in [(-w - 0.4, -w), (w, w + 0.4)] {
-            add(all, side, 0.0, (under, rise + PARAPET_M), COPING);
+            add(all, side, 0.0, (under, rise + PARAPET_M), "parapet");
         }
     }
     out
@@ -223,6 +232,7 @@ mod tests {
         let parts = build(&RAILWAY, &road(false), &mut bank(109.0));
         assert_eq!(parts.len(), 5, "two walls, a deck and two parapets");
         for part in &parts {
+            assert_eq!(part["properties"]["road"], 100.0);
             let base = part["properties"]["base"].as_f64().unwrap();
             let top = part["properties"]["height"].as_f64().unwrap();
             let ring = part["geometry"]["coordinates"][0].as_array().unwrap();

@@ -10,6 +10,7 @@ import { createLeaves } from './leaves'
 import { createMaterials, ground, NEAR, WINDOWS } from './materials'
 import { distanceTo, squaresNear } from './near'
 import { createPlants } from './plants'
+import { createRiders, type Seen } from './riders'
 import { createSky } from './sky'
 import { CELL, HEDGE, TREE, TUFT, type Built, type Cell } from './square'
 import { TRAIL } from '../trail'
@@ -118,6 +119,7 @@ export class World {
   private behind: THREE.Material
   private beyond: THREE.Material
   private leaves = createLeaves()
+  private riders = createRiders(this.scene)
   private squares = new Builder()
   private hillsBuilder = new Builder()
   private plots = new Map<string, Plot>()
@@ -243,7 +245,7 @@ export class World {
     return { triangles, calls, squares: this.plots.size, near: NEAR.value.z, level: this.level }
   }
 
-  draw(eye: Eye, dt: number, left: number) {
+  draw(eye: Eye, dt: number, left: number, company: Seen[]) {
     const { e, n } = eye
     const here = this.origin
     // Far from where it was laid, positions lose their fine detail.
@@ -261,6 +263,7 @@ export class World {
     this.sky.follow(this.camera.position, ahead)
     this.tend(e, n)
     this.paintWay(left)
+    this.riders.draw(company, dt, WINDOWS.lit.value > 0, (e, n) => this.spot(e, n))
     this.torch.position.set(x, eye.up - 0.5, z)
     this.torch.target.position.set(x + cos * 12, eye.up - 1.9 + Math.tan(eye.pitch) * 12, z - sin * 12)
     if (this.post) this.post.render()
@@ -274,6 +277,7 @@ export class World {
     this.paint.dispose()
     this.sky.dispose()
     this.leaves.dispose()
+    this.riders.dispose()
     this.post?.dispose()
     this.squares.stop()
     this.hillsBuilder.stop()

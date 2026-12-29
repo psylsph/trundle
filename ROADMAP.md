@@ -38,9 +38,9 @@ These need the rider and the trainer, not code. Until they pass, the app is
 ### P1 — close the small gaps
 
 - **Stage C, in steps** (PLAN.md §9; the rider said yes on 2026-12-29): step 1,
-  the live world, is built and waits for a real ride. Step 2 is under way —
-  the route line on the road and turning at junctions are built; friends and
-  ghost and railway bridges remain. Then step 3 (settings, Windows check).
+  the live world, is built and waits for a real ride. Step 2 is built
+  too: the route line on the road, turning at junctions, friends and ghost, and
+  railway bridges. Left is step 3: the check on Windows.
 
 ### P2 — backlog, in order
 
@@ -77,7 +77,12 @@ Each feature agreed with the rider before it is built.
 8. **"Roads ridden" map** — what the rider has covered, from the ride logs.
 9. **Real local weather and wind** — with particles for rain, snow and leaves
     (they tie into the Stage C look checklist, PLAN.md §9).
-10. **Climb detection and personal bests.**
+10. **Sprint and climb segments, with ghosts to beat** — segments picked out
+    from roads the rider knows (a summit push, a town drag), a best time for
+    each from the ride logs, and a ghost rider on the segment's best attempt
+    from the rider's own stats, so there is always something to beat. Reuses
+    the past-ride ghost ("Race This Ride") machinery; subsumes climb
+    detection and personal bests.
 11. **TV display with a phone remote.**
 
 Decided out of version 1: ERG mode and structured workouts, multiplayer and

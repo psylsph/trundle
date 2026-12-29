@@ -129,7 +129,7 @@ All v1 features are built and ridden (v0.1.3). `ROADMAP.md` carries the
 stage table, the priority order (P0 bike gates → P1 gaps → P2 backlog) and
 the spike validation record. Open right now: the home-hill reality check and
 the Wahoo app power check (P0); Stage C (Three.js scenery, `ui/src/lib/world/`
-+ `ride-data::scene`) is at step 1 of 3.
++ `ride-data::scene`) has only its Windows check left.
 
 Never commit the rider's home location: it lives in the app data dir
 (`TRUNDLE_DATA` overrides) or gitignored `cache/`.
