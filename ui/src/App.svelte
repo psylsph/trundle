@@ -4,13 +4,31 @@
   import { describeRide, rideDate } from './lib/format'
   import { POWER_WINDOWS, savedPowerWindow } from './lib/power'
   import Ride from './lib/Ride.svelte'
+  import RoutePreview from './lib/RoutePreview.svelte'
   import Rides from './lib/Rides.svelte'
+  import Routes from './lib/Routes.svelte'
+  import Summary from './lib/Summary.svelte'
   import Setup from './lib/Setup.svelte'
-  import type { AppInfo, Frame, HeartChoice, RideSummary, TrainerInfo } from './lib/types'
+  import type {
+    AppInfo,
+    Frame,
+    HeartChoice,
+    OpenRoute,
+    RideSummary,
+    RoutePreview as Preview,
+    TrainerInfo,
+  } from './lib/types'
 
   let app = $state<AppInfo | null>(null)
   let settingUp = $state(false)
   let showRides = $state(false)
+  /** The ride whose summary is open. */
+  let viewing = $state<string | null>(null)
+  /** The route being ridden, to draw on the road. */
+  let riding = $state.raw<Preview | null>(null)
+  let showRoutes = $state(false)
+  /** The route open for a look before riding. */
+  let route = $state.raw<OpenRoute | null>(null)
   let frame = $state.raw<Frame | null>(null)
   let info = $state<TrainerInfo | null>(null)
   let geojson = $state.raw<unknown>(null)
@@ -36,18 +54,21 @@
   }
   load()
 
-  async function ride(demo: boolean, resume: string | null = null) {
+  async function ride(demo: boolean, resume: string | null = null, gpx: string | null = null) {
     busy = true
     err = null
     saved = null
     try {
       if (!resume) localStorage.setItem('trainer', real ? 'kickr' : 'sim')
       localStorage.setItem('heart', heart)
-      const trainer = await connect({ seed: Number(seed) || 7, demo, real, feelPct: feel, heart, resume }, (f) => {
+      const trainer = await connect({ seed: Number(seed) || 7, demo, real, feelPct: feel, heart, resume, gpx }, (f) => {
         frame = f
       })
       geojson = await graphGeojson()
+      riding = gpx ? (route?.preview ?? null) : null
       info = trainer
+      route = null
+      showRoutes = false
     } catch (e) {
       err = String(e)
     } finally {
@@ -68,6 +89,7 @@
   async function finish() {
     try {
       saved = await disconnect()
+      viewing = saved?.file ?? null
       app = await appInfo()
     } catch (e) {
       err = String(e)
@@ -93,7 +115,7 @@
 
 <main>
   {#if info}
-    <Ride {frame} {info} {geojson} {powerWindow} onFinish={finish} />
+    <Ride {frame} {info} {geojson} {powerWindow} route={riding} onFinish={finish} />
   {:else if settingUp}
     <Setup
       previous={app?.setup ?? null}
@@ -101,8 +123,24 @@
       onDone={load}
       onCancel={cancelSetup}
     />
+  {:else if viewing}
+    <Summary file={viewing} onClose={() => (viewing = null)} />
+  {:else if route}
+    {#if err}<p class="err" data-testid="connect-error">{err}</p>{/if}
+    <RoutePreview
+      name={route.name}
+      route={route.preview}
+      {busy}
+      onRide={() => ride(false, null, route?.gpx)}
+      onCancel={() => {
+        route = null
+        err = null
+      }}
+    />
+  {:else if showRoutes}
+    <Routes onClose={() => (showRoutes = false)} onOpen={(r) => (route = r)} />
   {:else if showRides}
-    <Rides onClose={() => (showRides = false)} />
+    <Rides onClose={() => (showRides = false)} onOpen={(file) => (viewing = file)} />
   {:else}
     <section class="start">
       <div class="column">
@@ -131,6 +169,13 @@
         data-testid="ride-home"
       >
         {busy ? (real ? 'Finding Trainer…' : 'Loading…') : 'Ride from Home'}
+      </button>
+      <button
+        class="ghost"
+        onclick={() => (showRoutes = true)}
+        disabled={busy || !app?.setup || !app.has_area}
+      >
+        GPX Routes
       </button>
       <button class="ghost" onclick={() => (settingUp = true)} disabled={busy}>
         {app?.setup ? 'Change Home, Weight or Area' : 'Set Up Home'}

@@ -85,34 +85,60 @@ export interface View {
   pitch: number
   zoom: number
   ground: number
+  /** How fast the view is turning, degrees a second. */
+  spin?: number
 }
 
 /** Seconds for each part to cover about two thirds of a change. */
-const LAG = { place: 0.12, bearing: 0.35, look: 0.15, ground: 0.3 }
+const LAG = { place: 0.12, look: 0.15, ground: 0.3 }
+
+/**
+ * How briskly the view swings round, per second: a map turning whole is harder
+ * to watch than the view from the saddle, which must also keep to the road.
+ */
+export const SWING = { map: 2.4, street: 3.6 }
+/** The fastest it ever turns, degrees a second. */
+export const MAX_SPIN = 70
+
+/**
+ * Turn like a damped spring: gathering speed, then settling without passing
+ * the mark. Easing out alone starts every corner with a snap.
+ */
+function swing(turn: number, spin: number, rate: number, dt: number) {
+  const pull = (spin - rate * turn) * dt
+  const fade = Math.exp(-rate * dt)
+  const by = turn + (pull - turn) * fade
+  const most = MAX_SPIN * dt
+  if (Math.abs(by) > most) return { by: Math.sign(by) * most, spin: Math.sign(by) * MAX_SPIN }
+  return { by, spin: (spin - rate * pull) * fade }
+}
 
 /**
  * One animation frame of the camera closing on `to`. The ride arrives 20 times
  * a second and headings change in steps; drawing those directly jolts.
  * Returns `from` itself once there is nothing left to move.
  */
-export function glide(from: View | null, to: View, dt: number): View {
+export function glide(from: View | null, to: View, dt: number, rate = SWING.map): View {
   // Start, or a jump too far to fly (teleport, carried-on ride).
   if (!from || Math.hypot((to.lon - from.lon) * 70_000, (to.lat - from.lat) * M_PER_DEG) > 150)
-    return { ...to }
+    return { ...to, spin: 0 }
   const turn = ((((to.bearing - from.bearing) % 360) + 540) % 360) - 180
   const settled =
     Math.abs(to.lon - from.lon) < 1e-7 &&
     Math.abs(to.lat - from.lat) < 1e-7 &&
     Math.abs(turn) < 0.05 &&
+    Math.abs(from.spin ?? 0) < 0.2 &&
     Math.abs(to.pitch - from.pitch) < 0.05 &&
     Math.abs(to.zoom - from.zoom) < 0.002 &&
     Math.abs(to.ground - from.ground) < 0.05
   if (settled) return from
   const step = (a: number, b: number, lag: number) => a + (b - a) * (1 - Math.exp(-dt / lag))
+  const { by, spin } = swing(turn, from.spin ?? 0, rate, dt)
   return {
     lon: step(from.lon, to.lon, LAG.place),
     lat: step(from.lat, to.lat, LAG.place),
-    bearing: (step(from.bearing, from.bearing + turn, LAG.bearing) + 360) % 360,
+    bearing: (from.bearing + by + 360) % 360,
+    spin,
     pitch: step(from.pitch, to.pitch, LAG.look),
     zoom: step(from.zoom, to.zoom, LAG.look),
     ground: step(from.ground, to.ground, LAG.ground),

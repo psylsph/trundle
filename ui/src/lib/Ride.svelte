@@ -12,18 +12,20 @@
   import { keyCmd } from './keys'
   import MapView from './MapView.svelte'
   import { rollingAverage } from './power'
-  import type { Frame, MsgLog, RideCmd, TrainerInfo } from './types'
+  import type { Frame, MsgLog, RideCmd, RoutePreview, TrainerInfo } from './types'
 
   interface Props {
     frame: Frame | null
     info: TrainerInfo
     geojson: unknown
     onFinish: () => void
+    /** The GPX route being followed. */
+    route?: RoutePreview | null
     /** Seconds of power to average on screen; 0 is off. */
     powerWindow: number
   }
 
-  let { frame, info, geojson, onFinish, powerWindow }: Props = $props()
+  let { frame, info, geojson, onFinish, route = null, powerWindow }: Props = $props()
 
   let watts = $state(0)
   let average = $derived(rollingAverage(powerWindow))
@@ -38,6 +40,7 @@
   let dem = $state<{ url: string; maxZoom: number } | null>(null)
   let view = $state<'2d' | '3d' | 'fp'>('3d')
   let overlaysGeo = $state<unknown>(null)
+  let progress = $derived(frame?.snap.route ?? null)
   let grade = $derived(frame?.snap.gradient_ahead ?? 0)
 
   // Terrain and 3D overlays (§8 Stage B), fetched once; without them the
@@ -133,6 +136,12 @@
       <dt>Cadence</dt>
       <dd>{frame ? Math.round(frame.tel.cadence_rpm) : 0} rpm</dd>
     </div>
+    {#if progress}
+      <div data-testid="route-status">
+        <dt>{progress.done || progress.on_route ? 'Route Left' : 'Off Route'}</dt>
+        <dd>{progress.done ? 'Done' : formatDistance(progress.remaining_m)}</dd>
+      </div>
+    {/if}
     {#if frame?.heart}
       <div>
         <dt>Heart</dt>
@@ -205,6 +214,8 @@
     {dem}
     mode={view}
     overlays={overlaysGeo}
+    {route}
+    remaining={frame?.snap.route?.remaining_m ?? 0}
     onPick={(lon, lat) => {
       if (debugOpen) teleportAt(lon, lat).catch(report)
     }}

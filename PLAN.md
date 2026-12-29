@@ -393,7 +393,15 @@ direction and continuity scoring, candidates within 30 m; highlight unmatched
 parts before starting; use our elevation, never the GPX heights. Not starting
 at home: "Ride to the start" or "Start there". Unmatched sections become
 temporary polyline roads; turns preselected; choosing another way switches to
-free ride with "Return to route"; at the end, carry on or finish. **Not built.**
+free ride with "Return to route"; at the end, carry on or finish.
+
+**Built 2026-12-29** (`ride-core::gpx`, `src-tauri/src/routes.rs`): parse,
+Viterbi match, preview, saved routes (`routes/` in the data dir), turns
+preselected, out-and-back turns made in the road, rejoining by riding back onto
+the route, and the route ahead drawn in purple in every view. **Not built:**
+"Ride to the start" (it always starts at the route's start), polyline roads for
+unmatched parts (the preview gives the matched share), and picking the route up
+again after a crash.
 
 ## 9. Screens and visuals
 
@@ -428,9 +436,9 @@ Visual stages:
 - Record time, position, elevation, distance, speed, power, cadence, gradient
   sent, trainer state; monotonic elapsed time, wall clock only for start;
   simulated time at test speeds. Heart rate saved in the log and FIT.
-- SQLite holds settings, the area catalogue and ride summaries. **Ride
-  summaries in SQLite and the summary screen are not built yet** — figures are
-  currently worked out from the log.
+- SQLite holds settings, the area catalogue and ride summaries. The
+  summary screen (after a ride, or from Past Rides) works its figures out from
+  the log; summaries in SQLite are not built and not needed so far.
 - Privacy: no analytics or account; map downloads reveal the rough area to the
   services, so request whole tiles; offer to trim 200 m on export.
 - Strava v1: export FIT, button opens the upload page. Direct upload later,
@@ -505,8 +513,8 @@ run, B the home-hill check. Everything code-side is built and committed.
    sanity filter, trainer choice and feel slider; first real KICKR ride
    2026-12-29. **Stage 3 gate open:** 45-minute ride.
 10. ⏳ Task 10 (v1): recorder + crash recovery, past rides + FIT export, heart
-    rate done. **Not built:** SQLite summaries + summary screen, GPX, take me
-    home. Stage 4 gate = v1.
+    rate, summary screen and GPX routes done. **Not built:** take me home.
+    Stage 4 gate = v1.
 11. ⏳ Stage 5: Stage B live (see §9); Stage C not started.
 12. ⏳ Stage 6: packaging/rename/backlog — deferred, personal use.
 
@@ -514,8 +522,7 @@ run, B the home-hill check. Everything code-side is built and committed.
 
 1. Ride-gate items that need the bike: Stage 2 (10 km / 10 turns), Stage 3
    (45 min), home-hill reality check, Wahoo power check.
-2. Remaining v1 code: SQLite ride summaries + summary screen, GPX
-   parse/match/ride, take me home.
+2. Remaining v1 code: take me home (and with it, riding to a route's start).
 3. Stage B lessons learned on real rides, then decide Stage C.
 
 ## 12. Testing

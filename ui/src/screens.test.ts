@@ -13,6 +13,56 @@ vi.mock('./lib/bridge', async (original) => ({
     feel_pct: 50,
     unfinished: [],
   }),
+  listRides: async () => [ride],
+  rideDetail: async () => detail,
+  listRoutes: async () => [...saved],
+  addRoute: async (file: string, gpx: string) => {
+    const name = file.replace('.gpx', '')
+    saved.push(name)
+    return { name, gpx, preview }
+  },
+  openRoute: async (name: string) => ({ name, gpx: '<gpx/>', preview }),
+  deleteRoute: async (name: string) => {
+    saved.splice(saved.indexOf(name), 1)
+  },
+}))
+
+const ride = vi.hoisted(() => ({
+  file: '1.ride',
+  started_unix_ms: 0,
+  simulated: false,
+  demo: false,
+  trainer: 'KICKR CORE',
+  duration_s: 3600,
+  distance_m: 20_000,
+  climbing_m: 250,
+  average_power_w: 170,
+  average_heart_rate_bpm: 140,
+}))
+const detail = vi.hoisted(() => ({
+  ...ride,
+  average_speed_mps: 5.6,
+  max_speed_mps: 14,
+  max_power_w: 640,
+  average_cadence_rpm: 82,
+  max_heart_rate_bpm: 171,
+  line: [
+    [-1, 51],
+    [-1.01, 51.01],
+  ],
+  profile: [
+    [0, 100],
+    [500, 130],
+  ],
+}))
+
+const saved = vi.hoisted((): string[] => [])
+const preview = vi.hoisted(() => ({
+  distance_m: 12_345,
+  climbing_m: 210,
+  matched_pct: 91.4,
+  line: detail.line,
+  profile: detail.profile,
 }))
 
 /** Words that stay in lower case unless they start a label, and units. */
@@ -79,5 +129,48 @@ describe('setup screen', () => {
     expect(getByTestId('save-changes').textContent?.trim()).toBe('Save')
     await fireEvent.click(getByRole('checkbox'))
     expect(getByTestId('save-changes').textContent?.trim()).toBe('Save and Download the Map')
+  })
+})
+
+describe('ride summary', () => {
+  it('opens from a past ride with its figures, in title case', async () => {
+    const screen = await start()
+    await fireEvent.click(screen.getByText('Past Rides'))
+    await fireEvent.click(await screen.findByText('View'))
+    await screen.findByText('Top Power')
+    expect(screen.getByText('640 W')).toBeTruthy()
+    expect(screen.getByText('171 bpm')).toBeTruthy()
+    expect(labels(screen.container).filter((l) => lowerCased(l).length)).toEqual([])
+    await fireEvent.click(screen.getByText('Done'))
+    expect(screen.getByText('View')).toBeTruthy()
+  })
+})
+
+describe('GPX routes', () => {
+  it('are previewed when added, kept for later, and deleted only when confirmed', async () => {
+    const screen = await start()
+    await fireEvent.click(screen.getByText('GPX Routes'))
+    const file = new File(['<gpx/>'], 'Loop.gpx')
+    // jsdom's File has no `text`.
+    file.text = async () => '<gpx/>'
+    await fireEvent.change(screen.getByTestId('gpx-file'), { target: { files: [file] } })
+    await screen.findByText('Ride This Route')
+    // Part of it is off the map, and says so.
+    expect(screen.getByTestId('unmatched').textContent).toContain('91%')
+    await fireEvent.click(screen.getByText('Cancel'))
+
+    // Back on the list, where it can be opened again.
+    await fireEvent.click(await screen.findByText('Open'))
+    await screen.findByText('Ride This Route')
+    await fireEvent.click(screen.getByText('Cancel'))
+
+    await fireEvent.click(await screen.findByText('Delete'))
+    expect(labels(screen.container).filter((l) => lowerCased(l).length)).toEqual([])
+    await fireEvent.click(screen.getByText('Keep'))
+    expect(saved).toEqual(['Loop'])
+    await fireEvent.click(screen.getByText('Delete'))
+    await fireEvent.click(screen.getByText('Delete for Good'))
+    await screen.findByText(/No saved routes yet/)
+    expect(saved).toEqual([])
   })
 })

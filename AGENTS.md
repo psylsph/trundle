@@ -164,8 +164,9 @@ only.
    screen offers to carry on or save. Checked on Windows by killing the app
    mid-ride: under 1 s lost. Past rides screen exports FIT to Downloads (`exports/`
    under `TRUNDLE_DATA`), by default without the first and last 200 m; tests read
-   it back with `fitparser`. Strava accepted an upload on 2026-12-29. Not built: SQLite
-   summaries (figures are worked out from the log), summary screen, GPX, take me home.
+   it back with `fitparser`. Strava accepted an upload on 2026-12-29. Summary screen
+   (figures worked out from the log) and GPX routes (`ride-core::gpx`, saved in
+   `routes/`; what is left out is in `PLAN.md` §8) built. Not built: take me home.
 
 11. ⏳ Stage B (§8) code done, first check due on the next ride: pitched MapLibre
    with terrain rendered from the cached EA LIDAR DTM into Mapbox terrarium

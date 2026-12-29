@@ -5,12 +5,14 @@ import { Channel, invoke } from '@tauri-apps/api/core'
 import type {
   AppInfo,
   Frame,
+  HeartChoice,
   MsgLog,
   Place,
   Progress,
-  HeartChoice,
   RideCmd,
+  RideDetail,
   RideSummary,
+  OpenRoute,
   Setup,
   SetupDraft,
   Snap,
@@ -56,6 +58,7 @@ export interface RideOptions {
   heart: HeartChoice
   /** An unfinished ride to carry on with; it decides `demo` and `real`. */
   resume: string | null
+  gpx?: string | null
 }
 
 export async function connect(
@@ -74,6 +77,28 @@ export async function disconnect(): Promise<RideSummary | null> {
 
 export async function listRides(): Promise<RideSummary[]> {
   return invoke('list_rides')
+}
+
+export async function rideDetail(file: string): Promise<RideDetail> {
+  return invoke('ride_detail', { file })
+}
+
+/** Fit a GPX file to the saved map, and keep it for later. */
+export async function addRoute(file: string, gpx: string): Promise<OpenRoute> {
+  return invoke('add_route', { file, gpx })
+}
+
+/** Names of the saved routes, newest first. */
+export async function listRoutes(): Promise<string[]> {
+  return invoke('list_routes')
+}
+
+export async function openRoute(name: string): Promise<OpenRoute> {
+  return invoke('open_route', { name })
+}
+
+export async function deleteRoute(name: string): Promise<void> {
+  await invoke('delete_route', { name })
 }
 
 /** Write a ride as a FIT file; resolves to its path. */

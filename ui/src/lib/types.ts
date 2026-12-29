@@ -34,6 +34,8 @@ export interface Snapshot {
   gradient_ahead: number
   distance: number
   junction: JunctionView | null
+  /** Only on a GPX ride. */
+  route?: { on_route: boolean; done: boolean; remaining_m: number }
   trainer: { connected: boolean; simulated: boolean }
 }
 
@@ -183,6 +185,33 @@ export interface RideSummary {
   climbing_m: number
   average_power_w: number
   average_heart_rate_bpm: number | null
+}
+
+/** One finished ride, for its summary screen. Lines are `[lon, lat]`. */
+export interface RideDetail extends RideSummary {
+  average_speed_mps: number
+  max_speed_mps: number
+  max_power_w: number
+  average_cadence_rpm: number
+  max_heart_rate_bpm: number | null
+  line: [number, number][]
+  profile: [number, number][]
+}
+
+/** A GPX file fitted to the roads. */
+export interface RoutePreview {
+  distance_m: number
+  climbing_m: number
+  matched_pct: number
+  line: [number, number][]
+  profile: [number, number][]
+}
+
+/** A saved route, ready to look at and ride. */
+export interface OpenRoute {
+  name: string
+  gpx: string
+  preview: RoutePreview
 }
 
 export interface Place {

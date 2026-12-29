@@ -2,10 +2,19 @@
   // Offline MapLibre view: the graph as GeoJSON lines, no basemap tiles and no
   // glyphs (build plan §4.4: no live map service, ever).
   import { onDestroy, onMount } from 'svelte'
-  import { clampTilt, firstPersonCamera, followCentre, glide, TILT, type View } from './camera'
+  import {
+    clampTilt,
+    firstPersonCamera,
+    followCentre,
+    glide,
+    SWING,
+    TILT,
+    type View,
+  } from './camera'
   import { createScenery, type SourceFeature } from './scenery'
   import { roadLayers } from './mapLayers'
   import MiniMap from './MiniMap.svelte'
+  import { createTrail, TRAIL } from './trail'
   import { Map as MLMap, Marker, setWorkerUrl, type GeoJSONSource } from 'maplibre-gl'
   import 'maplibre-gl/dist/maplibre-gl.css'
   // MapLibre 6 parses GeoJSON in a worker it cannot locate once bundled;
@@ -37,6 +46,10 @@
     mode?: '2d' | '3d' | 'fp'
     /** Buildings and woodland GeoJSON (§8 Stage B). */
     overlays?: unknown | null
+    /** A planned route, [lon, lat], and its length in metres. */
+    route?: { line: [number, number][]; distance_m: number } | null
+    /** Metres of the route still to ride. */
+    remaining?: number
     onPick?: (lon: number, lat: number) => void
   }
 
@@ -50,6 +63,8 @@
     dem = null,
     mode = '2d',
     overlays = null,
+    route = null,
+    remaining = 0,
     onPick,
   }: Props = $props()
 
@@ -74,6 +89,11 @@
     const features = (g: unknown) => (g as { features: SourceFeature[] }).features
     return createScenery(features(geojson), features(overlays))
   })
+
+  let trail = $derived(route ? createTrail(route.line, route.distance_m) : null)
+  // Redrawn every 10 m, not every frame.
+  let left = $derived(Math.ceil(remaining / 10) * 10)
+  let trailLine = $derived(trail?.ahead(left) ?? [])
 
   function tiltBy(delta: number) {
     tilt = clampTilt(tilt + delta)
@@ -160,6 +180,7 @@
         ground: m.queryTerrainElevation(position) ?? 0,
       },
       dt,
+      mode === 'fp' ? SWING.street : SWING.map,
     )
     if (next === shown) return
     shown = next
@@ -325,6 +346,52 @@
     rider.setLngLat(position).setRotation(bearing).addTo(map)
   })
 
+  // The planned route still ahead: a line on the roads from above, a painted
+  // ribbon at street level.
+  $effect(() => {
+    if (!ready || !map || !trail || !map.getLayer('roads')) return
+    const street = mode === 'fp'
+    const line = {
+      type: 'Feature',
+      properties: {},
+      geometry: { type: 'LineString', coordinates: trailLine },
+    }
+    const shapes = street ? trail.ribbon(left, 300) : trailLine.length > 1 ? [line] : []
+    const data = { type: 'FeatureCollection', features: shapes } as Roads
+    const source = map.getSource('trail') as GeoJSONSource | undefined
+    if (source) source.setData(data)
+    else map.addSource('trail', { type: 'geojson', data })
+    if (!map.getLayer('trail')) {
+      // Over the road, under the hill shading and everything that stands up.
+      const above = ['hill', 'shadows', 'buildings', 'scenery']
+      const before = map.getLayersOrder().find((id) => above.includes(id))
+      map.addLayer(
+        {
+          id: 'trail',
+          type: 'line',
+          source: 'trail',
+          filter: ['==', ['geometry-type'], 'LineString'],
+          layout: { 'line-cap': 'round', 'line-join': 'round' },
+          paint: {
+            'line-color': TRAIL,
+            'line-width': ['interpolate', ['linear'], ['zoom'], 11, 2.5, 14, 3.5, 17, 6, 20, 14],
+          },
+        },
+        before,
+      )
+      map.addLayer(
+        {
+          id: 'trail-surface',
+          type: 'fill',
+          source: 'trail',
+          filter: ['==', ['geometry-type'], 'Polygon'],
+          paint: { 'fill-color': TRAIL, 'fill-antialias': false },
+        },
+        before,
+      )
+    }
+  })
+
   // Trees and hedges (tilted and first-person views), rebuilt round the
   // rider every 80 m.
   $effect(() => {
@@ -376,7 +443,7 @@
         // No antialiasing: it outlines every piece and seams the tarmac.
         paint: { 'fill-color': ['get', 'color'], 'fill-antialias': false },
       },
-      ['hill', 'buildings'].find((id) => map?.getLayer(id)),
+      ['trail', 'hill', 'buildings'].find((id) => map?.getLayer(id)),
     )
     map.addLayer(
       {
@@ -435,7 +502,7 @@
 <div class="wrap" onwheel={onWheel}>
   <div bind:this={node} class="map" role="img" aria-label="Road Map"></div>
   {#if follow && mode === 'fp' && eye && geojson}
-    <MiniMap {geojson} position={eye.position} bearing={eye.bearing} />
+    <MiniMap {geojson} position={eye.position} bearing={eye.bearing} trail={trailLine} />
   {/if}
   {#if follow && mode !== 'fp'}
     <div class="zoom">

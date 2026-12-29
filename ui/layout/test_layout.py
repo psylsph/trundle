@@ -32,12 +32,20 @@ SIZES = [(1180, 760), (800, 560)]
 
 MOCK = """
 localStorage.setItem('trainer', '%s');
+const ride = { file: 'a', started_unix_ms: 0, simulated: false, demo: false, trainer: 'KICKR',
+  duration_s: 9000, distance_m: 60000, climbing_m: 900, average_power_w: 180,
+  average_heart_rate_bpm: 140, average_speed_mps: 6, max_speed_mps: 17, max_power_w: 900,
+  average_cadence_rpm: 85, max_heart_rate_bpm: 175,
+  line: [[-1, 51], [-1.02, 51.01], [-1.01, 51.03]], profile: [[0, 90], [900, 150], [2000, 110]] };
+const route = { distance_m: 42000, climbing_m: 500, matched_pct: 90, line: ride.line,
+  profile: ride.profile };
 window.__TAURI_INTERNALS__ = {
   transformCallback: () => 1,
   invoke: async (cmd) => cmd === 'app_info'
     ? { setup: { mass_kg: 95, radius_km: 10, home: { lat: 51, lon: -1, bearing_deg: 0 } },
         draft: null, has_area: true, feel_pct: 50, unfinished: [] }
-    : null,
+    : { list_rides: [ride], ride_detail: ride, list_routes: ['Sunday Loop', 'A Rather Long Name for a Route Through Several Villages'],
+        add_route: { name: 'Loop', gpx: '', preview: route } }[cmd] ?? null,
 };
 """
 
@@ -103,6 +111,11 @@ class Page:
                 return
         raise AssertionError(f'timed out waiting for {condition}')
 
+    def click(self, words, then):
+        self.js("[...document.querySelectorAll('button')]"
+                f".find((b) => b.textContent.includes({words!r})).click()")
+        self.wait_for(f"document.querySelector({then!r})")
+
     def open_setup(self):
         self.js("[...document.querySelectorAll('button')]"
                 ".find((b) => b.textContent.includes('Change Home')).click()")
@@ -154,6 +167,37 @@ class Layout(unittest.TestCase):
             self.assertEqual(len({round(c['width']) for c in selects}), 1)
 
         self.every_page(check)
+
+    def test_summary_screen(self):
+        def check(page):
+            page.click('Past Rides', '.rides li')
+            self.check_controls(page)
+            page.click('View', '.summary dd')
+            self.check_controls(page)
+            self.assert_shape(page)
+
+        self.every_page(check)
+
+    def test_route_preview(self):
+        def check(page):
+            page.click('GPX Routes', '.routes li')
+            self.check_controls(page)
+            page.js("(() => { const t = new DataTransfer();"
+                    " t.items.add(new File(['<gpx/>'], 'loop.gpx'));"
+                    " const i = document.querySelector('input[type=file]'); i.files = t.files;"
+                    " i.dispatchEvent(new Event('change', { bubbles: true })) })()")
+            page.wait_for("document.querySelector('.preview')")
+            self.check_controls(page)
+            self.assert_shape(page)
+
+        self.every_page(check)
+
+    def assert_shape(self, page):
+        # The route and its profile are drawn, not collapsed to nothing.
+        sizes = page.js("[...document.querySelectorAll('svg path')].map((p) =>"
+                        " p.getBoundingClientRect().width)")
+        self.assertEqual(len(sizes), 2)
+        self.assertGreater(min(sizes), 50)
 
     def test_setup_screen(self):
         def check(page):

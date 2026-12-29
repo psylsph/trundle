@@ -4,7 +4,7 @@
   import { describeRide, fileLabel, rideDate } from './format'
   import type { RideSummary } from './types'
 
-  let { onClose }: { onClose: () => void } = $props()
+  let { onClose, onOpen }: { onClose: () => void; onOpen: (file: string) => void } = $props()
 
   let rides = $state<RideSummary[] | null>(null)
   let trim = $state(true)
@@ -65,7 +65,10 @@
             >{/if}
           <br />{describeRide(ride)}
         </span>
-        <button class="ghost" onclick={() => save(ride)} disabled={busy}>Export FIT</button>
+        <span class="buttons">
+          <button class="ghost" onclick={() => onOpen(ride.file)}>View</button>
+          <button class="ghost" onclick={() => save(ride)} disabled={busy}>Export FIT</button>
+        </span>
       </li>
     {/each}
   </ul>
@@ -94,6 +97,11 @@
     gap: 1rem;
     padding: 0.6rem 0;
     border-bottom: 1px solid var(--edge);
+  }
+  .buttons {
+    display: flex;
+    gap: 0.5rem;
+    white-space: nowrap;
   }
   small {
     color: var(--muted);
