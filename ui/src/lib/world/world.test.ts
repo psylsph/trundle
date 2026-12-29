@@ -156,11 +156,17 @@ describe('a pavement', () => {
   })
 
   it('drops to the road at the mouth of another, and leaves it clear', () => {
-    const { points } = built((x) => x > 8 && x < 12)
-    expect(points.some(([x]) => x > 8.7 && x < 11.3)).toBe(false)
-    const beside = points.filter(([x]) => x > 7 && x < 8.8)
-    expect(beside.length).toBeGreaterThan(0)
-    expect(Math.max(...beside.map((p) => p[1]))).toBeLessThan(50.1)
+    // One that joins at a slant: its near edge is further on at the back.
+    const { points } = built((x, y) => x > 8 + (y - 102.7) && x < 14)
+    expect(points.filter(([x]) => x > 10.3 && x < 13.4)).toEqual([])
+    const ends = (z: number) => {
+      const strip = points.filter((p) => Math.abs(-p[2] - z) < 0.01 && p[0] < 11)
+      return strip.reduce((a, b) => (b[0] > a[0] ? b : a))
+    }
+    const [kerb, back] = [ends(102.83), ends(104.45)]
+    expect(kerb[0]).toBeCloseTo(9.1, 0)
+    expect(back[0]).toBeCloseTo(10.05, 0)
+    for (const end of [kerb, back]) expect(end[1]).toBeLessThan(50.1)
   })
 })
 

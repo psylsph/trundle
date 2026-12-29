@@ -226,6 +226,22 @@ function strokeRoads(g: Pen, roads: Road[], extra: number) {
   }
 }
 
+function strokePavements(g: Pen, roads: Road[]) {
+  g.lineWidth = PAVED + 0.3
+  for (const road of roads)
+    for (const k of [0, 1]) {
+      const { pts } = road
+      if (road.rough || !road.pavement[k]) continue
+      const o = (k ? -1 : 1) * (halfOf(road) + PAVED / 2)
+      const line = pts.map((p, i) => {
+        const [ux, uy] = along(pts, i)
+        return [p[0] - uy * o, p[1] + ux * o]
+      })
+      trace(g, line, false)
+      g.stroke()
+    }
+}
+
 /** Yes or no for every half metre, painted once and looked up. */
 function stencils({ roads, shapes }: Source) {
   const size = (SQUARE + 2 * MARGIN) * 2
@@ -238,7 +254,8 @@ function stencils({ roads, shapes }: Source) {
     g.setTransform(2, 0, 0, 2, 2 * MARGIN, 2 * MARGIN)
     g.fillStyle = g.strokeStyle = '#fff'
     g.lineJoin = g.lineCap = 'round'
-    if (kind) {
+    if (kind === 'pavement') strokePavements(g, roads)
+    else if (kind) {
       g.lineWidth = outline
       for (const s of shapes) {
         if (s.kind !== kind) continue
@@ -359,6 +376,7 @@ export function buildSquare(source: Source, ox: number, oy: number): Built {
   const isLived = stencil('building', 60)
   const nearRoad = stencil(null, 1.2)
   const onRoad = stencil(null, 0.2)
+  const onPavement = stencil('pavement', 0)
   const parts: Record<string, Mesher> = {}
   const part = (name: string) => (parts[name] ??= new Mesher())
 
@@ -435,9 +453,7 @@ export function buildSquare(source: Source, ox: number, oy: number): Built {
         const o = (k % 2 ? 1 : -1) * (half + 0.45 + (near ? r1 * 1.9 : 2.4 + r1 ** 2 * 15))
         const [x, y] = [a[0] + ux * r2 * l - uy * o, a[1] + uy * r2 * l + ux * o]
         if (!isIn(x, y) || nearHouse(x, y)) continue
-        // `o` to the left, as in `at`.
-        if (road.pavement[o > 0 ? 0 : 1] && Math.abs(o) < half + PAVED + 0.2) continue
-        if (onRoad(x, y) || (nearRoad(x, y) && Math.abs(o) > half + 1.3)) continue
+        if (onRoad(x, y) || onPavement(x, y) || (nearRoad(x, y) && Math.abs(o) > half + 1.3)) continue
         if (!near && isTown(x, y)) continue
         if (isWood(x, y) && r3 < 0.6) continue
         const flowers =

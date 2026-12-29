@@ -9,6 +9,12 @@ const UPSTAND = 0.11
 /** What is left of the kerb where it is dropped. */
 const DROPPED = 0.02
 const PIECE = 1.25
+/** How far an end may run on to meet the other road, and in under its edge. */
+const REACH = 4
+const TUCK = 0.3
+/** Roads are only known to half a metre: any nearer than this to the kerb, and
+ * a pavement's own road would count as being in its way. */
+const OFF = 0.8
 
 interface Ground {
   isIn: (x: number, y: number) => boolean
@@ -50,21 +56,32 @@ export function buildPavement(
       p[0] + left[0] * side * o,
       p[1] + left[1] * side * o,
     ]
-    // Whether another road's tarmac is in the way, from kerb to back. Roads are
-    // only known to half a metre, so not so near that this one's own edge counts.
+    // Whether another road's tarmac is in the way, from kerb to back.
     const clear = line.slice(1).map((b, i) =>
-      [0.8, 1.3, PAVED].every((o) => {
+      [OFF, 1.3, PAVED].every((o) => {
         const [p, q] = [out(line[i], half + o), out(b, half + o)]
         return !onRoad((p[0] + q[0]) / 2, (p[1] + q[1]) / 2)
       }),
     )
+    // At another road's mouth, how much further on the pavement meets it, this
+    // far from the kerb: its end lies along that road, however it joins.
+    const runOn = (i: number, way: number, o: number): number => {
+      const { left } = line[i]
+      const [x, y] = out(line[i], half + Math.max(o, OFF))
+      for (let d = 0; d < REACH; d += 0.1)
+        if (onRoad(x + left[1] * way * d, y - left[0] * way * d)) return d + TUCK
+      return 0
+    }
     const row = (i: number) => {
       const { p, left, far } = line[i]
+      const way = clear[i] === false ? 1 : clear[i - 1] === false ? -1 : 0
+      const on = [0, KERB, PAVED].map((o) => (way ? way * runOn(i, way, o) : 0))
       const full = clear[i - 1] !== false && clear[i] !== false
       const top = p[2] + lift - 0.05 + (full ? UPSTAND + 0.03 : DROPPED)
       const at = (o: number, y: number): Point => {
         const [x, n] = out(line[i], half + o)
-        return [x, y, -n]
+        const d = on[o < KERB ? 0 : o < PAVED ? 1 : 2]
+        return [x + left[1] * d, y, -(n - left[0] * d)]
       }
       const v = far / 2.4
       const [up, face] = [
