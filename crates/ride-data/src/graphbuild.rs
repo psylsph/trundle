@@ -687,6 +687,7 @@ pub fn attach_elevation(graph: &Graph, source: &mut dyn ElevationSource) -> Vec<
         let seg = segment(graph, id);
         seg_elev.push(sample_segment(seg, source));
     }
+    fill_gaps(graph, &mut seg_elev);
 
     // §5.4 steps 4–5: spike removal + smoothing along each continuous road.
     for chain in build_chains(graph) {
@@ -800,10 +801,10 @@ fn dir_at(pts: &[[f64; 2]], i: usize) -> [f64; 2] {
 
 /// Median of the centre and the two points ±`offset` metres perpendicular to
 /// `dir` (§5.4 step 2). `offset` of 0 samples the centre alone. Falls back to
-/// whatever samples are available; 0.0 if none are.
+/// whatever samples are available; `NaN` (a gap for [`fill_gaps`]) if none are.
 fn sample_median(source: &mut dyn ElevationSource, p: [f64; 2], dir: [f64; 2], offset: f64) -> f64 {
     if offset < 1e-9 {
-        return source.sample(p[0], p[1]).unwrap_or(0.0);
+        return source.sample(p[0], p[1]).unwrap_or(f64::NAN);
     }
     let perp = [-dir[1], dir[0]];
     let mut samples = Vec::with_capacity(3);
@@ -813,10 +814,80 @@ fn sample_median(source: &mut dyn ElevationSource, p: [f64; 2], dir: [f64; 2], o
         }
     }
     if samples.is_empty() {
-        return 0.0;
+        return f64::NAN;
     }
     samples.sort_by(|a, b| a.total_cmp(b));
     samples[samples.len() / 2]
+}
+
+/// Linear interpolation across `NaN` runs, flat past the first and last known
+/// value. Returns false when nothing is known.
+fn fill_line(elev: &mut [f64], cum: &[f64]) -> bool {
+    let known: Vec<usize> = (0..elev.len()).filter(|&i| !elev[i].is_nan()).collect();
+    let (Some(&first), Some(&last)) = (known.first(), known.last()) else {
+        return false;
+    };
+    for i in 0..first {
+        elev[i] = elev[first];
+    }
+    for i in last + 1..elev.len() {
+        elev[i] = elev[last];
+    }
+    for w in known.windows(2) {
+        let (a, b) = (w[0], w[1]);
+        let span = cum[b] - cum[a];
+        for i in a + 1..b {
+            let t = if span > 0.0 {
+                (cum[i] - cum[a]) / span
+            } else {
+                0.0
+            };
+            elev[i] = elev[a] + (elev[b] - elev[a]) * t;
+        }
+    }
+    true
+}
+
+/// Fill missing elevation (no LIDAR coverage, or just past the downloaded
+/// blocks) from the road itself, then from connected roads. A gap read as 0 m
+/// would be a cliff. Road with no data anywhere nearby ends up flat.
+fn fill_gaps(graph: &Graph, seg_elev: &mut [Vec<f64>]) {
+    let mut unknown = Vec::new();
+    let mut node_height: Vec<Option<f64>> = vec![None; graph.node_count()];
+    for (id, elev) in seg_elev.iter_mut().enumerate() {
+        let seg = segment(graph, id);
+        if fill_line(elev, &cumulative(&seg.points)) {
+            node_height[seg.from as usize] = elev.first().copied();
+            node_height[seg.to as usize] = elev.last().copied();
+        } else if !elev.is_empty() {
+            unknown.push(id);
+        }
+    }
+    while !unknown.is_empty() {
+        let before = unknown.len();
+        unknown.retain(|&id| {
+            let seg = segment(graph, id);
+            let (a, b) = (node_height[seg.from as usize], node_height[seg.to as usize]);
+            let Some(a) = a.or(b) else {
+                return true;
+            };
+            let b = b.unwrap_or(a);
+            let elev = &mut seg_elev[id];
+            let last = elev.len() - 1;
+            elev[0] = a;
+            elev[last] = b;
+            fill_line(elev, &cumulative(&seg.points));
+            node_height[seg.from as usize] = Some(a);
+            node_height[seg.to as usize] = Some(b);
+            false
+        });
+        if unknown.len() == before {
+            for &id in &unknown {
+                seg_elev[id].fill(0.0);
+            }
+            break;
+        }
+    }
 }
 
 /// Group segments into continuous roads — maximal chains through degree-2

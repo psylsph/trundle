@@ -15,6 +15,7 @@
 //! 3. Smooth the median series with a moving average of `smooth_m`.
 //! 4. Grade with a central difference over a `window_m` baseline.
 
+use std::collections::{HashMap, VecDeque};
 use std::fs::File;
 use std::io::BufReader;
 use std::path::Path;
@@ -45,6 +46,12 @@ pub enum DtmError {
     Coord(#[from] coords::CoordError),
 }
 
+/// Pixels are read and cached in square blocks of this side: decoding a TIFF
+/// chunk per sample is thousands of times too slow for an area build.
+const CACHE_PX: u32 = 256;
+/// Blocks kept per grid (16 MB of `f32`).
+const CACHE_BLOCKS: usize = 64;
+
 /// A GeoTIFF DTM tile, ready for sampling.
 pub struct DtmGrid {
     reader: GeoTiffReader<BufReader<File>>,
@@ -58,6 +65,9 @@ pub struct DtmGrid {
     pixel_e: f64,
     /// Metres per pixel, southward (positive; rows run north → south).
     pixel_n: f64,
+    /// Decoded blocks, `NaN` for no-data, evicted oldest first.
+    blocks: HashMap<(u32, u32), Vec<f32>>,
+    order: VecDeque<(u32, u32)>,
 }
 
 impl DtmGrid {
@@ -85,6 +95,8 @@ impl DtmGrid {
             origin_n: origin_y,
             pixel_e: pixel_x,
             pixel_n: -pixel_y,
+            blocks: HashMap::new(),
+            order: VecDeque::new(),
         })
     }
 
@@ -96,27 +108,56 @@ impl DtmGrid {
         if !(0.0..self.width as f64).contains(&col) || !(0.0..self.height as f64).contains(&row) {
             return Ok(None);
         }
+        let (col, row) = (col as u32, row as u32);
+        let key = (col / CACHE_PX, row / CACHE_PX);
+        if !self.blocks.contains_key(&key) {
+            let block = self.read_block(key)?;
+            if self.order.len() >= CACHE_BLOCKS
+                && let Some(old) = self.order.pop_front()
+            {
+                self.blocks.remove(&old);
+            }
+            self.order.push_back(key);
+            self.blocks.insert(key, block);
+        }
+        let at = (row % CACHE_PX) * CACHE_PX + col % CACHE_PX;
+        let v = self.blocks[&key][at as usize];
+        Ok((!v.is_nan()).then_some(f64::from(v)))
+    }
+
+    fn read_block(&mut self, (bx, by): (u32, u32)) -> Result<Vec<f32>, DtmError> {
         self.reader.seek_to_image(0).map_err(|e| DtmError::Decode {
             message: e.to_string(),
         })?;
-        Ok(match self.reader.read_pixel(col as u32, row as u32) {
-            RasterValue::NoData => None,
-            RasterValue::U8(v) => Some(v as f64),
-            RasterValue::U16(v) => Some(v as f64),
-            RasterValue::U32(v) => Some(v as f64),
-            RasterValue::U64(v) => Some(v as f64),
-            RasterValue::I8(v) => Some(v as f64),
-            RasterValue::I16(v) => Some(v as f64),
-            RasterValue::I32(v) => Some(v as f64),
-            RasterValue::I64(v) => Some(v as f64),
-            RasterValue::F32(v) => Some(v as f64),
-            RasterValue::F64(v) => Some(v),
-            other => {
-                return Err(DtmError::Decode {
-                    message: format!("unsupported pixel type: {other}"),
-                });
+        let (x0, y0) = (bx * CACHE_PX, by * CACHE_PX);
+        let w = CACHE_PX.min(self.width - x0);
+        let h = CACHE_PX.min(self.height - y0);
+        let mut block = vec![f32::NAN; (CACHE_PX * CACHE_PX) as usize];
+        for (x, y, value) in self.reader.pixels(x0, y0, w, h) {
+            let v = match value {
+                RasterValue::NoData => continue,
+                RasterValue::U8(v) => f32::from(v),
+                RasterValue::U16(v) => f32::from(v),
+                RasterValue::U32(v) => v as f32,
+                RasterValue::U64(v) => v as f32,
+                RasterValue::I8(v) => f32::from(v),
+                RasterValue::I16(v) => f32::from(v),
+                RasterValue::I32(v) => v as f32,
+                RasterValue::I64(v) => v as f32,
+                RasterValue::F32(v) => v,
+                RasterValue::F64(v) => v as f32,
+                other => {
+                    return Err(DtmError::Decode {
+                        message: format!("unsupported pixel type: {other}"),
+                    });
+                }
+            };
+            // The EA no-data marker is -3.4e38; no ground is that low.
+            if v > -1000.0 && v < 10_000.0 {
+                block[((y - y0) * CACHE_PX + (x - x0)) as usize] = v;
             }
-        })
+        }
+        Ok(block)
     }
 
     /// Elevation at a WGS84 point (lat, lon), metres.

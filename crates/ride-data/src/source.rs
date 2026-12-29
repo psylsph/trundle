@@ -98,20 +98,37 @@ pub struct RoadFilter {
 impl RoadFilter {
     /// True if a way with these tags should be kept in the graph.
     pub fn keep(&self, tags: &BTreeMap<String, String>) -> bool {
-        // Private / no-access land is never rideable, whatever the class.
-        match tags.get("access").map(String::as_str) {
-            Some("private") | Some("no") => return false,
-            _ => {}
+        let tag = |key: &str| tags.get(key).map(String::as_str);
+        let bikes_allowed = matches!(tag("bicycle"), Some("yes" | "designated" | "permissive"));
+        if matches!(tag("bicycle"), Some("no" | "dismount" | "private")) {
+            return false;
         }
-        let Some(highway) = tags.get("highway") else {
+        // Private / no-access land is not rideable unless bikes are let in.
+        if matches!(tag("access"), Some("private" | "no")) && !bikes_allowed {
+            return false;
+        }
+        let Some(highway) = tag("highway") else {
             // No highway tag: not a road we ride.
             return false;
         };
-        match highway.as_str() {
-            "motorway" | "motorway_link" => false,
-            "steps" | "footpath" => false,
+        // Driveways and car parks are private ground, and each would pop up
+        // as a junction on the way past.
+        if matches!(
+            tag("service"),
+            Some("driveway" | "parking_aisle" | "drive-through")
+        ) && !bikes_allowed
+        {
+            return false;
+        }
+        match highway {
+            "motorway" | "motorway_link" | "steps" => false,
+            // Not (or not yet) somewhere to ride.
+            "proposed" | "construction" | "abandoned" | "platform" | "corridor" | "elevator"
+            | "raceway" | "bus_guideway" => false,
+            // OSM's footpaths; some are shared-use and say so.
+            "footway" | "footpath" | "path" | "pedestrian" => bikes_allowed,
             "bridleway" => self.include_bridleway,
-            // residential, tertiary, cycleway, track, path-with-bicycle, …
+            // residential, tertiary, cycleway, track, …
             _ => true,
         }
     }
@@ -162,6 +179,19 @@ mod tests {
         assert!(!f.keep(&tags(&[("highway", "motorway_link")])));
         assert!(!f.keep(&tags(&[("highway", "steps")])));
         assert!(!f.keep(&tags(&[("highway", "footpath")])));
+    }
+
+    #[test]
+    fn footpaths_need_explicit_bike_access() {
+        let f = RoadFilter::default();
+        for highway in ["footway", "path", "pedestrian"] {
+            assert!(!f.keep(&tags(&[("highway", highway)])), "{highway}");
+            assert!(f.keep(&tags(&[("highway", highway), ("bicycle", "designated")])));
+        }
+        assert!(!f.keep(&tags(&[("highway", "residential"), ("bicycle", "no")])));
+        assert!(!f.keep(&tags(&[("highway", "construction")])));
+        assert!(!f.keep(&tags(&[("highway", "service"), ("service", "driveway")])));
+        assert!(f.keep(&tags(&[("highway", "service")])));
     }
 
     #[test]

@@ -22,6 +22,8 @@ enum Command {
     Spike(Spike),
     /// Write the hand-built village fixture area pack (§11 Task 4).
     BuildVillage(BuildVillageArgs),
+    /// Download (or read from cache) and build the area round a point.
+    BuildArea(BuildAreaArgs),
     /// Run a scripted ride against an area pack (§11 Task 4).
     Run(RunArgs),
 }
@@ -30,6 +32,20 @@ enum Command {
 struct BuildVillageArgs {
     /// Where to write the bincode area pack.
     #[arg(long, default_value = "fixtures/village/pack.bin")]
+    out: PathBuf,
+}
+
+#[derive(clap::Args)]
+struct BuildAreaArgs {
+    /// Centre as "lat,lon".
+    at: String,
+    #[arg(long, default_value_t = 10.0)]
+    radius_km: f64,
+    /// Download cache.
+    #[arg(long, default_value = "cache/areas")]
+    cache: PathBuf,
+    /// Where to write the built area.
+    #[arg(long, default_value = "cache/area")]
     out: PathBuf,
 }
 
@@ -131,6 +147,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 pack.graph.node_count()
             );
         }
+        Command::BuildArea(args) => build_area(args).await?,
         Command::Run(args) => {
             let text = std::fs::read_to_string(&args.script)?;
             let script: script::Script =
@@ -147,6 +164,47 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
     }
+    Ok(())
+}
+
+async fn build_area(args: BuildAreaArgs) -> Result<(), Box<dyn std::error::Error>> {
+    use ride_data::cache::{AreaCache, CachedSource};
+    use ride_data::loader;
+
+    let (lat, lon) = parse_line(&args.at)?
+        .first()
+        .copied()
+        .ok_or("need a \"lat,lon\"")?;
+    let (e, n) = ride_data::coords::wgs84_to_bng(lat, lon)?;
+    let coverage = loader::Coverage::around(e, n, args.radius_km * 1000.0);
+    let source = CachedSource::new(
+        ride_data::live::LiveSource::new()?,
+        AreaCache::open(&args.cache)?,
+    );
+    let started = std::time::Instant::now();
+    let fetched = loader::fetch(&source, coverage, false, |p| {
+        eprintln!("{} {}/{}", p.stage, p.done + 1, p.total);
+    })
+    .await?;
+    eprintln!("fetched in {:.1} s", started.elapsed().as_secs_f64());
+    let started = std::time::Instant::now();
+    let (pack, coverage) = loader::build(fetched, &Default::default())?;
+    eprintln!("built in {:.1} s", started.elapsed().as_secs_f64());
+    loader::save(&args.out, &pack, &coverage)?;
+    let grades: Vec<f64> = pack
+        .profiles
+        .iter()
+        .flat_map(|p| p.grade_pct.iter().map(|g| g.abs()))
+        .collect();
+    println!(
+        "wrote {} ({} segments, {} nodes, {} blocks; {} of {} points at the 25 % clamp)",
+        args.out.display(),
+        pack.graph.segment_count(),
+        pack.graph.node_count(),
+        coverage.blocks.len(),
+        grades.iter().filter(|g| **g >= 25.0).count(),
+        grades.len(),
+    );
     Ok(())
 }
 

@@ -8,7 +8,7 @@
 //!   catalog.sqlite        DTM catalogue: tile id, bbox, source, date
 //!   t64_100/
 //!     roads.json          cached Overpass ways (unfiltered)
-//!     dtm.tif             raw EA LIDAR GeoTIFF
+//!     dtm_<e>_<n>_<w>.tif raw EA LIDAR GeoTIFF of one box within the tile
 //! ```
 //!
 //! [`CachedSource`] wraps any [`Source`]: it checks the cache first, fetches on
@@ -59,8 +59,9 @@ fn unix_now() -> i64 {
         .unwrap_or(0)
 }
 
-const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS dtm_tiles (
-    tile_id TEXT PRIMARY KEY,
+const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS dtm_blocks (
+    file TEXT PRIMARY KEY,
+    tile_id TEXT NOT NULL,
     min_e REAL NOT NULL,
     min_n REAL NOT NULL,
     max_e REAL NOT NULL,
@@ -136,34 +137,52 @@ impl AreaCache {
 
     // ---- DTM ------------------------------------------------------------------
 
-    /// Cached DTM raster for a tile, or `None` if not cached. The bbox comes
-    /// from the catalogue, falling back to the tile's own box.
-    pub fn cached_dtm(&self, tile: TileId) -> Result<Option<ElevationRaster>, DataError> {
-        let path = self.tile_dir(tile).join("dtm.tif");
-        if !path.exists() {
-            return Ok(None);
-        }
-        let tiff = std::fs::read(&path).map_err(cache_err)?;
-        let bbox = self.catalog_bbox(tile)?.unwrap_or_else(|| tile.bbox());
-        Ok(Some(ElevationRaster { bbox, tiff }))
+    /// The tile a box is filed under, and its file name. Rasters are cached
+    /// per box because the EA server caps one request at 50 MB, less than a
+    /// whole 5 km tile.
+    fn dtm_key(&self, bbox: &Bbox) -> (TileId, String) {
+        let (ce, cn) = bbox.centre();
+        let name = format!(
+            "dtm_{:.0}_{:.0}_{:.0}.tif",
+            bbox.min_e,
+            bbox.min_n,
+            bbox.width()
+        );
+        (TileId::from_bng(ce, cn), name)
     }
 
-    /// Writes a DTM raster for a tile and upserts its catalogue row.
-    pub fn put_dtm(
-        &self,
-        tile: TileId,
-        raster: &ElevationRaster,
-        source: &str,
-    ) -> Result<(), DataError> {
+    /// Where the raster for `bbox` is, if cached.
+    pub fn dtm_path(&self, bbox: &Bbox) -> Option<PathBuf> {
+        let (tile, name) = self.dtm_key(bbox);
+        let path = self.tile_dir(tile).join(name);
+        path.exists().then_some(path)
+    }
+
+    /// Cached DTM raster for a box, or `None` if not cached.
+    pub fn cached_dtm(&self, bbox: &Bbox) -> Result<Option<ElevationRaster>, DataError> {
+        let Some(path) = self.dtm_path(bbox) else {
+            return Ok(None);
+        };
+        let tiff = std::fs::read(&path).map_err(cache_err)?;
+        Ok(Some(ElevationRaster { bbox: *bbox, tiff }))
+    }
+
+    /// Writes a DTM raster and upserts its catalogue row. The file appears
+    /// atomically, so an interrupted download is never mistaken for a tile.
+    pub fn put_dtm(&self, raster: &ElevationRaster, source: &str) -> Result<(), DataError> {
+        let (tile, name) = self.dtm_key(&raster.bbox);
         let dir = self.tile_dir(tile);
         std::fs::create_dir_all(&dir).map_err(cache_err)?;
-        std::fs::write(dir.join("dtm.tif"), &raster.tiff).map_err(cache_err)?;
+        let part = dir.join(format!("{name}.part"));
+        std::fs::write(&part, &raster.tiff).map_err(cache_err)?;
+        std::fs::rename(&part, dir.join(&name)).map_err(cache_err)?;
         let db = self.db()?;
         db.execute(
-            "INSERT OR REPLACE INTO dtm_tiles
-                (tile_id, min_e, min_n, max_e, max_n, source, fetched_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            "INSERT OR REPLACE INTO dtm_blocks
+                (file, tile_id, min_e, min_n, max_e, max_n, source, fetched_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
             params![
+                format!("{tile}/{name}"),
                 tile.to_string(),
                 raster.bbox.min_e,
                 raster.bbox.min_n,
@@ -177,31 +196,13 @@ impl AreaCache {
         Ok(())
     }
 
-    fn catalog_bbox(&self, tile: TileId) -> Result<Option<Bbox>, DataError> {
-        let db = self.db()?;
-        let mut stmt = db
-            .prepare("SELECT min_e, min_n, max_e, max_n FROM dtm_tiles WHERE tile_id = ?1")
-            .map_err(catalogue_err)?;
-        let row = stmt
-            .query_row(params![tile.to_string()], |row| {
-                Ok(Bbox::new(
-                    row.get::<_, f64>(0)?,
-                    row.get::<_, f64>(1)?,
-                    row.get::<_, f64>(2)?,
-                    row.get::<_, f64>(3)?,
-                ))
-            })
-            .ok();
-        Ok(row)
-    }
-
     /// The whole DTM catalogue, ordered by tile id.
     pub fn catalogue(&self) -> Result<Vec<CatalogEntry>, DataError> {
         let db = self.db()?;
         let mut stmt = db
             .prepare(
                 "SELECT tile_id, min_e, min_n, max_e, max_n, source, fetched_at
-                 FROM dtm_tiles ORDER BY tile_id",
+                 FROM dtm_blocks ORDER BY file",
             )
             .map_err(catalogue_err)?;
         let rows = stmt
@@ -236,7 +237,7 @@ impl AreaCache {
         }
         let db = self.db()?;
         db.execute(
-            "DELETE FROM dtm_tiles WHERE tile_id = ?1",
+            "DELETE FROM dtm_blocks WHERE tile_id = ?1",
             params![tile.to_string()],
         )
         .map_err(catalogue_err)?;
@@ -280,7 +281,7 @@ impl<S: Source> CachedSource<S> {
     pub async fn refresh_dtm(&self, tile: TileId) -> Result<ElevationRaster, DataError> {
         let bbox = tile.bbox();
         let raster = self.inner.elevation(&bbox).await?;
-        self.cache.put_dtm(tile, &raster, self.inner.name())?;
+        self.cache.put_dtm(&raster, self.inner.name())?;
         Ok(raster)
     }
 
@@ -332,13 +333,11 @@ impl<S: Source> Source for CachedSource<S> {
     }
 
     async fn elevation(&self, bbox: &Bbox) -> Result<ElevationRaster, DataError> {
-        let (ce, cn) = bbox.centre();
-        let tile = TileId::from_bng(ce, cn);
-        if let Some(raster) = self.cache.cached_dtm(tile)? {
+        if let Some(raster) = self.cache.cached_dtm(bbox)? {
             return Ok(raster);
         }
         let raster = self.inner.elevation(bbox).await?;
-        self.cache.put_dtm(tile, &raster, self.inner.name())?;
+        self.cache.put_dtm(&raster, self.inner.name())?;
         Ok(raster)
     }
 }
@@ -410,10 +409,9 @@ mod tests {
         let cache = AreaCache::open(dir.path()).unwrap();
         let tile = TileId::new(64, 100);
         let bbox = tile.bbox();
-        assert_eq!(cache.cached_dtm(tile).unwrap(), None);
+        assert_eq!(cache.cached_dtm(&tile.bbox()).unwrap(), None);
         cache
             .put_dtm(
-                tile,
                 &ElevationRaster {
                     bbox,
                     tiff: b"fake-tiff-bytes".to_vec(),
@@ -421,7 +419,7 @@ mod tests {
                 "ea-lidar",
             )
             .unwrap();
-        let back = cache.cached_dtm(tile).unwrap().unwrap();
+        let back = cache.cached_dtm(&tile.bbox()).unwrap().unwrap();
         assert_eq!(back.tiff, b"fake-tiff-bytes");
         assert_eq!(back.bbox, bbox);
         // Catalogue row present with source + date.
@@ -431,7 +429,12 @@ mod tests {
         assert_eq!(cat[0].source, "ea-lidar");
         assert_eq!(cat[0].bbox, bbox);
         assert!(cat[0].fetched_at > 0);
-        assert!(dir.path().join("t64_100").join("dtm.tif").exists());
+        assert!(
+            dir.path()
+                .join("t64_100")
+                .join("dtm_320000_500000_5000.tif")
+                .exists()
+        );
     }
 
     #[test]
@@ -442,7 +445,6 @@ mod tests {
         cache.put_roads(tile, &sample_ways()).unwrap();
         cache
             .put_dtm(
-                tile,
                 &ElevationRaster {
                     bbox: tile.bbox(),
                     tiff: b"x".to_vec(),
@@ -452,7 +454,7 @@ mod tests {
             .unwrap();
         cache.remove_tile(tile).unwrap();
         assert_eq!(cache.cached_roads(tile).unwrap(), None);
-        assert_eq!(cache.cached_dtm(tile).unwrap(), None);
+        assert_eq!(cache.cached_dtm(&tile.bbox()).unwrap(), None);
         assert_eq!(cache.catalogue().unwrap(), Vec::new());
         // Removing a tile that was never cached is fine.
         cache.remove_tile(TileId::new(999, 999)).unwrap();

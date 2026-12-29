@@ -27,15 +27,23 @@
 //! - `fixture` — [`fixture::FixtureSource`] for tests (no network)
 //!
 //! Task 7 adds the graph build and the full elevation pipeline on top.
+//!
+//! Task 8 adds what first run needs: `loader` (which blocks to download,
+//! build and save the area, snap home), `geocode` (postcode search) and
+//! `store` (settings in SQLite).
 
 pub mod cache;
 pub mod coords;
 pub mod dtm;
 pub mod ealidar;
 pub mod fixture;
+pub mod geocode;
 pub mod graphbuild;
+pub mod live;
+pub mod loader;
 pub mod overpass;
 pub mod source;
+pub mod store;
 pub mod tiles;
 
 pub use source::{DataError, ElevationRaster, RoadFilter, RoadWay, Source};
