@@ -36,7 +36,7 @@
 
 <section class="off">
   <h1>This Route Needs a Map</h1>
-  <p class="muted">{route.name}</p>
+  <p class="muted">{route.title}</p>
   <p>
     {#if route.preview}
       Only {Math.floor(route.preview.matched_pct)}% of it is on your map, {formatDistance(

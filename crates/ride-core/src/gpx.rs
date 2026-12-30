@@ -38,6 +38,44 @@ pub fn parse(xml: &str) -> Result<Vec<[f64; 2]>, String> {
     Ok(out)
 }
 
+/// What the file calls its route: the first name given to the file, a track or
+/// a route, not to a place along it or its author.
+pub fn name(xml: &str) -> Option<String> {
+    let mut reader = Reader::from_str(xml);
+    let mut within: Vec<Vec<u8>> = Vec::new();
+    loop {
+        match reader.read_event().ok()? {
+            Event::Start(e) => {
+                let named = matches!(
+                    within.last().map(Vec::as_slice),
+                    Some(b"metadata" | b"trk" | b"rte")
+                );
+                if named && e.local_name().as_ref() == b"name" {
+                    let text = reader.read_text(e.name()).ok()?;
+                    let text = text.trim();
+                    let plain = text
+                        .strip_prefix("<![CDATA[")
+                        .and_then(|t| t.strip_suffix("]]>"));
+                    let name = match plain {
+                        Some(plain) => plain.trim().to_string(),
+                        None => quick_xml::escape::unescape(text).ok()?.into_owned(),
+                    };
+                    if !name.is_empty() {
+                        return Some(name);
+                    }
+                } else {
+                    within.push(e.local_name().as_ref().to_vec());
+                }
+            }
+            Event::End(_) => {
+                within.pop();
+            }
+            Event::Eof => return None,
+            _ => {}
+        }
+    }
+}
+
 const SAMPLE_M: f64 = 15.0;
 /// A track this close to a road is on it.
 pub const NEAR_M: f64 = 30.0;
@@ -562,6 +600,17 @@ mod tests {
         }
         g.finish();
         g
+    }
+
+    #[test]
+    fn a_file_says_what_its_route_is_called() {
+        let file = r#"<gpx><metadata><author><name>Someone</name></author></metadata>
+            <wpt lat="1" lon="1"><name>A Pub</name></wpt>
+            <trk><name> Tom &amp; Jerry’s Loop </name><trkseg/></trk></gpx>"#;
+        assert_eq!(name(file).as_deref(), Some("Tom & Jerry’s Loop"));
+        let file = "<gpx><rte><name><![CDATA[Up & Down]]></name></rte></gpx>";
+        assert_eq!(name(file).as_deref(), Some("Up & Down"));
+        assert_eq!(name("<gpx><trk><name></name></trk></gpx>"), None);
     }
 
     #[test]

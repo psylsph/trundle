@@ -45,13 +45,15 @@ window.__TAURI_INTERNALS__ = {
   invoke: async (cmd) => cmd === 'app_info'
     ? { setup: { mass_kg: 95, radius_km: 10, home: { lat: 51, lon: -1, bearing_deg: 0 } },
         draft: null, has_area: true, feel_pct: 50, unfinished: [] }
-    : { list_rides: [ride], ride_detail: ride, list_routes: ['Sunday Loop', 'A Rather Long Name for a Route Through Several Villages'],
+    : { list_rides: [ride], ride_detail: ride, list_routes: ['Sunday Loop', 'A Rather Long Name for a Route Through Several Villages'].map((title, i) => ({
+          name: title, title, distance_m: 42000, saved_unix_ms: 1.79e12, ready: !i,
+          line: ride.line.map(([x, y]) => [x - i / 2, y - i / 5]) })),
         make_routes: [1, 2].map(() => ({ name: '42 km Rolling Loop North West', gpx: '', preview: route })),
         saved_areas: { home: [90.4, 30.6], areas: [
           { id: 'a', kind: 'home', away: [1, 0], bytes: 1.6e9, km2: 400, fetched_at: 1.79e9, on_map: true, routes: [], tiles: [[90, 30], [91, 30], [90, 31]] },
           { id: 'b', kind: 'away', away: [42, 45], bytes: 3e8, km2: 60, fetched_at: 1.79e9, on_map: false, routes: ['A Rather Long Name for a Route Through Several Villages'], tiles: [[97, 36]] },
           { id: 'c', kind: 'roads_only', away: [9, 180], bytes: 3e6, km2: 0, fetched_at: null, on_map: false, routes: [], tiles: [[92, 30]] }] },
-        add_route: { name: 'Loop', preview: route, map: window.offMap ? { total: 9, missing: 8 } : null } }[cmd] ?? null,
+        add_route: { name: 'Loop', title: 'Loop', preview: route, map: window.offMap ? { total: 9, missing: 8 } : null } }[cmd] ?? null,
 };
 """
 
@@ -206,8 +208,12 @@ class Layout(unittest.TestCase):
             self.check_controls(page)
             self.assert_shape(page)
             page.click('Cancel', '.start')
-            page.click('Import or Open a Route', '.routes li')
+            page.click('Import or Open a Route', '.routes .lit, .routes li')
             self.check_controls(page)
+            self.assert_route_map(page)
+            page.click('Rename', '.routes form')
+            self.check_controls(page)
+            page.click('Cancel', '.routes li')
             page.js("(() => { const t = new DataTransfer();"
                     " t.items.add(new File(['<gpx/>'], 'loop.gpx'));"
                     " const i = document.querySelector('input[type=file]'); i.files = t.files;"
@@ -225,6 +231,22 @@ class Layout(unittest.TestCase):
             self.check_controls(page)
 
         self.every_page(check)
+
+    def assert_route_map(self, page):
+        # The map is all in the window, with the routes and some towns on it.
+        page.wait_for("document.querySelector('.map text')")
+        seen = page.js("""(() => {
+          const box = document.querySelector('.map').getBoundingClientRect()
+          const inside = [...document.querySelectorAll('.map .route')].map((r) => {
+            const b = r.getBoundingClientRect()
+            return b.left >= box.left && b.right <= box.right && b.top >= box.top && b.bottom <= box.bottom
+          })
+          return { inside, width: box.width, height: box.height, right: box.right,
+            page: document.documentElement.scrollWidth, window: innerWidth }
+        })()""")
+        self.assertEqual(seen['inside'], [True, True])
+        self.assertGreater(min(seen['width'], seen['height']), 200)
+        self.assertLessEqual(max(seen['right'], seen['page']), seen['window'])
 
     def test_downloaded_maps(self):
         def check(page):

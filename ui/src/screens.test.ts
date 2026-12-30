@@ -26,12 +26,28 @@ vi.mock('./lib/bridge', async (original) => ({
   },
   listRides: async () => [ride],
   rideDetail: async () => detail,
-  listRoutes: async () => [...saved],
+  listRoutes: async () =>
+    saved.map((name) => ({
+      name,
+      title: titles.get(name) ?? name,
+      distance_m: 42_000,
+      saved_unix_ms: 0,
+      line: [[-1.57, 50.82], [-1.6, 50.84]],
+      ready: name !== 'Far',
+    })),
+  renameRoute: async (name: string, title: string) => {
+    titles.set(name, title)
+  },
+  openKomoot: async () => {},
+  stopDownloads: async () => {
+    downloads.length = 0
+  },
+  nextDownload: async () => downloads.shift() ?? null,
   addRoute: async (file: string, gpx: string) => {
     const name = file.replace('.gpx', '')
-    if (name === 'Far') return { name, preview: null, map: { total: 9, missing: 8 }, gpx }
+    if (name === 'Far') return { name, title: name, preview: null, map: { total: 9, missing: 8 }, gpx }
     saved.push(name)
-    return { name, preview, map: name === 'Edge' ? { total: 9, missing: 0 } : null }
+    return { name, title: name, preview, map: name === 'Edge' ? { total: 9, missing: 0 } : null }
   },
   fetchRouteMap: async (route: OpenRoute, onProgress: (p: Progress) => void) => {
     if (fetched.length) {
@@ -42,7 +58,7 @@ vi.mock('./lib/bridge', async (original) => ({
     fetched.push(route.gpx)
     if (fetched.length === 1) throw new Error('no internet')
     saved.push(route.name)
-    return { name: route.name, preview, map: null }
+    return { ...route, preview, map: null }
   },
   makeRoutes: async (wish: RouteWish) => {
     wishes.push(wish)
@@ -54,12 +70,26 @@ vi.mock('./lib/bridge', async (original) => ({
       preview,
     }))
   },
-  openRoute: async (name: string) => ({ name, preview, map: null }),
+  openRoute: async (name: string) => ({
+    name,
+    title: titles.get(name) ?? name,
+    preview,
+    map: null,
+  }),
   deleteRoute: async (name: string) => {
     saved.splice(saved.indexOf(name), 1)
   },
 }))
 
+// jsdom has no layout to watch.
+vi.stubGlobal(
+  'ResizeObserver',
+  class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  },
+)
 const home = vi.hoisted(() => ({ radius: 5 }))
 const turn = vi.hoisted(() => ({ come: () => {} }))
 const fetched = vi.hoisted((): (string | undefined)[] => [])
@@ -96,6 +126,8 @@ const detail = vi.hoisted(() => ({
 }))
 
 const saved = vi.hoisted((): string[] => [])
+const titles = vi.hoisted(() => new Map<string, string>())
+const downloads = vi.hoisted((): { file: string; gpx: string }[] => [])
 /** The route of each ride asked for. */
 const preview = vi.hoisted(() => ({
   distance_m: 12_345,
@@ -324,6 +356,38 @@ describe('routes', () => {
     expect(saved).toEqual([])
   })
 
+  it('can be renamed, found on the map, and picked up from the browser', async () => {
+    saved.push('a_1')
+    try {
+      const screen = await start()
+      await fireEvent.click(screen.getByText('Import or Open a Route'))
+      await fireEvent.click(await screen.findByText('Rename'))
+      await fireEvent.input(screen.getByTestId('route-name'), { target: { value: 'Pub Run' } })
+      await fireEvent.click(screen.getByText('Save'))
+      expect((await screen.findAllByText('Pub Run')).length).toBeGreaterThan(0)
+      await screen.findByText(/42\.00 km, Near Brockenhurst/)
+      await fireEvent.click(screen.getByLabelText('Show Pub Run on the Map'))
+      await fireEvent.click(screen.getByText('Show All Routes'))
+      await fireEvent.click(screen.getByTestId('on-map'))
+      expect(screen.getByText('Show All Routes')).toBeTruthy()
+      expect(labels(screen.container).filter((l) => lowerCased(l).length)).toEqual([])
+
+      await fireEvent.click(screen.getByText('My Komoot Routes'))
+      await screen.findByTestId('looking')
+      downloads.push({ file: 'New.gpx', gpx: '<gpx/>' })
+      await screen.findByText('Ride This Route', {}, { timeout: 4000 })
+      expect(saved).toEqual(['a_1', 'New'])
+      // Still looking when that one has been seen, until told to stop.
+      await fireEvent.click(screen.getByText('Cancel'))
+      await screen.findByTestId('looking')
+      await fireEvent.click(screen.getByText('Stop Looking'))
+      expect(screen.queryByTestId('looking')).toBeNull()
+    } finally {
+      saved.length = 0
+      titles.clear()
+    }
+  })
+
   it('off the map fetch their own, and only then are saved and ridden', async () => {
     const screen = await start()
     await fireEvent.click(screen.getByText('Import or Open a Route'))
@@ -410,7 +474,7 @@ describe('routes', () => {
     expect(saved).toEqual([])
 
     await fireEvent.click(screen.getByText('Save for Later'))
-    await screen.findByText('30 km hilly North 3')
+    await screen.findAllByText('30 km hilly North 3')
     expect(saved).toEqual(['30 km hilly North 3'])
     await fireEvent.click(screen.getByText('Back'))
 

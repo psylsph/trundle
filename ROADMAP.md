@@ -80,17 +80,17 @@ Each feature agreed with the rider before it is built.
     the past-ride ghost ("Race This Ride") machinery; subsumes climb
     detection and personal bests.
 11. **TV display with a phone remote.**
-12. **Planned routes from komoot** — pick a route the rider has planned there
-    without downloading its GPX file first. Asked for on 2026-12-30. To find
-    out first: what komoot lets an app like this one read, and how the rider
-    would sign in. A route anywhere in England then fetches its own map.
 
 Decided out of version 1: ERG mode and structured workouts, multiplayer and
 accounts, free steering, traffic, mobile. Rejected: ESP32 handlebar buttons
-(rider's decision, 2026-12-29).
+(rider's decision, 2026-12-29); reading komoot's
+routes directly (partners only, and its terms allow only its own export).
 
 ## Recently done (29–30 December)
 
+- **My Komoot Routes** opens komoot in the browser, and a GPX file downloaded
+  there is picked up by itself. Saved routes have readable names, can be
+  renamed, and are shown on a map of where they are
 - A route's own path keeps to the file's line until it meets a road, and a
   building that a road runs right through is not drawn: no more riding through
   houses. A second map job waits its turn, and buildings load in the background

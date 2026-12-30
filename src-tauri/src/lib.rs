@@ -8,7 +8,7 @@
 mod migrate;
 mod routes;
 
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -89,6 +89,8 @@ const MIN_RIDE_M: f64 = 1.0;
 /// Left off each end of an export on request, to hide home (build plan §10).
 const TRIM_M: f64 = 200.0;
 const STRAVA_UPLOAD: &str = "https://www.strava.com/upload/select";
+/// The planned routes of whoever is signed in to komoot in the browser.
+const KOMOOT_ROUTES: &str = "https://www.komoot.com/user/me/routes";
 
 /// One frame pushed to the UI at 20 Hz.
 #[derive(Clone, Serialize)]
@@ -612,6 +614,7 @@ async fn saved_areas(state: State<'_, AppState>) -> Result<SavedAreas, String> {
     let (kept, home) = areas_kept(&state)?;
     let on_map = loader::coverage(&state.area_dir()).ok();
     let strips = state.route_maps();
+    let dir = state.routes_dir();
     let areas = kept
         .iter()
         .map(|a| {
@@ -632,7 +635,7 @@ async fn saved_areas(state: State<'_, AppState>) -> Result<SavedAreas, String> {
                 routes: strips
                     .iter()
                     .filter(|(_, map)| map.without(&a.tiles).is_some())
-                    .map(|(name, _)| name.clone())
+                    .map(|(name, _)| routes::title(&dir, name, None))
                     .collect(),
                 tiles: a.tiles.iter().map(|t| [t.tx, t.ty]).collect(),
             }
@@ -750,6 +753,8 @@ pub struct AppState {
     geocoder: Arc<Geocoder>,
     data_dir: PathBuf,
     export_dir: PathBuf,
+    /// Looking out for routes downloaded in the browser.
+    downloads: Arc<Mutex<Option<routes::Downloads>>>,
     last_export: Arc<Mutex<Option<PathBuf>>>,
 }
 
@@ -769,6 +774,7 @@ impl AppState {
             geocoder: Arc::default(),
             data_dir,
             export_dir,
+            downloads: Arc::default(),
             last_export: Arc::default(),
         })
     }
@@ -1209,7 +1215,7 @@ fn app_info(state: State<'_, AppState>) -> Result<AppInfo, String> {
             .map_err(|e| e.to_string())?
             .and_then(|v| v.parse().ok())
             .unwrap_or(RideConfig::default().feel.slider_pct),
-        unfinished: rides::unfinished(&state.rides_dir()),
+        unfinished: titled(&state, rides::unfinished(&state.rides_dir())),
     })
 }
 
@@ -1222,7 +1228,20 @@ fn save_unfinished(file: String, state: State<'_, AppState>) -> Result<Summary, 
 /// Past rides, newest first.
 #[tauri::command]
 fn list_rides(state: State<'_, AppState>) -> Vec<Summary> {
-    rides::finished(&state.rides_dir())
+    titled(&state, rides::finished(&state.rides_dir()))
+}
+
+/// Rides with their routes as the screens call them, not as their files are.
+fn titled(state: &AppState, mut rides: Vec<Summary>) -> Vec<Summary> {
+    let dir = state.routes_dir();
+    let mut known = BTreeMap::new();
+    for name in rides.iter_mut().filter_map(|r| r.route.as_mut()) {
+        let title = known
+            .entry(name.clone())
+            .or_insert_with(|| routes::title(&dir, name, None));
+        name.clone_from(title);
+    }
+    rides
 }
 
 /// Less of a route than this on the map, percent, and it is offered its own.
@@ -1233,6 +1252,7 @@ const MOSTLY_ON_PCT: f64 = 98.0;
 fn look_at(
     state: &AppState,
     name: String,
+    title: String,
     track: &[[f64; 2]],
 ) -> Result<routes::OpenRoute, String> {
     let own = state.route_map_dir(&name);
@@ -1247,6 +1267,7 @@ fn look_at(
         let preview = Some(fitted?);
         return Ok(routes::OpenRoute {
             name,
+            title,
             preview,
             map: None,
         });
@@ -1255,6 +1276,7 @@ fn look_at(
     let cache = AreaCache::open(state.data_dir.join("areas")).map_err(|e| e.to_string())?;
     Ok(routes::OpenRoute {
         name,
+        title,
         preview: fitted.ok(),
         map: Some(blocks_of(&coverage, &cache)),
     })
@@ -1291,9 +1313,12 @@ async fn fetch_route_map(
     };
     loader::save(&routes::map_dir(&dir, &name), &pack, &coverage).map_err(|e| e.to_string())?;
     let state = state.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || look_at(&state, name, &track))
-        .await
-        .map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || {
+        let title = routes::title(&dir, &name, None);
+        look_at(&state, name, title, &track)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// Take in a GPX file: fit it to the map, and keep it for later if any of it
@@ -1306,7 +1331,8 @@ fn add_route(
 ) -> Result<routes::OpenRoute, String> {
     let dir = state.routes_dir();
     let name = routes::name_for(&dir, &file, &gpx);
-    let route = look_at(&state, name, &routes::track(&gpx)?)?;
+    let title = routes::title(&dir, &name, Some(&gpx));
+    let route = look_at(&state, name, title, &routes::track(&gpx)?)?;
     if route.preview.is_some() {
         routes::save(&dir, &file, &gpx).map_err(|e| format!("the route was not saved: {e}"))?;
     }
@@ -1346,26 +1372,64 @@ async fn make_routes(
 }
 
 /// Saved routes, newest first.
+#[tauri::command(async)]
+fn list_routes(state: State<'_, AppState>) -> Vec<routes::RouteCard> {
+    let home = loader::coverage(&state.area_dir()).ok();
+    routes::cards(&state.routes_dir(), |name, line| {
+        let on_home = |c: &Coverage| line.iter().all(|&[e, n]| c.contains(e, n));
+        state.route_map_dir(name).is_some() || home.as_ref().is_some_and(on_home)
+    })
+}
+
 #[tauri::command]
-fn list_routes(state: State<'_, AppState>) -> Vec<String> {
-    routes::saved(&state.routes_dir())
+fn rename_route(name: String, title: String, state: State<'_, AppState>) -> Result<(), String> {
+    routes::rename(&state.routes_dir(), &name, &title)
+}
+
+/// Open the rider's komoot routes in the browser, and from now on look out for
+/// GPX files downloaded there. komoot lets no app like this one read them.
+#[tauri::command]
+fn open_komoot(state: State<'_, AppState>) -> Result<(), String> {
+    let dir = dirs::download_dir().ok_or("your Downloads folder was not found")?;
+    *state.downloads.lock().unwrap() = Some(routes::Downloads::watch(dir));
+    tauri_plugin_opener::open_url(KOMOOT_ROUTES, None::<&str>).map_err(|e| e.to_string())
+}
+
+/// The next GPX file downloaded since komoot was opened, with Trundle brought
+/// to the front to show it.
+#[tauri::command(async)]
+fn next_download(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+) -> Option<routes::Downloaded> {
+    let found = state.downloads.lock().unwrap().as_mut()?.next()?;
+    let _ = window.unminimize();
+    let _ = window.set_focus();
+    Some(found)
+}
+
+/// Look in the Downloads folder no more.
+#[tauri::command]
+fn stop_downloads(state: State<'_, AppState>) {
+    *state.downloads.lock().unwrap() = None;
 }
 
 #[tauri::command(async)]
 fn open_route(name: String, state: State<'_, AppState>) -> Result<routes::OpenRoute, String> {
-    let track = routes::read(&state.routes_dir(), &name)?;
-    look_at(&state, name, &track)
+    let dir = state.routes_dir();
+    let track = routes::read(&dir, &name)?;
+    let title = routes::title(&dir, &name, None);
+    look_at(&state, name, title, &track)
 }
 
 /// Delete a route, and the map made for it. What that was made from stays
 /// among the downloads.
 #[tauri::command]
 fn delete_route(name: String, state: State<'_, AppState>) -> Result<(), String> {
-    let path = routes::find(&state.routes_dir(), &name)?;
     if let Some(map) = state.route_map_dir(&name) {
         std::fs::remove_dir_all(map).map_err(|e| e.to_string())?;
     }
-    std::fs::remove_file(path).map_err(|e| e.to_string())
+    routes::delete(&state.routes_dir(), &name)
 }
 
 /// One past ride, for its summary screen.
@@ -2443,6 +2507,10 @@ pub fn run() {
             add_route,
             make_routes,
             list_routes,
+            rename_route,
+            open_komoot,
+            next_download,
+            stop_downloads,
             open_route,
             delete_route,
             fetch_route_map,
@@ -2566,9 +2634,9 @@ mod tests {
         let home = Coverage::along(&near, 5000.0);
         loader::save(&state.area_dir(), &area, &home).unwrap();
 
-        let on = look_at(&state, "Near".into(), &near).unwrap();
+        let on = look_at(&state, "Near".into(), "Near".into(), &near).unwrap();
         assert!(on.preview.is_some() && on.map.is_none());
-        let off = look_at(&state, "Far".into(), &far).unwrap();
+        let off = look_at(&state, "Far".into(), "Far".into(), &far).unwrap();
         let needs = off.map.unwrap();
         assert!(off.preview.is_none() && needs.total > 0 && needs.missing == needs.total);
 
@@ -2584,7 +2652,7 @@ mod tests {
         assert_eq!(state.map_dir_for(None, None), state.area_dir());
         assert_eq!(state.route_maps(), [(name.clone(), strip)]);
         assert_eq!(routes::saved(&routes_dir), std::slice::from_ref(&name));
-        let opened = look_at(&state, name.clone(), &near).unwrap();
+        let opened = look_at(&state, name.clone(), "Far".into(), &near).unwrap();
         assert!(opened.preview.is_some() && opened.map.is_none());
 
         // A race goes where the earlier ride went.

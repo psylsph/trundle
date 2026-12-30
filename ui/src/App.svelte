@@ -9,6 +9,7 @@
     listRoutes,
     openRoute,
     makeRoutes,
+    stopDownloads,
     rideMap,
     saveUnfinished,
   } from './lib/bridge'
@@ -34,6 +35,7 @@
     OpenRoute,
     RideMap,
     RideSummary,
+    RouteCard,
     RouteWish,
     TrainerInfo,
   } from './lib/types'
@@ -47,6 +49,8 @@
   /** The ride whose summary is open. */
   let viewing = $state<string | null>(null)
   let showRoutes = $state(false)
+  /** Looking out for routes downloaded in the browser. */
+  let looking = $state(false)
   /** The route open for a look before riding. */
   let route = $state.raw<OpenRoute | null>(null)
   let wish = $state.raw<RouteWish>({
@@ -73,13 +77,13 @@
   let err = $state<string | null>(null)
   let saved = $state<RideSummary | null>(null)
   /** Saved routes, newest first. */
-  let routes = $state<string[]>([])
+  let routes = $state.raw<RouteCard[]>([])
   /** The route last chosen for test mode: '' for none, null if never chosen. */
   let testRoute = $state(localStorage.getItem('testRoute'))
   /** What the ride button follows. Test mode rides a saved route if there is one. */
   const practice = $derived.by(() => {
     if (real || testRoute === '') return ''
-    return testRoute && routes.includes(testRoute) ? testRoute : (routes[0] ?? '')
+    return routes.find((r) => r.name === testRoute)?.name ?? routes[0]?.name ?? ''
   })
   const unfinished = $derived(app?.unfinished[0] ?? null)
 
@@ -228,6 +232,8 @@
 
   async function closeRoutes() {
     showRoutes = false
+    looking = false
+    stopDownloads().catch(() => {})
     try {
       routes = await listRoutes()
     } catch (e) {
@@ -297,7 +303,7 @@
   {:else if route?.preview}
     {#if err}<p class="err" data-testid="connect-error">{err}</p>{/if}
     <RoutePreview
-      name={route.name}
+      name={route.title}
       route={route.preview}
       {busy}
       onRide={(fromHome) => ride({ route: route?.name, fromHome })}
@@ -322,6 +328,8 @@
     />
   {:else if showRoutes}
     <Routes
+      home={app?.setup?.home ?? null}
+      bind:looking
       onClose={closeRoutes}
       onOpen={(r) => (route = r)}
     />
@@ -475,8 +483,8 @@
             disabled={busy}
             data-testid="test-route"
           >
-            {#each routes as name (name)}
-              <option value={name}>{name}</option>
+            {#each routes as { name, title } (name)}
+              <option value={name}>{title}</option>
             {/each}
             <option value="">None, Start from Home</option>
           </select>

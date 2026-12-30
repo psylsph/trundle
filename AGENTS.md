@@ -118,6 +118,12 @@ only.
 - A route off the map gets a map of its own (`routes/<name>.map/`, blocks within 1 km of
   the line), never joined to home's `area/`. During a ride use `AppState::map_dir`, not
   `area_dir`, which is always home's.
+- A route is known by its file's name (`name`: rides, maps and settings refer to it) and
+  shown by its `title` (`routes::title`: the rider's own in `routes/titles.json`, else the
+  one in the GPX, tidied). Never rename the file.
+- komoot's API is for partners only and its terms allow only its own export: never sign in
+  to it or read it from the app. `routes::Downloads` waits for the browser's GPX file.
+- `ui/src/lib/britain.json` (coast, roads, towns) is made by `scripts/britain.py`.
 - Settings the screens remember go through `keep()` (`ui/src/lib/choices.ts`), not
   `localStorage` alone: dev, installed and release copies each have their own web storage.
 - Pavements (`pavements`): OSM `sidewalk` tags, else street lights and houses near the

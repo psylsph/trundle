@@ -68,6 +68,8 @@ cargo tauri build             # or: ./scripts/install-desktop.sh on Linux, scrip
 - Map data comes from OpenStreetMap (via Overpass) and Environment Agency
   LIDAR, with Ordnance Survey's OpenMap Local for buildings OpenStreetMap
   lacks, cached locally; rides then work fully offline.
+- The map of saved routes: coast and main roads from Natural Earth (public
+  domain), place names from GeoNames (CC BY 4.0).
 - Tarmac pictures: Asphalt 02 from Poly Haven (CC0).
 - Map data © OpenStreetMap contributors. © Environment Agency copyright and/or
   database right 2022. Contains OS data © Crown copyright and database right 2026.

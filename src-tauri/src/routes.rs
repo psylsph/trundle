@@ -1,6 +1,7 @@
 //! What the screens need to draw a route: a GPX file about to be ridden, or a
 //! ride just finished. Lines are `[lon, lat]`; profiles `[distance, height]`.
 
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -69,6 +70,8 @@ pub struct Blocks {
 #[derive(Debug, Serialize)]
 pub struct OpenRoute {
     pub name: String,
+    /// What the screens call it.
+    pub title: String,
     /// `None` when none of it is on the map.
     pub preview: Option<RoutePreview>,
     /// What a map of its own would take, when a good part of it is off the
@@ -82,6 +85,203 @@ pub struct MadeRoute {
     pub name: String,
     pub gpx: String,
     pub preview: RoutePreview,
+}
+
+/// One saved route, to pick from a list or a map.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct RouteCard {
+    pub name: String,
+    pub title: String,
+    pub distance_m: f64,
+    pub saved_unix_ms: u64,
+    /// `[lon, lat]`, drawn small: only its shape.
+    pub line: Vec<[f64; 2]>,
+    /// Whether it can be ridden with no more to download.
+    pub ready: bool,
+}
+
+/// Most points in a line drawn small.
+const CARD_POINTS: usize = 240;
+/// The rider's own names for routes, by file name.
+const TITLES: &str = "titles.json";
+const LONGEST_TITLE: usize = 80;
+
+fn titles(dir: &Path) -> BTreeMap<String, String> {
+    std::fs::read_to_string(dir.join(TITLES))
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default()
+}
+
+/// Call a saved route something else; nothing goes back to its file's name.
+/// The file stays as it is: past rides and its map know it by that.
+pub fn rename(dir: &Path, name: &str, title: &str) -> Result<(), String> {
+    find(dir, name)?;
+    retitle(dir, name, title).map_err(|e| format!("the name was not saved: {e}"))
+}
+
+fn retitle(dir: &Path, name: &str, title: &str) -> std::io::Result<()> {
+    let mut all = titles(dir);
+    let title: String = title
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(LONGEST_TITLE)
+        .collect();
+    let same = if title.is_empty() {
+        all.remove(name).is_none()
+    } else {
+        all.insert(name.to_string(), title.clone()) == Some(title)
+    };
+    if same {
+        return Ok(());
+    }
+    let part = dir.join("titles.part");
+    std::fs::write(&part, serde_json::to_vec_pretty(&all)?)?;
+    std::fs::rename(part, dir.join(TITLES))
+}
+
+/// Delete a route and its name; its map is the caller's.
+pub fn delete(dir: &Path, name: &str) -> Result<(), String> {
+    std::fs::remove_file(find(dir, name)?).map_err(|e| e.to_string())?;
+    // A name left behind would go to the next route of this file name.
+    retitle(dir, name, "").map_err(|e| e.to_string())
+}
+
+/// A name without what a website adds to the files it hands out, such as
+/// `2026-12-30_3442441161_GPX Download_ Brockenhurst loop - komoot`.
+fn tidy(name: &str) -> String {
+    let mut parts = name.splitn(3, '_');
+    let digits = |s: Option<&str>| {
+        s.is_some_and(|s| !s.is_empty() && s.chars().all(|c| c.is_ascii_digit() || c == '-'))
+    };
+    let mut rest = name;
+    if digits(parts.next())
+        && digits(parts.next())
+        && let Some(last) = parts.next()
+    {
+        rest = last;
+    }
+    for start in ["GPX Download:", "GPX Download_"] {
+        rest = rest.strip_prefix(start).unwrap_or(rest).trim();
+    }
+    rest = rest.strip_suffix("- komoot").unwrap_or(rest).trim();
+    let words = if rest.contains(' ') {
+        rest.to_string()
+    } else {
+        rest.replace('_', " ")
+    };
+    let words = words.trim();
+    if words.is_empty() { name } else { words }.to_string()
+}
+
+/// What to call a route: the rider's name for it, else the one in its file,
+/// else what is worth reading of the file's own.
+pub fn title(dir: &Path, name: &str, xml: Option<&str>) -> String {
+    if let Some(title) = titles(dir).remove(name) {
+        return title;
+    }
+    let read = || std::fs::read_to_string(find(dir, name).ok()?).ok();
+    let inside = match xml {
+        Some(xml) => gpx::name(xml),
+        None => read().and_then(|xml| gpx::name(&xml)),
+    };
+    match inside.map(|t| tidy(&t)) {
+        // Made up again alike: the file's name has the number.
+        Some(t) if name.starts_with(&t) => tidy(name),
+        Some(t) => t,
+        None => tidy(name),
+    }
+}
+
+/// The saved routes, newest first. `ready` says if a route, by name and line
+/// in BNG metres, has its map.
+pub fn cards(dir: &Path, ready: impl Fn(&str, &[[f64; 2]]) -> bool) -> Vec<RouteCard> {
+    let card = |name: String| {
+        let path = path_of(dir, &name);
+        let xml = std::fs::read_to_string(&path).unwrap_or_default();
+        let saved = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
+        // One that cannot be read is still listed, to be deleted.
+        let points = track(&xml).unwrap_or_default();
+        let every = points.len().div_ceil(CARD_POINTS).max(1);
+        let mut few: Vec<_> = points.iter().copied().step_by(every).collect();
+        few.extend(points.last());
+        RouteCard {
+            title: title(dir, &name, Some(&xml)),
+            distance_m: points
+                .windows(2)
+                .map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]))
+                .sum(),
+            saved_unix_ms: saved
+                .and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok())
+                .map_or(0, |d| d.as_millis() as u64),
+            ready: !few.is_empty() && ready(&name, &few),
+            line: few.into_iter().filter_map(lonlat).collect(),
+            name,
+        }
+    };
+    saved(dir).into_iter().map(card).collect()
+}
+
+/// A GPX file that has just been downloaded.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Downloaded {
+    pub file: String,
+    pub gpx: String,
+}
+
+/// Bigger than any route.
+const LARGEST_GPX: u64 = 50_000_000;
+
+/// Watches a folder for GPX files that were not in it before.
+#[derive(Debug)]
+pub struct Downloads {
+    dir: PathBuf,
+    seen: HashSet<(PathBuf, SystemTime)>,
+}
+
+impl Downloads {
+    pub fn watch(dir: PathBuf) -> Self {
+        let seen = Self::files(&dir).into_iter().collect();
+        Self { dir, seen }
+    }
+
+    fn files(dir: &Path) -> Vec<(PathBuf, SystemTime)> {
+        std::fs::read_dir(dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|e| {
+                let path = e.path();
+                path.extension()
+                    .is_some_and(|x| x.eq_ignore_ascii_case("gpx"))
+            })
+            .filter_map(|e| {
+                let about = e.metadata().ok()?;
+                let fits = about.is_file() && about.len() <= LARGEST_GPX;
+                Some((e.path(), about.modified().ok()?)).filter(|_| fits)
+            })
+            .collect()
+    }
+
+    /// The oldest new file, once it is all there. Each is told of once.
+    pub fn next(&mut self) -> Option<Downloaded> {
+        let mut new = Self::files(&self.dir);
+        new.retain(|f| !self.seen.contains(f));
+        new.sort_by_key(|f| f.1);
+        new.into_iter().find_map(|found| {
+            let gpx = std::fs::read_to_string(&found.0).ok()?;
+            // Still being written.
+            if !gpx.trim_end().ends_with("</gpx>") {
+                return None;
+            }
+            let file = found.0.file_name()?.to_string_lossy().into_owned();
+            self.seen.insert(found);
+            Some(Downloaded { file, gpx })
+        })
+    }
 }
 
 fn path_of(dir: &Path, name: &str) -> PathBuf {
@@ -379,6 +579,75 @@ mod tests {
             problem.contains("outside Britain, to 47.40, 8.80"),
             "{problem}"
         );
+    }
+
+    #[test]
+    fn routes_are_called_what_people_would_call_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let dir = dir.path();
+        let file = |name: &str| format!("<gpx><trk><name>{name}</name></trk></gpx>");
+        let long = "2026-12-30_3442441161_GPX Download_ Brockenhurst loop - komoot";
+        let name = save(dir, long, &file("GPX Download: Brockenhurst loop")).unwrap();
+        assert_eq!(title(dir, &name, None), "Brockenhurst loop");
+        // With no name inside, from the file's.
+        assert_eq!(title(dir, long, Some("<gpx/>")), "Brockenhurst loop");
+        assert_eq!(title(dir, "ROUVY_Fell", Some("<gpx/>")), "ROUVY Fell");
+        assert_eq!(title(dir, "2026-12-30_12", Some("<gpx/>")), "2026-12-30 12");
+        // Two alike keep the number that tells them apart.
+        let alike = Some(file("20 km Loop"));
+        assert_eq!(title(dir, "20 km Loop 2", alike.as_deref()), "20 km Loop 2");
+
+        // The rider's own name wins, and goes with the route.
+        rename(dir, &name, "  Pub \n Run ").unwrap();
+        assert_eq!(title(dir, &name, None), "Pub Run");
+        rename(dir, &name, " ").unwrap();
+        assert_eq!(title(dir, &name, None), "Brockenhurst loop");
+        rename(dir, &name, "Pub Run").unwrap();
+        delete(dir, &name).unwrap();
+        assert!(saved(dir).is_empty() && titles(dir).is_empty());
+        assert!(rename(dir, &name, "Gone").is_err());
+    }
+
+    #[test]
+    fn saved_routes_are_drawn_small_and_a_broken_one_can_still_be_deleted() {
+        let dir = tempfile::tempdir().unwrap();
+        let points: String = (0..=1000)
+            .map(|i| {
+                format!(
+                    r#"<trkpt lat="{}" lon="-1.0"/>"#,
+                    51.0 + f64::from(i) * 1e-4
+                )
+            })
+            .collect();
+        save(dir.path(), "North.gpx", &format!("<gpx>{points}</gpx>")).unwrap();
+        save(dir.path(), "Broken.gpx", "oops").unwrap();
+        let cards = cards(dir.path(), |name, line| name == "North" && line.len() > 100);
+        let get = |name: &str| cards.iter().find(|c| c.name == name).unwrap();
+        let north = get("North");
+        assert!(
+            (north.distance_m - 11_120.0).abs() < 30.0,
+            "{}",
+            north.distance_m
+        );
+        assert!(north.ready && north.line.len() <= CARD_POINTS + 1);
+        assert!((north.line.last().unwrap()[1] - 51.1).abs() < 1e-4);
+        assert!(!get("Broken").ready && get("Broken").line.is_empty());
+    }
+
+    #[test]
+    fn only_new_and_whole_downloads_are_picked_up_and_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let put = |name: &str, text: &str| std::fs::write(dir.path().join(name), text).unwrap();
+        put("old.gpx", "<gpx></gpx>");
+        let mut downloads = Downloads::watch(dir.path().into());
+        assert_eq!(downloads.next(), None);
+        put("photo.jpg", "x");
+        put("new.gpx", "<gpx><trk>");
+        assert_eq!(downloads.next(), None);
+        put("new.gpx", "<gpx></gpx>\n");
+        assert_eq!(downloads.next().unwrap().file, "new.gpx");
+        assert_eq!(downloads.next(), None);
+        assert_eq!(Downloads::watch(dir.path().join("none")).next(), None);
     }
 
     #[test]

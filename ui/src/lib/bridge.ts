@@ -17,6 +17,7 @@ import type {
   RideMap,
   RideSummary,
   OpenRoute,
+  RouteCard,
   RoutePreview,
   SkipTo,
   RouteWish,
@@ -168,9 +169,28 @@ export async function sceneHills(e: number, n: number): Promise<ArrayBuffer> {
   return invoke('scene_hills', { e, n })
 }
 
-/** Names of the saved routes, newest first. */
-export async function listRoutes(): Promise<string[]> {
+/** The saved routes, newest first. */
+export async function listRoutes(): Promise<RouteCard[]> {
   return invoke('list_routes')
+}
+
+/** Call a route something else; nothing goes back to its file's name. */
+export async function renameRoute(name: string, title: string): Promise<void> {
+  await invoke('rename_route', { name, title })
+}
+
+/** Open komoot in the browser, and look out for GPX files downloaded there. */
+export async function openKomoot(): Promise<void> {
+  await invoke('open_komoot')
+}
+
+/** The next GPX file downloaded since then, if there is one. */
+export async function nextDownload(): Promise<{ file: string; gpx: string } | null> {
+  return invoke('next_download')
+}
+
+export async function stopDownloads(): Promise<void> {
+  await invoke('stop_downloads')
 }
 
 export async function openRoute(name: string): Promise<OpenRoute> {

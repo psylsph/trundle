@@ -269,9 +269,24 @@ export interface RideMap {
   route: RoutePreview | null
 }
 
+/** A saved route, to pick from a list or a map. */
+export interface RouteCard {
+  name: string
+  title: string
+  distance_m: number
+  saved_unix_ms: number
+  /** `[lon, lat]`, few points; none if the file cannot be read. */
+  line: [number, number][]
+  /** Whether it can be ridden with no more to download. */
+  ready: boolean
+}
+
 /** A saved route, ready to look at and ride. */
 export interface OpenRoute {
+  /** Its file's: what it is known by. */
   name: string
+  /** What the screens call it. */
+  title: string
   /** Null when none of it is on the map. */
   preview: RoutePreview | null
   /** What a map of its own would take, in blocks, when it needs one. */
