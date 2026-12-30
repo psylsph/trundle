@@ -18,6 +18,7 @@ import type {
   RideMap,
   RideSummary,
   Stretch,
+  StretchMark,
   OpenRoute,
   RouteCard,
   RoutePreview,
@@ -140,6 +141,11 @@ export async function rideDetail(file: string): Promise<RideDetail> {
 /** Climbs and sprints ridden. Pretend rides are kept apart. */
 export async function listStretches(simulated: boolean, demo: boolean): Promise<Stretch[]> {
   return invoke('list_stretches', { simulated, demo })
+}
+
+/** Those there are to race on the ride under way. */
+export async function rideStretches(): Promise<StretchMark[]> {
+  return invoke('ride_stretches')
 }
 
 /** Fit a GPX file to the saved map, and keep it for later if it is on it. */

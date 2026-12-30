@@ -48,99 +48,57 @@ export function leftOf(who: Companion, i: number, offRoad = false): number {
   return lerp(PASS_LEFT_M, LEFT_M[i % LEFT_M.length], t)
 }
 
-export class Line {
-  /** Where the rider has just been, oldest first. */
-  private behind: Point[] = []
-  private last: Frame | null = null
-  /** That and the road ahead, and metres from the rider to each point. */
-  private way: Point[] = []
-  private far: number[] = []
-  private now = { e: 0, n: 0, heading: 0 }
-  private seen: Seen[] = []
-
-  /** Where the rider is on that line, and the way to look. */
-  at(frame: Frame): { e: number; n: number; heading: number } {
-    this.take(frame)
-    return this.now
-  }
-
-  /** Everyone else in sight. */
-  company(frame: Frame): Seen[] {
-    this.take(frame)
-    return this.seen
-  }
-
-  private take(frame: Frame) {
-    if (frame === this.last) return
-    this.last = frame
-    const { position, heading, speed, surface } = frame.snap
-    const offRoad = surface !== 'paved'
-    const road = frame.road.length ? frame.road : [[...position, 0]]
-    this.remember(road[0], direction(road, 0))
-    this.way = [...this.behind, ...road]
+/** A road as a bike takes it, from a line of points along its middle. */
+export class Path {
+  /** Metres to each point; at the rider it is 0. */
+  readonly far: number[]
+  /** `at`: which of the points the rider is at. `heading`: the way to go on
+   * where the points do not say. */
+  constructor(
+    readonly pts: Point[],
+    at: number,
+    private heading: number,
+  ) {
     const far = [0]
-    for (let i = 1; i < this.way.length; i++)
-      far.push(far[i - 1] + apart(this.way[i - 1], this.way[i]))
-    const here = far[this.behind.length]
-    this.far = far.map((f) => f - here)
-    this.now = this.pose(0, aim(speed), heading)
-    const end = this.far[this.far.length - 1]
-    this.seen = frame.company.flatMap((who, i) => {
-      const d = who.ahead_m
-      if (d < BEHIND_M || d > end + 1) return []
-      const as = { name: who.name, colour: jersey(who), ghost: who.ghost }
-      return { ...as, ...this.wheels(d, leftOf(who, i, offRoad), heading) }
-    })
+    for (let i = 1; i < pts.length; i++) far.push(far[i - 1] + apart(pts[i - 1], pts[i]))
+    this.far = far.map((f) => f - far[at])
   }
 
-  /** The rider, `left` metres out from the middle, for others to see. */
-  rider(frame: Frame, left: number): Seen {
-    this.take(frame)
-    const cadence = frame.tel.cadence_rpm
-    return { ...YOU, ghost: false, cadence, ...this.wheels(0, left, frame.snap.heading) }
+  get start() {
+    return this.far[0]
   }
-
-  /** From `back` metres behind the bike to the bike, as it will be in `lead`
-   * metres: which way that runs, and the road's height `back` behind it now
-   * and `ahead` in front. */
-  trail(back: number, lead: number, ahead: number) {
-    const { heading } = this.last!.snap
-    const [from, to] = [this.smooth(lead - back, heading), this.smooth(lead, heading)]
-    return {
-      heading: Math.atan2(to[1] - from[1], to[0] - from[0]),
-      back: this.point(-back, heading)[2],
-      ahead: this.point(ahead, heading)[2],
-    }
+  get end() {
+    return this.far[this.far.length - 1]
   }
 
   /** A bike on the road `d` metres ahead and `left` of its middle. */
-  private wheels(d: number, left: number, heading: number) {
-    const { e, n, heading: way } = this.pose(d, 3, heading)
+  wheels(d: number, left: number) {
+    const { e, n, heading: way } = this.pose(d, 3)
     return {
       e: e - Math.sin(way) * left,
       n: n + Math.cos(way) * left,
-      up: this.point(d, heading)[2] + SURFACE_M,
+      up: this.point(d)[2] + SURFACE_M,
       heading: way,
-      pitch: Math.atan((this.point(d + 2, heading)[2] - this.point(d - 2, heading)[2]) / 4),
+      pitch: Math.atan((this.point(d + 2)[2] - this.point(d - 2)[2]) / 4),
     }
   }
 
   /** The place `d` metres ahead, facing one `reach` beyond it. */
-  private pose(d: number, reach: number, heading: number) {
-    const [from, to] = [this.smooth(d, heading), this.smooth(d + reach, heading)]
+  pose(d: number, reach: number) {
+    const [from, to] = [this.smooth(d), this.smooth(d + reach)]
     // Turning round in the road, the two are nearly the same place.
     const round = apart(from, to) < reach * 0.4
     return {
       e: from[0],
       n: from[1],
-      heading: round ? heading : Math.atan2(to[1] - from[1], to[0] - from[0]),
+      heading: round ? this.heading : Math.atan2(to[1] - from[1], to[0] - from[0]),
     }
   }
 
-  private smooth(d: number, heading: number): Point {
+  smooth(d: number): Point {
     let [e, n, total] = [0, 0, 0]
     for (let k = 1 - REACH; k < REACH; k++) {
-      const [w, p] = [REACH - Math.abs(k), this.point(d + k, heading)]
+      const [w, p] = [REACH - Math.abs(k), this.point(d + k)]
       e += p[0] * w
       n += p[1] * w
       total += w
@@ -148,18 +106,74 @@ export class Line {
     return [e / total, n / total]
   }
 
-  private point(d: number, heading: number): Point {
-    const { way, far } = this
+  point(d: number): Point {
+    const { pts, far, heading } = this
     const end = far.length - 1
     // Straight on from either end, for want of anything better.
     if (d <= far[0] || d >= far[end]) {
       const [i, over] = d <= far[0] ? [0, d - far[0]] : [end, d - far[end]]
-      const [x, y] = direction(way, i ? end - 1 : 0) ?? [Math.cos(heading), Math.sin(heading)]
-      return [way[i][0] + x * over, way[i][1] + y * over, way[i][2]]
+      const [x, y] = direction(pts, i ? end - 1 : 0) ?? [Math.cos(heading), Math.sin(heading)]
+      return [pts[i][0] + x * over, pts[i][1] + y * over, pts[i][2]]
     }
     const i = far.findIndex((f) => f > d)
     const t = (d - far[i - 1]) / (far[i] - far[i - 1])
-    return way[i].map((v, k) => lerp(way[i - 1][k], v, t))
+    return pts[i].map((v, k) => lerp(pts[i - 1][k], v, t))
+  }
+}
+
+export class Line {
+  /** Where the rider has just been, oldest first. */
+  private behind: Point[] = []
+  private last: Frame | null = null
+  private path = new Path([[0, 0, 0]], 0, 0)
+  private now = { e: 0, n: 0, heading: 0 }
+
+  /** Where the rider is on that line, and the way to look. */
+  at(frame: Frame): { e: number; n: number; heading: number } {
+    this.take(frame)
+    return this.now
+  }
+
+  /** Everyone else in sight. `aside`: how far left whoever is `d` metres ahead
+   * moves out of the way of someone else. */
+  company(frame: Frame, aside: (d: number) => number = () => 0): Seen[] {
+    this.take(frame)
+    const offRoad = frame.snap.surface !== 'paved'
+    return frame.company.flatMap((who, i) => {
+      const d = who.ahead_m
+      if (d < BEHIND_M || d > this.path.end + 1) return []
+      const as = { name: who.name, colour: jersey(who), ghost: who.ghost }
+      return { ...as, ...this.path.wheels(d, leftOf(who, i, offRoad) + aside(d)) }
+    })
+  }
+
+  private take(frame: Frame) {
+    if (frame === this.last) return
+    this.last = frame
+    const { position, heading, speed } = frame.snap
+    const road = frame.road.length ? frame.road : [[...position, 0]]
+    this.remember(road[0], direction(road, 0))
+    this.path = new Path([...this.behind, ...road], this.behind.length, heading)
+    this.now = this.path.pose(0, aim(speed))
+  }
+
+  /** The rider, `left` metres out from the middle, for others to see. */
+  rider(frame: Frame, left: number): Seen {
+    this.take(frame)
+    return { ...YOU, ghost: false, cadence: frame.tel.cadence_rpm, ...this.path.wheels(0, left) }
+  }
+
+  /** From `back` metres behind the bike to the bike, as it will be in `lead`
+   * metres: which way that runs, and the road's height `back` behind it now
+   * and `ahead` in front. */
+  trail(back: number, lead: number, ahead: number) {
+    const { path } = this
+    const [from, to] = [path.smooth(lead - back), path.smooth(lead)]
+    return {
+      heading: Math.atan2(to[1] - from[1], to[0] - from[0]),
+      back: path.point(-back)[2],
+      ahead: path.point(ahead)[2],
+    }
   }
 
   /** `on`: the way the road now goes on from there. */

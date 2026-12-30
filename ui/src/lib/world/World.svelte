@@ -7,11 +7,12 @@
   import { glide, SWING, type LonLat, type View } from '../camera'
   import MiniMap from '../MiniMap.svelte'
   import { display } from '../display.svelte'
-  import type { Frame } from '../types'
+  import type { Frame, StretchMark } from '../types'
   import { chaseOf, eyeOf, fromChase, fromView, keepLeft, nextLevel, toView } from './eye'
   import { hourAt, type Hour } from './hour'
   import { Line } from './line'
   import { dayOf, SEASONS } from './season'
+  import { Traffic } from './traffic'
   import { LEVELS, World, type Level } from './world'
 
   interface Props {
@@ -26,13 +27,26 @@
     route: unknown
     /** Third person: from behind the bike, with the rider on it. */
     chase?: boolean
+    /** Climbs and sprints to race. */
+    stretches?: StretchMark[]
     /** Show how fast it draws. */
     debug: boolean
     /** It cannot be shown after all. */
     onProblem: (problem: string) => void
   }
 
-  let { frame, geojson, overlays, trail, left, route, chase = false, debug, onProblem }: Props = $props()
+  let {
+    frame,
+    geojson,
+    overlays,
+    trail,
+    left,
+    route,
+    chase = false,
+    stretches = [],
+    debug,
+    onProblem,
+  }: Props = $props()
 
   let host: HTMLDivElement
   let world = $state.raw<World | null>(null)
@@ -98,6 +112,7 @@
     let shown: View | null = null
     let behind: View | null = null
     const line = new Line()
+    const traffic = new Traffic()
     let out: number | null = null
     let drawn = 0
     let since = last
@@ -110,10 +125,15 @@
       behind = glide(behind, toView(chaseOf(frame, line)), dt, SWING.street)
       out = keepLeft(out, frame.snap.surface, dt)
       try {
-        const eyes = fromView(shown, out)
-        const others = line.company(frame)
-        if (chase) made.draw(fromChase(behind, out), dt, left, [...others, line.rider(frame, out)], eyes)
-        else made.draw(eyes, dt, left, others)
+        const { road, debug: ride, time_scale } = frame
+        if (road.length && !ride.paused) traffic.move(frame, dt * time_scale, made.homes(road[0][0], road[0][1]))
+        // Out of the way of whoever is on the road.
+        const at = out + traffic.aside(0)
+        const eyes = fromView(shown, at)
+        const others = [...line.company(frame, traffic.aside), ...traffic.cyclists()]
+        const horses = () => traffic.horses(made.spotOf)
+        if (chase) made.draw(fromChase(behind, at), dt, left, [...others, line.rider(frame, at)], eyes, horses)
+        else made.draw(eyes, dt, left, others, eyes, horses)
       } catch (e) {
         cancelAnimationFrame(running)
         onProblem(String(e))
@@ -141,6 +161,8 @@
       made.dispose()
     }
   })
+
+  $effect(() => world?.setMarks(stretches))
 
   // The route on the road, and again when it or the map changes.
   $effect(() => {
@@ -179,7 +201,7 @@
   {#if debug && speed}<output>{speed}</output>{/if}
   {#if frame}
     <div class="mini">
-      <MiniMap {geojson} position={frame.position_wgs84} bearing={frame.bearing_deg} {trail} />
+      <MiniMap {geojson} position={frame.position_wgs84} bearing={frame.bearing_deg} {trail} {stretches} />
     </div>
   {/if}
 </div>

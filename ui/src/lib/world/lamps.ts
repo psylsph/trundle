@@ -8,7 +8,7 @@ const CLEAR = 9
 /** How far the light under a lamp reaches, metres. */
 const REACH = 8.5
 
-interface Place {
+export interface Place {
   p: Point
   /** The way the road runs, a unit vector. */
   u: Point

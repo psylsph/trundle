@@ -7,10 +7,15 @@ import { CLEARING, geometry, picture, SAMPLES, wind } from './draw'
 import { farTrees, treeMaterial, treeShade } from './far-trees'
 import { lightOn, type Hour } from './hour'
 import { createAnimals } from './animals'
+import { createBirds } from './birds'
+import { createCars } from './cars'
+import { createFigures, type Figure } from './figures'
 import { createLeaves } from './leaves'
+import { createMarks } from './marks'
 import { WINDOWS } from './facades'
 import { createMaterials, ground, NEAR } from './materials'
 import { distanceTo, squaresNear } from './near'
+import { draw as drawPeople, readWalks, walkersOn, type Walker } from './people'
 import { createPlants } from './plants'
 import { createRiders, type Seen } from './riders'
 import { lookOf, shadeOf, type Look } from './season'
@@ -18,6 +23,7 @@ import { isWide } from './shade'
 import { createSky } from './sky'
 import { CELL, HEDGE, TREE, TUFT, type Built, type Cell } from './square'
 import { TRAIL } from '../trail'
+import type { StretchMark } from '../types'
 import { createPost } from './post'
 import { buildRibbon, type Way } from './ribbon'
 import { hash, SQUARE } from './util'
@@ -76,6 +82,7 @@ interface Plot {
   y: number
   group: THREE.Group
   cells: (Cell & { planted: THREE.Group | null })[]
+  people: Walker[]
 }
 
 /** Builds things in the background, handing each back to whoever asked. */
@@ -134,11 +141,15 @@ export class World {
   private look: Look
   private materials: ReturnType<typeof createMaterials>
   private animals = createAnimals()
+  private cars = createCars()
+  private figures = createFigures(this.scene, [['man', 40], ['woman', 40], ['dog', 20], ['horse', 1]])
+  private birds: ReturnType<typeof createBirds>
   private behind: THREE.Material
   private beyond: THREE.Material
   private treeShade: THREE.ShaderMaterial
   private leaves: ReturnType<typeof createLeaves>
   private riders = createRiders(this.scene)
+  private marks = createMarks(this.scene)
   private squares: Builder
   private hillsBuilder: Builder
   private plots = new Map<string, Plot>()
@@ -156,6 +167,8 @@ export class World {
   private hillsStale = false
   /** The world's middle, so that places near the rider are small numbers. */
   private origin: [number, number] | null = null
+  /** It is dark: the birds have gone, and most of the people. */
+  private asleep = false
   /** The map is ready to be asked for squares. */
   private open = false
   private gone = false
@@ -172,6 +185,7 @@ export class World {
     this.look = lookOf(day)
     this.materials = createMaterials(this.look)
     this.leaves = createLeaves(this.look)
+    this.birds = createBirds(this.scene, day)
     this.squares = new Builder(day)
     this.hillsBuilder = new Builder(day)
     this.renderer = new THREE.WebGLRenderer({
@@ -216,6 +230,8 @@ export class World {
     const sky = this.sky.setHour(hour, this.look.winter)
     for (const [name, m] of Object.entries(this.materials.parts))
       if (name === 'walls' && m instanceof THREE.MeshStandardMaterial) m.envMap = sky
+    this.cars.material.envMap = sky
+    this.asleep = hour === 'dusk'
     WINDOWS.lit.value = lamps
     const { lamp, pool } = this.materials.parts as Record<string, THREE.MeshBasicMaterial>
     lamp.color.setRGB(1, 0.62, 0.3).multiplyScalar(lamps > 0 ? 1 + lamps * 7 : 0.75)
@@ -277,8 +293,17 @@ export class World {
     return { triangles, calls, squares: this.plots.size, near: NEAR.value.z, level: this.level }
   }
 
+  /** Whether people live round here. */
+  homes(e: number, n: number): boolean {
+    for (const p of this.plots.values()) if (p.people.length && distanceTo(p.x, p.y, e, n) < 60) return true
+    return false
+  }
+
+  /** Where a place is in the picture. */
+  readonly spotOf = (e: number, n: number) => this.spot(e, n)
+
   /** `bike`: where the rider's own eyes are, if not looking through them. */
-  draw(eye: Eye, dt: number, left: number, company: Seen[], bike = eye) {
+  draw(eye: Eye, dt: number, left: number, company: Seen[], bike = eye, horses: () => Figure[] = () => []) {
     const { e, n } = eye
     const here = this.origin
     // Far from where it was laid, positions lose their fine detail.
@@ -297,7 +322,13 @@ export class World {
     this.sky.follow(this.camera.position, ahead)
     this.tend(e, n)
     this.paintWay(left)
-    this.riders.draw(company, dt, WINDOWS.lit.value > 0, (e, n) => this.spot(e, n))
+    this.riders.draw(company, dt, WINDOWS.lit.value > 0, this.spotOf)
+    this.marks.draw(eye, this.spotOf)
+    const { value: t } = wind
+    const people = drawPeople(this.people(), t, eye, this.spotOf, this.asleep ? 0.2 : 1 - 0.35 * this.look.winter)
+    for (const kind of ['man', 'woman', 'dog'] as const) this.figures.draw(kind, people[kind])
+    this.figures.draw('horse', horses())
+    this.birds.draw(eye, eye.up - 2, t, this.asleep, this.spotOf)
     const [bx, bz] = this.spot(bike.e, bike.n)
     const [bcos, bsin] = [Math.cos(bike.heading), Math.sin(bike.heading)]
     this.torch.position.set(bx, bike.up - 0.5, bz)
@@ -314,7 +345,11 @@ export class World {
     this.sky.dispose()
     this.leaves.dispose()
     this.animals.dispose()
+    this.cars.dispose()
+    this.figures.dispose()
+    this.birds.dispose()
     this.riders.dispose()
+    this.marks.dispose()
     this.post?.dispose()
     this.squares.stop()
     this.hillsBuilder.stop()
@@ -327,6 +362,11 @@ export class World {
   follow(way: Way) {
     this.way = way
     this.unpaint()
+  }
+
+  /** The climbs and sprints to race. */
+  setMarks(marks: StretchMark[]) {
+    this.marks.set(marks)
   }
 
   /** `left`: metres of the route still to ride. */
@@ -351,6 +391,10 @@ export class World {
     this.scene.remove(this.painted.mesh)
     this.painted.mesh.geometry.dispose()
     this.painted = null
+  }
+
+  private *people() {
+    for (const p of this.plots.values()) yield* p.people
   }
 
   private spot(e: number, n: number): [number, number] {
@@ -447,10 +491,11 @@ export class World {
     }
     const behind = farTrees(trees, [ox, oy], this.plants, this.behind, this.treeShade)
     if (behind) group.add(behind)
-    for (const m of this.animals.stand(built.animals)) group.add(m)
+    for (const m of [...this.animals.stand(built.animals), ...this.cars.stand(built.cars)]) group.add(m)
+    const people = readWalks(built.walks, ox, oy).flatMap((w) => walkersOn(w, this.look.winter))
     this.scene.add(group)
     this.sky.changed()
-    this.plots.set(key, { x, y, group, cells: built.cells.map((c) => ({ ...c, planted: null })) })
+    this.plots.set(key, { x, y, group, cells: built.cells.map((c) => ({ ...c, planted: null })), people })
   }
 
   private drop(key: string) {
@@ -460,7 +505,7 @@ export class World {
     this.scene.remove(plot.group)
     for (const o of plot.group.children) {
       if (!(o instanceof THREE.Mesh)) continue
-      // Animals share their shapes.
+      // Animals and cars share their shapes.
       if (o instanceof THREE.InstancedMesh) {
         o.dispose()
         continue

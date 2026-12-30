@@ -29,7 +29,7 @@ const STRAIGHT: f64 = 0.985;
 /// Shorter rides are not looked through for a sprint.
 const RIDE_M: f64 = 3000.0;
 /// Further from the line than this is on another road.
-const OFF_M: f64 = 15.0;
+pub const OFF_M: f64 = 15.0;
 /// Going back over ground, or ridden and covered differing, by more than this
 /// is turning round, skipping ahead or a way of their own.
 const ASTRAY_M: f64 = 30.0;
@@ -137,6 +137,16 @@ impl Stretch {
 
     pub fn start(&self) -> [f64; 2] {
         self.line[0]
+    }
+
+    /// A point every [`STEP_M`] metres, start and end included.
+    pub fn line(&self) -> &[[f64; 2]] {
+        &self.line
+    }
+
+    /// Where it starts and ends, and the way the road runs there, radians.
+    pub fn ends(&self) -> [([f64; 2], f64); 2] {
+        [0.0, self.length_m()].map(|at_m| self.place(at_m))
     }
 
     fn of(kind: Kind, points: &[Point]) -> Self {
@@ -487,6 +497,11 @@ impl Races {
         }
     }
 
+    /// What there is to race: its name and the stretch itself.
+    pub fn all(&self) -> impl Iterator<Item = (&str, &Stretch)> {
+        self.courses.iter().map(|c| (c.name.as_str(), &c.stretch))
+    }
+
     /// Give up the one under way: it would not be a fair time.
     pub fn stop(&mut self) {
         (self.last, self.run, self.result) = (None, None, None);
@@ -795,5 +810,18 @@ mod tests {
             })
             .collect();
         assert!(Races::new(known(&[far]), &graph()).courses.is_empty());
+    }
+
+    #[test]
+    fn a_stretch_knows_its_ends_and_the_way_it_is_ridden() {
+        let races = Races::new(known(&[steady(5.0)]), &graph());
+        let (name, climb) = races.all().find(|(_, s)| s.kind == Kind::Climb).unwrap();
+        assert!(name.contains("Mill Lane"));
+        let [(start, out), (finish, back)] = climb.ends();
+        assert!((start[0] - 2000.0).abs() < 60.0 && (finish[0] - 2500.0).abs() < 60.0);
+        assert!(out.abs() < 1e-9 && back.abs() < 1e-9);
+        let line = climb.line();
+        assert!((line[0][0] - start[0]).abs() < 1e-6);
+        assert!((line[line.len() - 1][0] - finish[0]).abs() < 30.0);
     }
 }

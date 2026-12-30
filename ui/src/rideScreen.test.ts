@@ -11,6 +11,7 @@ const seen = vi.hoisted(() => ({ map: {} as Record<string, unknown>,
   slow: [false, false],
   go: () => {},
   missing: 0,
+  stretches: [] as unknown[],
   hills: null as Promise<void> | null,
 }))
 const way = vi.hoisted(() => ({ distance_m: 900, line: [[-1, 51]] }))
@@ -38,6 +39,7 @@ vi.mock('./lib/bridge', () => ({
     return { geojson: { features: [] }, missing: download ? 0 : seen.missing, problem: null }
   },
   homeLine: async () => way,
+  rideStretches: async () => seen.stretches,
   skipAhead: async (to: unknown) => {
     seen.sent.push(to)
     return [4000, 3000]
@@ -109,6 +111,14 @@ beforeEach(() => {
 })
 
 describe('ride screen', () => {
+  it('marks the climbs and sprints to race on the map and the road', async () => {
+    seen.stretches = [{ name: 'Mill Lane Climb', kind: 'climb', line: [], ends: [] }]
+    ride()
+    await vi.waitFor(() => expect(seen.map.stretches).toEqual(seen.stretches))
+    await fireEvent.keyDown(window, { code: 'KeyC' })
+    await vi.waitFor(() => expect(seen.world.stretches).toEqual(seen.stretches))
+  })
+
   it('goes round the views with C', async () => {
     const { getByTestId } = ride()
     const chosen = () =>

@@ -2,6 +2,9 @@
 import { formatDuration } from "./format";
 import type { Stretch, StretchView } from "./types";
 
+/** What each is drawn in, on the maps and the road. */
+export const STRETCH = { climb: "#d9480f", sprint: "#0b72c4" };
+
 /** "490 m at 3.7%" for a climb; a sprint is flat. */
 export function describeStretch(s: {
   kind: string;

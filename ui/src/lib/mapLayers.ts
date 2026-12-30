@@ -4,6 +4,8 @@
 // `!in` is legacy-only and needs a string property name. A throw here once
 // crashed the Svelte effect flush and locked the GUI.
 
+import { STRETCH } from './stretches'
+
 export const PATHS = ['footway', 'cycleway', 'path', 'steps']
 
 export interface RoadLayerSpec {
@@ -129,4 +131,19 @@ export function roadLayers(): RoadLayerSpec[] {
       paint: { 'line-color': FILL, 'line-width': width(0) },
     },
   ]
+}
+
+/** The band under the route where there is a climb or a sprint to race. */
+export function stretchLayer() {
+  return {
+    id: 'stretches',
+    type: 'line',
+    source: 'stretches',
+    layout: { 'line-cap': 'butt', 'line-join': 'round' },
+    paint: {
+      'line-color': ['match', ['get', 'kind'], 'climb', STRETCH.climb, STRETCH.sprint],
+      'line-opacity': 0.85,
+      'line-width': ['interpolate', ['linear'], ['zoom'], 11, 5, 14, 8, 17, 14, 20, 30],
+    },
+  }
 }

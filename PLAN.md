@@ -547,6 +547,19 @@ Visual stages:
   - Sheep and cattle (`world/animals.ts`) stand in pasture and in big meadows
     away from houses, a flock to a patch; lambs from March to July, and cattle
     are indoors from November to early April. They do not move.
+  - Climbs and sprints to race (`world/marks.ts`) have a line across the road and
+    a flag either side at both ends; on the maps, a band of colour and a name.
+  - Life on the road is only there to be seen: nothing to steer round or brake
+    for, and nothing about the ride depends on it. The worker places parked cars
+    and the pavements people walk (`world/parking.ts`); cars stand on drives and
+    half on the pavement in streets with room, clear of junctions and drives.
+    Birds (`world/birds.ts`) belong to a place and a season: swallows in summer,
+    crowds of rooks in winter. One stranger at a time is on the road
+    (`world/traffic.ts`), a cyclist or, away from houses, a horse and rider, met
+    or caught up with; the view and the friends move over to pass. Fewer people
+    and no birds after dark. Moving cars stay out.
+  - Whatever moves is kept out of the far shadows, which are drawn once and kept
+    (`shade.ts`: `fleeting`), or its shadow would be left behind.
   - Measured in the app in WebKitGTK at 1920x1080 on Ryzen built-in graphics:
     low 57-58 fps, medium 49-57. Detail steps down by itself below 33 fps; F1
     Debug shows the rate.

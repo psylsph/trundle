@@ -188,6 +188,9 @@ export interface Garden extends Place {
   part: (name: string) => Mesher
   /** Told of the ground under paths, where no grass grows. */
   pave: (x: number, y: number) => void
+  /** Told where a drive meets the road, and of a car standing on one. */
+  drive?: (x: number, y: number) => void
+  car?: (x: number, y: number, turn: number) => void
   /** Where fences are already, so that neighbours share one. */
   fenced: Set<string>
   hedge: (x: number, y: number, tall: number, turn: number) => void
@@ -272,6 +275,15 @@ export function buildGarden(p: Plot, doors: Door[], g: Garden) {
     const end = toRoad(start, [p.out(0, 1)[0] - p.out(0, 0)[0], p.out(0, 1)[1] - p.out(0, 0)[1]])
     if (end) {
       strip(g.part('path'), start, end, 2.7, stone)
+      g.drive?.(end[0], end[1])
+      const long = Math.hypot(end[0] - start[0], end[1] - start[1])
+      if (long > 5.6 && luck(87) < 0.62) {
+        const [ux, uy] = [(end[0] - start[0]) / long, (end[1] - start[1]) / long]
+        const d = Math.min(long - 2.6, 2.7 + 1.5 * luck(88))
+        // Driven in forwards, more often than not.
+        const turn = Math.atan2(uy, ux) + (luck(89) < 0.7 ? Math.PI : 0)
+        g.car?.(start[0] + ux * d, start[1] + uy * d, turn)
+      }
       ways.push({ u, half: 1.6 })
     }
   }

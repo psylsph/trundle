@@ -11,6 +11,7 @@ import { offRoad, SOLID, sweep } from './clear'
 import { buildHouses } from './houses'
 import { along, headings } from './join'
 import { buildLamps } from './lamps'
+import { carAt, parkAlong, walksAlong, type Street } from './parking'
 import { buildPavement, PAVED } from './pavement'
 import { ANIMALS, cropColour, cropOn, FLOCK, flock, floor, grazing, lambs, lookOf, sward, type Look } from './season'
 import {
@@ -81,6 +82,9 @@ export interface Built {
   parts: Record<string, Mesh>
   cells: Cell[]
   animals: Float32Array
+  /** Parked (`CAR`), and the lines people walk along (`walksAlong`). */
+  cars: Float32Array
+  walks: Float32Array
 }
 
 const STEP = 4
@@ -576,7 +580,7 @@ export function buildSquare(source: Source, ox: number, oy: number, day: number)
       buildLamps(
         road.pts,
         // At the back of the pavement, if there is one.
-        (left) => halfOf(road) + (road.pavement[left ? 0 : 1] ? PAVED - 0.2 : 0.55),
+        (left) => halfOf(road) + (road.pavement[left ? 0 : 1] ? PAVED - 0.05 : 0.55),
         (x, y) =>
           isIn(x, y) &&
           !onRoad(x, y) &&
@@ -727,6 +731,9 @@ export function buildSquare(source: Source, ox: number, oy: number, day: number)
   const doors = new Map<Point[], Door[]>()
   const fenced = new Set<string>()
   const paved = new Set<string>()
+  const cars: number[] = []
+  const walks: number[] = []
+  const drives = new Set<string>()
   const metre = (x: number, y: number) => `${Math.round(x)},${Math.round(y)}`
   const tooNear = stencil(null, CLEAR)
   buildHouses(
@@ -747,11 +754,35 @@ export function buildSquare(source: Source, ox: number, oy: number, day: number)
         part,
         fenced,
         pave: (x, y) => paved.add(metre(x, y)),
+        drive: (x, y) => drives.add(metre(x, y)),
+        car: (x, y, turn) => {
+          if (tooNear(x, y)) return
+          const [ex, ey] = [Math.cos(turn), Math.sin(turn)]
+          const [front, back] = [1.3, -1.3].map((d) => height(x + ex * d, y + ey * d))
+          cars.push(x, y, (front + back) / 2 + 0.05, turn, Math.atan((front - back) / 2.6), 0, ...carAt([ox, oy], x, y))
+        },
         hedge: (x, y, tall, turn) => cellOf(x, y).clipped.push(x, y, height(x, y) - 0.1, tall, turn, 0.62),
         flowers: (x, y, scale, turn) => cellOf(x, y).flowers.push(x, y, height(x, y) - 0.02, scale, turn, 0),
         shrub: (x, y, scale, turn) => cellOf(x, y).shrubs.push(x, y, height(x, y) - 0.05, scale, turn, 0),
         tree: (x, y, kind, scale, turn) => cellOf(x, y).trees.push(x, y, height(x, y) - 0.15, scale, turn, kind),
       })
+  // ---- Cars in the streets, and people on their pavements ----
+  const lived = (x: number, y: number) => isIn(x, y) && (isTown(x, y) || isLived(x, y)) && !isBridge(x, y)
+  for (const road of roads) {
+    if (road.rough || road.bridge || !road.pavement.some(Boolean)) continue
+    const street: Street = { pts: road.pts, half: halfOf(road), lift: liftOf(road), pavement: road.pavement }
+    // Nobody leaves one on a main road.
+    if (rankOf(road) <= 4)
+      cars.push(
+        ...parkAlong(street, {
+          corner: [ox, oy],
+          wanted: lived,
+          onRoad,
+          isDrive: (x, y) => [-1, 0, 1].some((i) => [-1, 0, 1].some((j) => drives.has(metre(x + i, y + j)))),
+        }),
+      )
+    walks.push(...walksAlong(street, lived, onRoad))
+  }
   // Whatever was built above, none of it stands in a rider's way.
   for (const name of SOLID) if (parts[name]) sweep(parts[name], onRoad, height)
   // A railway bridge does, over its head.
@@ -794,6 +825,8 @@ export function buildSquare(source: Source, ox: number, oy: number, day: number)
     ground: landMesh(H),
     picture: paint(source, [ox, oy], plots, day, look),
     animals: new Float32Array(animals),
+    cars: new Float32Array(cars),
+    walks: new Float32Array(walks),
     parts: Object.fromEntries(
       Object.entries(parts)
         .filter(([, m]) => m.i.length)

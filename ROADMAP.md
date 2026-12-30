@@ -4,7 +4,7 @@ What to do next, in priority order, plus live status. The stable spec — what
 the app is, the decisions behind it, and how it is built — is in
 [PLAN.md](PLAN.md).
 
-Status as of 30 December 2026, version 0.1.10.
+Status as of 30 December 2026, version 0.1.11.
 
 ## Where we are
 
@@ -55,11 +55,6 @@ Each feature agreed with the rider before it is built.
 4. **Route flyover preview** — an animated rider's-eye flyover of a generated
    or GPX route over the Stage B terrain before committing; reuses the
    route-ahead line and the cached DEM tiles.
-5. **Life on the road** (the rider's idea, 2026-12-30), for the detailed
-   scenery, each a step of its own: birds in the sky; parked cars in streets
-   and on drives; people walking on pavements; other cyclists and people on
-   horseback, met or passed. Scenery only: nothing to steer round or brake
-   for. Moving cars stay out, as below.
 6. **AI riding friends** — small local models for conversation or pacing
    advice on top of the built-in friends. Offline-first like the map: no
    cloud, local model behind a trait, optional. Never blocks the ride.
@@ -75,6 +70,11 @@ routes directly (partners only, and its terms allow only its own export).
 
 ## Recently done (29–30 December)
 
+- **Life on the road** in the detailed scenery: birds, parked cars, people and
+  their dogs on the pavements, other cyclists, and people on horseback
+  (PLAN.md §9); not yet seen on the Windows computer
+- **Climbs and sprints are marked**: start and finish lines with flags on the
+  road, and coloured, named bands on the maps
 - **Seasons in the detailed scenery**: trees, hedges, verges, gardens and fields
   dressed for the time of year, sheep, lambs and cattle in the pastures, and a
   Time of Year setting (PLAN.md §9); not yet seen on the Windows computer
@@ -190,7 +190,7 @@ routes directly (partners only, and its terms allow only its own export).
 | 9 | Real trainer: `FtmsTrainer` + `BtleLink`, reconnect/fade/auto-pause, feel slider | ✅ (Stage 3 gate met: 56-minute ride) |
 | 10 | v1: recorder + crash recovery, past rides + FIT, heart rate, summary, GPX, take me home, generated routes, friends/ghost | ✅ |
 | 11 | Stage B pitched map live; Stage C built and checked on Windows | ✅ |
-| 12 | Packaging: rename, data-dir migration, release installers | ✅ (v0.1.10) |
+| 12 | Packaging: rename, data-dir migration, release installers | ✅ (v0.1.11) |
 
 ## Validation record (Stage 0 spikes and real rides)
 

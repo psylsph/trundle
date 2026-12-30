@@ -75,6 +75,8 @@ const AHEAD_STEP_M: f64 = 20.0;
 /// Enough road to round a corner by, and how closely it is followed.
 const ROAD_M: f64 = 24.0;
 const ROAD_STEP_M: f64 = 2.0;
+/// Always this much of it: strangers are met and caught on it.
+const MEET_M: f64 = 200.0;
 /// How closely the road ahead is searched for a climb or a sprint.
 const NOTICE_STEP_M: f64 = 10.0;
 /// Other riders further ahead than this are not drawn. Friends stay nearer.
@@ -1084,7 +1086,7 @@ async fn run_loop(state: AppState) {
                 .iter()
                 .map(|who| who.ahead_m)
                 .filter(|&m| m < SIGHT_M)
-                .fold(0.0, f64::max)
+                .fold(MEET_M - ROAD_M, f64::max)
                 + ROAD_M;
             let frame = Frame {
                 position_wgs84: lonlat(snap.position),
@@ -2585,6 +2587,54 @@ async fn scene_way(state: State<'_, AppState>) -> Result<Vec<[f64; 4]>, String> 
     })
 }
 
+/// A climb or a sprint there is to race on this ride, to mark on the maps and
+/// the road.
+#[derive(Serialize)]
+struct StretchMark {
+    name: String,
+    kind: stretch::Kind,
+    /// `[lon, lat]`.
+    line: Vec<[f64; 2]>,
+    /// Its start and its finish.
+    ends: Vec<EndMark>,
+}
+
+#[derive(Serialize)]
+struct EndMark {
+    /// East, north and height, metres.
+    at: [f64; 3],
+    /// The way it is ridden, radians anticlockwise from east.
+    heading: f64,
+    /// The road's class, for how wide it is.
+    cls: Option<String>,
+}
+
+#[tauri::command]
+async fn ride_stretches(state: State<'_, AppState>) -> Result<Vec<StretchMark>, String> {
+    let guard = state.session.lock().await;
+    let s = guard.as_ref().ok_or("not connected")?;
+    let end = |(at, heading): ([f64; 2], f64)| {
+        let (id, dir, at_m) = s.area.graph.locate(at, heading, stretch::OFF_M)?;
+        Some(EndMark {
+            at: [at[0], at[1], s.area.elev_at(id, at_m)?],
+            heading: s.area.graph.segment(id)?.heading_at(at_m)
+                + if dir == Dir::Forward {
+                    0.0
+                } else {
+                    std::f64::consts::PI
+                },
+            cls: s.area.graph.segment(id)?.tags.highway.clone(),
+        })
+    };
+    let marks = s.races.all().map(|(name, stretch)| StretchMark {
+        name: name.to_string(),
+        kind: stretch.kind,
+        line: stretch.line().iter().map(|&p| lonlat(p)).collect(),
+        ends: stretch.ends().into_iter().filter_map(end).collect(),
+    });
+    Ok(marks.collect())
+}
+
 /// Where the 3D map's terrain tiles live, and the zoom they cover (§8 Stage
 /// B). The UI points MapLibre's `raster-dem` source at the directory.
 #[derive(Serialize)]
@@ -2847,6 +2897,7 @@ pub fn run() {
             scene_square,
             scene_hills,
             scene_way,
+            ride_stretches,
             teleport_at,
             skip_ahead,
             messages,

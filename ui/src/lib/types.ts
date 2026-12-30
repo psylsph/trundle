@@ -174,6 +174,16 @@ export interface Frame {
   time_scale: number
 }
 
+/** A climb or a sprint to race on this ride, for the maps and the road. */
+export interface StretchMark {
+  name: string
+  kind: 'climb' | 'sprint'
+  line: [number, number][]
+  /** Its start and its finish: east, north and height, and the way it is
+   * ridden, radians. */
+  ends: { at: [number, number, number]; heading: number; cls: string | null }[]
+}
+
 export interface MsgLog {
   at_s: number
   to: boolean

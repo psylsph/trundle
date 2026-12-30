@@ -4,7 +4,9 @@
   import { keep } from './choices'
   import type { LonLat } from './camera'
   import { createMiniMap } from './minimap'
+  import { STRETCH } from './stretches'
   import { TRAIL } from './trail'
+  import type { StretchMark } from './types'
 
   interface Props {
     geojson: unknown
@@ -12,9 +14,11 @@
     bearing: number
     /** The planned route still ahead. */
     trail?: LonLat[]
+    /** Climbs and sprints to race. */
+    stretches?: StretchMark[]
   }
 
-  let { geojson, position, bearing, trail = [] }: Props = $props()
+  let { geojson, position, bearing, trail = [], stretches = [] }: Props = $props()
 
   /** Metres from the rider to the edge; a click steps through them. */
   const REACHES = [1500, 3000, 700]
@@ -32,9 +36,9 @@
     createMiniMap((geojson as { features: Parameters<typeof createMiniMap>[0] }).features),
   )
   let at = $derived(index.xy(position))
-  let trailPath = $derived(
-    trail.map((p, i) => `${i ? 'L' : 'M'}${index.xy(p).map(Math.round).join(' ')}`).join(''),
-  )
+  const path = (line: LonLat[]) =>
+    line.map((p, i) => `${i ? 'L' : 'M'}${index.xy(p).map(Math.round).join(' ')}`).join('')
+  let trailPath = $derived(path(trail))
   // Re-pick roads only every 100 m.
   let cell = $derived(`${Math.round(at[0] / 100)},${Math.round(at[1] / 100)}`)
   let roads = $derived.by(() => {
@@ -62,6 +66,15 @@
       {/each}
       {#each roads as road (road.color + road.width)}
         <path d={road.d} stroke={road.color} stroke-width={road.width * scale} stroke-linecap="round" />
+      {/each}
+      {#each stretches as s (s.name)}
+        <path
+          d={path(s.line)}
+          stroke={STRETCH[s.kind]}
+          stroke-width={34 * scale}
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        />
       {/each}
       <path
         d={trailPath}

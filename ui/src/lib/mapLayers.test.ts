@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { featureFilter, validateStyleMin } from '@maplibre/maplibre-gl-style-spec'
-import { PATHS, roadLayers } from './mapLayers'
+import { PATHS, roadLayers, stretchLayer } from './mapLayers'
 
 // MapLibre 6 validates filters at addLayer time and throws otherwise: `in`
 // with an expression needle needs a ['literal', [...]] haystack, while `!in`
@@ -28,10 +28,11 @@ describe('road layer specs', () => {
 
   // The style spec's own checker, as MapLibre runs it in addLayer.
   it('every layer is valid to MapLibre', () => {
+    const empty = { type: 'geojson' as const, data: { type: 'FeatureCollection', features: [] } }
     const style = {
       version: 8 as const,
-      sources: { graph: { type: 'geojson' as const, data: { type: 'FeatureCollection', features: [] } } },
-      layers: roadLayers(),
+      sources: { graph: empty, stretches: empty },
+      layers: [...roadLayers(), stretchLayer()],
     }
     expect(validateStyleMin(style as never)).toEqual([])
   })

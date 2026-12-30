@@ -14,11 +14,12 @@
   } from './camera'
   import { createScenery, type SourceFeature } from './scenery'
   import { groundTiles, serveGround } from './ground'
-  import { roadLayers } from './mapLayers'
+  import { roadLayers, stretchLayer } from './mapLayers'
   import MiniMap from './MiniMap.svelte'
   import { createTrail, TRAIL } from './trail'
   import { jersey, place, riderFromAbove, riderFromBehind, sizeFromSaddle } from './company'
-  import type { Companion } from './types'
+  import { STRETCH } from './stretches'
+  import type { Companion, StretchMark } from './types'
   import { landmarkData, landmarkLayers, NAME_SCALE, namePicture, type Landmark } from './landmarks'
   import { Map as MLMap, Marker, setWorkerUrl, type GeoJSONSource } from 'maplibre-gl'
   import 'maplibre-gl/dist/maplibre-gl.css'
@@ -60,6 +61,8 @@
     skipped?: [number, number][]
     /** The other riders. */
     company?: Companion[]
+    /** Climbs and sprints to race. */
+    stretches?: StretchMark[]
     /** Places picked, numbered in this order, `[lon, lat]`. */
     pins?: [number, number][]
     /** Named on the map, and clicked for themselves; null for a map without names. */
@@ -85,6 +88,7 @@
     remaining = 0,
     skipped = [],
     company = [],
+    stretches = [],
     pins = [],
     landmarks = null,
     onLandmark,
@@ -523,6 +527,39 @@
     }
   })
 
+  // Climbs and sprints to race: a band of colour, wider than the route on top of
+  // it, with a name where each starts.
+  $effect(() => {
+    if (!ready || !map || !map.getLayer('roads')) return
+    const data = {
+      type: 'FeatureCollection',
+      features: stretches.map(({ kind, line }) => ({
+        type: 'Feature',
+        properties: { kind },
+        geometry: { type: 'LineString', coordinates: line },
+      })),
+    } as Roads
+    const source = map.getSource('stretches') as GeoJSONSource | undefined
+    if (source) source.setData(data)
+    else if (stretches.length) {
+      map.addSource('stretches', { type: 'geojson', data })
+      const above = ['trail', 'trail-surface', 'hill', 'shadows', 'buildings', 'scenery']
+      const before = map.getLayersOrder().find((id) => above.includes(id))
+      map.addLayer(stretchLayer() as Parameters<typeof map.addLayer>[0], before)
+    }
+  })
+  $effect(() => {
+    if (!ready || !map || mode === 'fp') return
+    const m = map
+    const flags = stretches.map(({ name, kind, line }) => {
+      const el = element('stretch-flag', '')
+      el.textContent = name
+      el.style.background = STRETCH[kind]
+      return new Marker({ element: el, anchor: 'bottom-left' }).setLngLat(line[0]).addTo(m)
+    })
+    return () => flags.forEach((f) => f.remove())
+  })
+
   // What was skipped of it, in grey; not worth painting at street level.
   $effect(() => {
     if (!ready || !map || !trail || !map.getLayer('trail')) return
@@ -710,7 +747,7 @@
 <div class="wrap" onwheel={onWheel}>
   <div bind:this={node} class="map" role="img" aria-label="Road Map"></div>
   {#if follow && mode === 'fp' && eye && geojson}
-    <MiniMap {geojson} position={eye.position} bearing={eye.bearing} trail={trailLine} />
+    <MiniMap {geojson} position={eye.position} bearing={eye.bearing} trail={trailLine} {stretches} />
   {/if}
   {#if follow && mode !== 'fp'}
     <div class="zoom">
@@ -817,6 +854,15 @@
     font: 700 1rem/1.45rem var(--font);
     text-align: center;
     cursor: grab;
+  }
+  :global(.stretch-flag) {
+    padding: 0.05rem 0.4rem;
+    border-radius: 4px 4px 4px 0;
+    color: #fff;
+    font-size: 0.8rem;
+    font-weight: 700;
+    white-space: nowrap;
+    pointer-events: none;
   }
   :global(.map-end) {
     background: #b3261e;

@@ -6,6 +6,22 @@ import * as THREE from 'three'
 /** Set on the camera that draws the far shadows. */
 export const isWide = (camera: THREE.Camera) => camera.userData.wide === true
 
+/** Keep something that moves out of the far shadows, or its shadow would be left
+ * behind when it goes. */
+export function fleeting(mesh: THREE.Mesh) {
+  let count = 0
+  mesh.onBeforeShadow = (_, __, ___, sun) => {
+    if (!isWide(sun)) return
+    if (mesh instanceof THREE.InstancedMesh) [count, mesh.count] = [mesh.count, 0]
+    else mesh.geometry.setDrawRange(0, 0)
+  }
+  mesh.onAfterShadow = (_, __, ___, sun) => {
+    if (!isWide(sun)) return
+    if (mesh instanceof THREE.InstancedMesh) mesh.count = count
+    else mesh.geometry.setDrawRange(0, Infinity)
+  }
+}
+
 const chunk = THREE.ShaderChunk as unknown as Record<string, string>
 const START = '#if ( NUM_DIR_LIGHTS > 0 ) && defined( RE_Direct )'
 const MIDDLE = '#if defined( RE_IndirectDiffuse )'

@@ -1,6 +1,7 @@
 // The other riders on the road: friends, and the ghost of an earlier ride.
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
+import { fleeting } from './shade'
 import { clamp, lerp } from './util'
 
 /** Someone to draw: where their wheels are, in metres and radians. */
@@ -27,7 +28,7 @@ const CRANK = 0.17
 /** Turns of the pedals a second: 85 rpm. */
 const CADENCE = 1.42
 
-type Spot = [number, number, number]
+export type Spot = [number, number, number]
 // Forward, up and to the right of the point midway between the wheels.
 const HIP: Spot = [-0.13, 1.0, 0.1]
 const ELBOW: Spot = [0.385, 1.13, 0.225]
@@ -77,18 +78,18 @@ const between = (a: THREE.Vector3, b: THREE.Vector3) =>
   )
 
 /** A rounded rod from `a` to `b`. */
-function rod(a: Spot, b: Spot, r: number, colour: string, sides = 6) {
+export function rod(a: Spot, b: Spot, r: number, colour: string, sides = 6) {
   const [p, q] = [new THREE.Vector3(...a), new THREE.Vector3(...b)]
   const g = new THREE.CapsuleGeometry(r, p.distanceTo(q), 2, sides)
   return painted(g.applyMatrix4(between(p, q)), colour)
 }
-const ball = (at: Spot, size: Spot, colour: string) =>
+export const ball = (at: Spot, size: Spot, colour: string) =>
   painted(new THREE.SphereGeometry(1, 12, 8).scale(...size).translate(...at), colour)
 /** A ring of a shape: its middle, and half its size front to back and side to side. */
-type Ring = [at: Spot, deep: number, wide: number]
+export type Ring = [at: Spot, deep: number, wide: number]
 
 /** One smooth skin over `rings`, closed at both ends. */
-function skin(rings: Ring[], colour: string, sides = 14, steps = 3) {
+export function skin(rings: Ring[], colour: string, sides = 14, steps = 3) {
   const path = new THREE.CatmullRomCurve3(rings.map(([at]) => new THREE.Vector3(...at)))
   const sizes = new THREE.CatmullRomCurve3(rings.map(([, d, w]) => new THREE.Vector3(d, w, 0)))
   const count = (rings.length - 1) * steps
@@ -359,6 +360,7 @@ export function createRiders(scene: THREE.Scene) {
       const m = new THREE.Mesh(g, material)
       m.position.set(...at)
       m.castShadow = !who.ghost
+      fleeting(m)
       group.add(m)
       return m
     }

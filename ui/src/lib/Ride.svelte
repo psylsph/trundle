@@ -9,6 +9,7 @@
     homeLine,
     mapOverlays,
     rideCommand,
+    rideStretches,
     skipAhead,
     teleportAt,
   } from './bridge'
@@ -27,7 +28,7 @@
   import { rollingAverage } from './power'
   import { heard, startSounds, type Sounds } from './sound'
   import { createTrail } from './trail'
-  import type { Frame, MsgLog, RideCmd, RoutePreview, SkipTo, TrainerInfo } from './types'
+  import type { Frame, MsgLog, RideCmd, RoutePreview, SkipTo, StretchMark, TrainerInfo } from './types'
 
   interface Props {
     frame: Frame | null
@@ -110,6 +111,16 @@
     if (home?.done) send({ kind: 'goHome' })
   }
   let grade = $derived(frame?.snap.gradient_ahead ?? 0)
+
+  // The climbs and sprints to race, marked on the maps and the road.
+  let stretches = $state.raw<StretchMark[]>([])
+  $effect(() => {
+    rideStretches()
+      .then((all) => {
+        stretches = all
+      })
+      .catch(() => {})
+  })
 
   // Terrain and 3D overlays (§8 Stage B), fetched at the start and whenever the
   // map grows; without them it simply stays flat.
@@ -437,6 +448,7 @@
         left={progress?.remaining_m ?? 0}
         route={line}
         chase={view === 'tp'}
+        {stretches}
         onProblem={(problem) => (worldProblem = problem)} debug={debugOpen} />
       {/key}
     {/if}
@@ -454,6 +466,7 @@
       remaining={progress?.remaining_m ?? 0}
       skipped={home ? [] : skipped}
       company={frame?.company ?? []}
+      {stretches}
       onBusy={(busy) => (mapBusy = busy)}
       onPick={(lon, lat) => {
         if (skipping && canSkip) skip({ lon, lat })
