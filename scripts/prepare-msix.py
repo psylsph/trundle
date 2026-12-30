@@ -130,8 +130,8 @@ def main() -> None:
         args.repo_root.resolve(),
         args.target,
         args.version,
-        os.environ.get("MSIX_IDENTITY_NAME") or "Trundle",
-        os.environ.get("MSIX_PUBLISHER") or "CN=Trundle",
+        os.environ.get("MSIX_IDENTITY_NAME") or "StuartHarding.Trundle",
+        os.environ.get("MSIX_PUBLISHER") or "CN=5F21AFC6-B49A-4018-B7C6-75196B097C16",
         os.environ.get("MSIX_PUBLISHER_DISPLAY_NAME") or "Stuart Harding",
     )
     print(f"MSIX_STAGE={stage_dir}")

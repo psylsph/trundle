@@ -171,8 +171,9 @@ jobs:
         continue-on-error: true
         shell: pwsh
         env:
-          MSIX_IDENTITY_NAME: Trundle
-          MSIX_PUBLISHER: CN=Trundle
+          # Given by Partner Center; the Store takes no others.
+          MSIX_IDENTITY_NAME: StuartHarding.Trundle
+          MSIX_PUBLISHER: CN=5F21AFC6-B49A-4018-B7C6-75196B097C16
           MSIX_PUBLISHER_DISPLAY_NAME: Stuart Harding
         run: |
           $version = (Get-Content "src-tauri\tauri.conf.json" | ConvertFrom-Json).version
