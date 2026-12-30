@@ -417,11 +417,28 @@ impl Session {
     }
 }
 
-/// The heights kept under `areas`.
-fn open_ground(areas: &Path) -> Result<Ground, String> {
-    AreaCache::open(areas)
-        .and_then(|cache| Ground::open(&cache))
-        .map_err(|e| e.to_string())
+/// The heights under one map. Others may be kept from elsewhere: a route there
+/// is off this map, not a path on it with no road.
+struct MapGround<'a, G = Ground> {
+    kept: G,
+    coverage: &'a Coverage,
+}
+
+impl<'a> MapGround<'a> {
+    fn open(areas: &Path, coverage: &'a Coverage) -> Result<Self, String> {
+        let kept = AreaCache::open(areas)
+            .and_then(|cache| Ground::open(&cache))
+            .map_err(|e| e.to_string())?;
+        Ok(Self { kept, coverage })
+    }
+}
+
+impl<G: ElevationSource> ElevationSource for MapGround<'_, G> {
+    fn sample(&mut self, e: f64, n: f64) -> Option<f64> {
+        self.coverage
+            .contains(e, n)
+            .then(|| self.kept.sample(e, n))?
+    }
 }
 
 /// The map of `wanted`, downloading only what is not kept already, and `line`
@@ -445,7 +462,7 @@ async fn rebuild(
             home_on(&mut area, &coverage, &setup.home)?;
         }
         let lay = |line: Line| {
-            let mut ground = open_ground(&areas)?;
+            let mut ground = MapGround::open(&areas, &coverage)?;
             line.lay(&area, Some(&mut ground))
         };
         let laid = line.map(lay).transpose()?;
@@ -474,19 +491,29 @@ fn home_on(
     }))
 }
 
-/// Build the saved map again if an older version made it.
+/// Build the saved map again if an older version made it, or if it has ground
+/// not joined to home: one version rode routes from far away on it.
 async fn update_saved_map(state: &AppState) -> Result<(), String> {
     let _one_at_a_time = state.preparing.lock().await;
-    let Ok((_, coverage)) = loader::load(&state.area_dir()) else {
+    let Ok(coverage) = loader::coverage(&state.area_dir()) else {
         return Ok(()); // no map yet
     };
-    let Some(wanted) = coverage.outdated() else {
+    let joined = match state.store.setup().map_err(|e| e.to_string())? {
+        Some(Setup { home, .. }) => {
+            let (e, n) = wgs84_to_bng(home.lat, home.lon).map_err(|e| e.to_string())?;
+            coverage.joined_to(e, n)
+        }
+        None => None,
+    };
+    let Some(wanted) = joined.or_else(|| coverage.outdated()) else {
         return Ok(());
     };
     let (area, coverage, _) = rebuild(state, wanted, None).await?;
     // A ride begun meanwhile has the old map, and changes it itself.
+    let _not_now = state.starting.lock().await;
     let session = state.session.lock().await;
     if session.is_none() {
+        drop_old_overlays(&state.area_dir(), &coverage);
         loader::save(&state.area_dir(), &area, &coverage).map_err(|e| e.to_string())?;
     }
     Ok(())
@@ -717,6 +744,8 @@ pub struct AppState {
     /// Held for the length of a download, so two cannot run at once.
     preparing: Arc<AsyncMutex<()>>,
     fetching_overlays: Arc<AsyncMutex<()>>,
+    /// Held while a ride starts: its map must not change on disk meanwhile.
+    starting: Arc<AsyncMutex<()>>,
     /// What the first-person scenery is cut from, for the ride in progress.
     scene: Arc<Mutex<Option<Scene>>>,
     store: Arc<Store>,
@@ -736,6 +765,7 @@ impl AppState {
             pending: Arc::default(),
             preparing: Arc::default(),
             fetching_overlays: Arc::default(),
+            starting: Arc::default(),
             scene: Arc::default(),
             store: Arc::new(store),
             geocoder: Arc::default(),
@@ -1196,8 +1226,8 @@ fn look_at(
 ) -> Result<routes::OpenRoute, String> {
     let own = state.route_map_dir(&name);
     let dir = own.clone().unwrap_or_else(|| state.area_dir());
-    let (mut area, _) = loader::load(&dir).map_err(|_| "set your home first")?;
-    let mut ground = open_ground(&state.data_dir.join("areas"))?;
+    let (mut area, coverage) = loader::load(&dir).map_err(|_| "set your home first")?;
+    let mut ground = MapGround::open(&state.data_dir.join("areas"), &coverage)?;
     let fitted = routes::fit(&mut area, track, Some(&mut ground)).map(|f| f.1);
     let enough = fitted
         .as_ref()
@@ -1700,6 +1730,17 @@ fn check_mass(mass_kg: f64) -> Result<(), String> {
     }
 }
 
+/// What the screens remember (trainer, display and so on), as they wrote it.
+#[tauri::command]
+fn kept_choices(state: State<'_, AppState>) -> Result<Option<String>, String> {
+    state.store.get("choices").map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn keep_choices(json: String, state: State<'_, AppState>) -> Result<(), String> {
+    state.store.put("choices", &json).map_err(|e| e.to_string())
+}
+
 /// Change the weight without going through the map again.
 #[tauri::command]
 async fn save_mass(mass_kg: f64, state: State<'_, AppState>) -> Result<(), String> {
@@ -1748,6 +1789,7 @@ async fn connect(
         ghost,
         friends,
     } = options;
+    let _starting = state.starting.lock().await;
     let mut config = RideConfig::default();
     config.feel.slider_pct = feel_pct.clamp(0.0, 100.0);
     state
@@ -1818,9 +1860,9 @@ async fn connect(
     };
     let lay = |line: Line| {
         // There are no heights for the village.
-        let mut ground = match demo {
-            true => None,
-            false => Some(open_ground(&state.data_dir.join("areas"))?),
+        let mut ground = match &coverage {
+            None => None,
+            Some(on) => Some(MapGround::open(&state.data_dir.join("areas"), on)?),
         };
         line.lay(
             &area,
@@ -1831,7 +1873,8 @@ async fn connect(
         Some(Err(_)) if interrupted.is_some() => None,
         Some(Err(_)) if route.is_some() => {
             return Err(
-                "that route is off your map: open it in Saved Routes to fetch its map".into(),
+                "that route is off your map: open it from Import or Open a Route to fetch its map"
+                    .into(),
             );
         }
         laid => laid.transpose()?,
@@ -2188,7 +2231,7 @@ async fn dem_tiles(state: State<'_, AppState>) -> Result<DemInfo, String> {
     let map_dir = state.map_dir().await;
     let bbox = area_bbox(&pack).ok_or("no area loaded")?;
     let cache = AreaCache::open(state.data_dir.join("areas")).map_err(|e| e.to_string())?;
-    let max_zoom = ride_data::dem::max_zoom_for(bbox.width().max(bbox.height()));
+    let max_zoom = ride_data::dem::MAX_ZOOM;
     let key = format!(
         "{:.0}_{:.0}_{:.0}_{:.0}_z{max_zoom}_r{}",
         bbox.min_e,
@@ -2381,6 +2424,8 @@ pub fn run() {
             snap_road,
             save_setup,
             save_mass,
+            kept_choices,
+            keep_choices,
             save_unfinished,
             list_rides,
             ride_detail,
@@ -2547,6 +2592,30 @@ mod tests {
         std::fs::remove_file(routes_dir.join("Far.gpx")).unwrap();
         routes::save(&routes_dir, "Far.gpx", &gpx_of(&far)).unwrap();
         assert!(!own.exists());
+    }
+
+    /// Heights kept for one route must not put another near it on home's map.
+    #[test]
+    fn heights_kept_from_elsewhere_do_not_put_a_route_on_the_map() {
+        struct Flat;
+        impl ElevationSource for Flat {
+            fn sample(&mut self, _: f64, _: f64) -> Option<f64> {
+                Some(50.0)
+            }
+        }
+        let area = demo_area().unwrap();
+        let near = area.graph.segment(0).unwrap().points.clone();
+        let coverage = Coverage::along(&near, loader::STRIP_M);
+        let far: Vec<_> = near.iter().map(|&[e, n]| [e, n + 40_000.0]).collect();
+        let fit = |line: &[[f64; 2]]| {
+            let mut ground = MapGround {
+                kept: Flat,
+                coverage: &coverage,
+            };
+            routes::fit(&mut area.clone(), line, Some(&mut ground)).map(|f| f.1.matched_pct)
+        };
+        assert!(fit(&near).unwrap() > 99.0);
+        assert!(fit(&far).is_err());
     }
 
     #[test]

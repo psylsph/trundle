@@ -4,10 +4,9 @@ import '@fontsource/barlow/latin-600.css'
 import '@fontsource/barlow-semi-condensed/latin-600.css'
 import '@fontsource/barlow-semi-condensed/latin-700.css'
 import './app.css'
-import App from './App.svelte'
+import { restoreChoices } from './lib/choices'
 
-const app = mount(App, {
-  target: document.getElementById('app')!,
-})
-
-export default app
+// The app reads its settings as it loads, so they come first.
+await restoreChoices()
+const { default: App } = await import('./App.svelte')
+mount(App, { target: document.getElementById('app')! })

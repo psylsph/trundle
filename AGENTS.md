@@ -118,6 +118,8 @@ only.
 - A route off the map gets a map of its own (`routes/<name>.map/`, blocks within 1 km of
   the line), never joined to home's `area/`. During a ride use `AppState::map_dir`, not
   `area_dir`, which is always home's.
+- Settings the screens remember go through `keep()` (`ui/src/lib/choices.ts`), not
+  `localStorage` alone: dev, installed and release copies each have their own web storage.
 - Pavements (`pavements`): OSM `sidewalk` tags, else street lights and houses near the
   road. LIDAR cannot tell which side a kerb is on (tried). The rider's corrections are
   in `areas/pavements.json` in the data dir: `{ "Road Name": "north" }`, or `east`,

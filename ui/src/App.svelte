@@ -1,11 +1,13 @@
 <script lang="ts">
   // Trundle main window: start screen, first-run setup, ride.
+  import { keep } from './lib/choices'
   import {
     addRoute,
     appInfo,
     connect,
     disconnect,
     listRoutes,
+    openRoute,
     makeRoutes,
     rideMap,
     saveUnfinished,
@@ -119,10 +121,10 @@
     err = null
     saved = null
     try {
-      if (!resume) localStorage.setItem('trainer', real ? 'kickr' : 'sim')
-      localStorage.setItem('heart', heart)
+      if (!resume) keep('trainer', real ? 'kickr' : 'sim')
+      keep('heart', heart)
       // Kept once ridden, so that a route added later does not take its place.
-      if (along && along === practice) localStorage.setItem('testRoute', along)
+      if (along && along === practice) keep('testRoute', along)
       const trainer = await connect(
         {
           seed: Number(seed) || 7,
@@ -150,6 +152,15 @@
       showRoutes = false
     } catch (e) {
       err = String(e)
+      // Offer the map it needs rather than only say so.
+      if (along && err.includes('off your map')) {
+        try {
+          route = await openRoute(along)
+          err = null
+        } catch {
+          // What went wrong first is still on show.
+        }
+      }
     } finally {
       busy = false
     }
@@ -162,7 +173,7 @@
     saved = null
     try {
       wish = { ...wish, seed: wish.seed + 1 }
-      localStorage.setItem('wish', JSON.stringify(wish))
+      keep('wish', JSON.stringify(wish))
       made = await makeRoutes(wish)
       look = 0
     } catch (e) {
@@ -238,7 +249,7 @@
     map = null
   }
 
-  async function keep(file: string) {
+  async function keepRide(file: string) {
     busy = true
     err = null
     try {
@@ -347,7 +358,7 @@
           <button class="ghost" onclick={() => ride({ resume: unfinished.file })} disabled={busy}>
             Carry On ({unfinished.simulated ? 'Simulated Bike' : 'KICKR'})
           </button>
-          <button class="ghost" onclick={() => keep(unfinished.file)} disabled={busy}>
+          <button class="ghost" onclick={() => keepRide(unfinished.file)} disabled={busy}>
             Save It as It Is
           </button>
         </div>
@@ -372,7 +383,7 @@
         onclick={() => (showRoutes = true)}
         disabled={busy || !app?.setup || !app.has_area}
       >
-        Saved Routes
+        Import or Open a Route
       </button>
       <button class="ghost" onclick={() => (settingUp = true)} disabled={busy}>
         {app?.setup ? 'Change Home, Weight or Area' : 'Set Up Home'}
@@ -423,7 +434,7 @@
             onchange={() => {
               // Anything that cannot be one is cleared, not quietly ignored.
               maxHeart = readMaxHeart(maxHeart)
-              localStorage.setItem('maxHeart', String(maxHeart ?? ''))
+              keep('maxHeart', String(maxHeart ?? ''))
             }}
             disabled={busy}
             data-testid="max-heart"
@@ -434,7 +445,7 @@
         Ride With
         <select
           bind:value={friends}
-          onchange={() => localStorage.setItem('friends', friends)}
+          onchange={() => keep('friends', friends)}
           disabled={busy}
           data-testid="friends"
         >
@@ -459,7 +470,7 @@
             value={practice}
             onchange={(e) => {
               testRoute = e.currentTarget.value
-              localStorage.setItem('testRoute', testRoute)
+              keep('testRoute', testRoute)
             }}
             disabled={busy}
             data-testid="test-route"

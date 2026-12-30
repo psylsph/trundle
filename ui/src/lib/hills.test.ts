@@ -35,15 +35,13 @@ const ride = () =>
     onMapGrown: () => {},
   })
 
-it('says the hills are being drawn, but not when they are there at once', async () => {
+it('says the hills are being drawn until they are there', async () => {
   const screen = ride()
-  await vi.advanceTimersByTimeAsync(500)
-  expect(screen.queryByTestId('hills-banner')).toBeNull()
-  await vi.advanceTimersByTimeAsync(1500)
-  expect(screen.getByTestId('hills-banner').textContent).toContain('Drawing the hills')
+  await vi.advanceTimersByTimeAsync(10)
+  expect(screen.getByTestId('doing').textContent).toContain('Drawing the Hills')
   hills.done({ tiles_dir: '/hills', max_zoom: 14, tiles: 3 })
   await vi.advanceTimersByTimeAsync(10)
-  expect(screen.queryByTestId('hills-banner')).toBeNull()
+  expect(screen.queryByTestId('doing')).toBeNull()
 })
 
 it('says so when they cannot be drawn', async () => {

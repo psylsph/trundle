@@ -206,7 +206,7 @@ class Layout(unittest.TestCase):
             self.check_controls(page)
             self.assert_shape(page)
             page.click('Cancel', '.start')
-            page.click('Saved Routes', '.routes li')
+            page.click('Import or Open a Route', '.routes li')
             self.check_controls(page)
             page.js("(() => { const t = new DataTransfer();"
                     " t.items.add(new File(['<gpx/>'], 'loop.gpx'));"

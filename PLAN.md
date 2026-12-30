@@ -437,7 +437,9 @@ A route with less than 98 % on the map is offered a map of its own
 `routes/<name>.map/` and never joined to home's, because the 3D ground of
 everything in between would have to be drawn as well. Whatever rides that route
 (or races an earlier ride of it) uses that map; it grows only for a rider who
-leaves the route. An unsaved file is saved once its map is there. Deleting the
+leaves the route. An unsaved file is saved once its map is there. Heights kept
+for one route never put another on home's map (`MapGround`); a home map with
+ground not joined to it is put right at the next start. Deleting the
 route deletes its map, and deleting the ground in Downloaded Maps does too, but
 leaves the route.
 A route starting more than 100 m from home by road offers "Ride to the Start",
@@ -480,7 +482,7 @@ Visual stages:
   are already built). It is a choice, "Rider's View", and the simple view
   stays for slower graphics and whenever the detailed one cannot draw.
   - Ride sounds (`sound.ts`) are made with Web Audio, not recordings, and follow
-    speed, surface and coasting (under 5 W). Off by default; if they cannot be
+    speed, surface and coasting (under 5 W). On at normal level by default; if they cannot be
     played the ride is silent and nothing else changes.
   - Display settings (window, power shown, rider's view, scenery detail) can be
     changed during a ride: Display button or D. F11 fills the screen. Automatic

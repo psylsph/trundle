@@ -1,5 +1,6 @@
 <script lang="ts">
   // The display settings, one row each: on the start screen and during a ride.
+  import { keep } from './choices'
   import { DETAILS, display, fillScreen, keepDisplay, SOUNDS, TIMES } from './display.svelte'
   import { POWER_WINDOWS } from './power'
 
@@ -7,7 +8,7 @@
 
   function chooseDetail() {
     // Automatic starts afresh, not from where slow frames once left it.
-    localStorage.removeItem('sceneryLevel')
+    keep('sceneryLevel', null)
     keepDisplay()
   }
 </script>

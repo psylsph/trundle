@@ -1,6 +1,7 @@
 <script lang="ts">
   // Offline MapLibre view: the graph as GeoJSON lines, no basemap tiles and no
   // glyphs (build plan §4.4: no live map service, ever).
+  import { keep } from './choices'
   import { onDestroy, onMount } from 'svelte'
   import {
     clampTilt,
@@ -57,6 +58,8 @@
     /** The other riders. */
     company?: Companion[]
     onPick?: (lon: number, lat: number) => void
+    /** Whether something it was given is still not all on show. */
+    onBusy?: (busy: boolean) => void
   }
 
   let {
@@ -74,6 +77,7 @@
     skipped = [],
     company = [],
     onPick,
+    onBusy,
   }: Props = $props()
 
   let node = $state<HTMLDivElement | null>(null)
@@ -107,7 +111,7 @@
 
   function tiltBy(delta: number) {
     tilt = clampTilt(tilt + delta)
-    localStorage.setItem('tilt', String(tilt))
+    keep('tilt', String(tilt))
   }
 
   function element(className: string, html: string): HTMLDivElement {
@@ -213,6 +217,16 @@
       if (ready) drive(m, dt)
     })
     return () => cancelAnimationFrame(frame)
+  })
+
+  // Asked now and then: the map has no event for it that comes while riding.
+  onMount(() => {
+    const sources = ['graph', 'overlays', 'bridges', 'dem', 'shade']
+    const timer = window.setInterval(() => {
+      const loading = (id: string) => !!map?.getSource(id) && !map.isSourceLoaded(id)
+      onBusy?.(!ready || sources.some(loading))
+    }, 250)
+    return () => window.clearInterval(timer)
   })
 
   onDestroy(() => {

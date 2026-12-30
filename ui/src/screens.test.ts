@@ -294,7 +294,7 @@ describe('heart rate zones', () => {
 describe('routes', () => {
   it('are previewed when added, kept for later, and deleted only when confirmed', async () => {
     const screen = await start()
-    await fireEvent.click(screen.getByText('Saved Routes'))
+    await fireEvent.click(screen.getByText('Import or Open a Route'))
     const file = new File(['<gpx/>'], 'Loop.gpx')
     // jsdom's File has no `text`.
     file.text = async () => '<gpx/>'
@@ -321,7 +321,7 @@ describe('routes', () => {
 
   it('off the map fetch their own, and only then are saved and ridden', async () => {
     const screen = await start()
-    await fireEvent.click(screen.getByText('Saved Routes'))
+    await fireEvent.click(screen.getByText('Import or Open a Route'))
     const add = async (name: string) => {
       const file = new File(['<gpx/>'], `${name}.gpx`)
       file.text = async () => '<gpx/>'
@@ -354,7 +354,7 @@ describe('routes', () => {
     try {
       const screen = await start()
       const open = async () => {
-        await fireEvent.click(screen.getByText('Saved Routes'))
+        await fireEvent.click(screen.getByText('Import or Open a Route'))
         await fireEvent.click(await screen.findByText('Open'))
       }
       await open()

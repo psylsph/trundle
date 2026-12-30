@@ -5,7 +5,13 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import Ride from './lib/Ride.svelte'
 import type { Frame, RideCmd, RouteStatus } from './lib/types'
 
-const seen = vi.hoisted(() => ({ map: {} as Record<string, unknown>, sent: [] as unknown[] }))
+const seen = vi.hoisted(() => ({ map: {} as Record<string, unknown>, sent: [] as unknown[],
+  // What the map waits for: what is saved, then the download; and the hills.
+  slow: [false, false],
+  go: () => {},
+  missing: 0,
+  hills: null as Promise<void> | null,
+}))
 const way = vi.hoisted(() => ({ distance_m: 900, line: [[-1, 51]] }))
 
 // jsdom cannot draw a map; what it was told is what matters.
@@ -16,8 +22,14 @@ vi.mock('./lib/MapView.svelte', () => ({
 }))
 vi.mock('@tauri-apps/api/core', () => ({ convertFileSrc: (p: string) => p, invoke: vi.fn() }))
 vi.mock('./lib/bridge', () => ({
-  demTiles: async () => ({ tiles_dir: '', max_zoom: 14 }),
-  mapOverlays: async () => ({ geojson: { features: [] }, missing: 0, problem: null }),
+  demTiles: async () => {
+    if (seen.hills) await seen.hills
+    return { tiles_dir: '', max_zoom: 14 }
+  },
+  mapOverlays: async (download: boolean) => {
+    if (seen.slow[+download]) await new Promise<void>((done) => (seen.go = done))
+    return { geojson: { features: [] }, missing: download ? 0 : seen.missing, problem: null }
+  },
   homeLine: async () => way,
   skipAhead: async (to: unknown) => {
     seen.sent.push(to)
@@ -195,5 +207,33 @@ describe('ride screen', () => {
     await early.rerender({ frame: frame(undefined, ended, 0) })
     await early.rerender({ frame: frame(undefined, ended, 0) })
     expect(early.onFinish).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('a map still filling in', () => {
+  it('says what it is doing, one thing at a time, and then nothing', async () => {
+    let drawn = () => {}
+    Object.assign(seen, {
+      slow: [true, true],
+      missing: 3,
+      hills: new Promise<void>((done) => (drawn = done)),
+    })
+    try {
+      const screen = ride()
+      const says = (words: string) =>
+        vi.waitFor(() => expect(screen.getByTestId('doing').textContent).toContain(words))
+      await says('Loading the Map')
+      seen.go()
+      await says('Drawing the Hills')
+      drawn()
+      await says('Downloading Buildings and Woods')
+      seen.go()
+      await vi.waitFor(() => expect(screen.queryByTestId('doing')).toBeNull())
+      // Tiles still being drawn.
+      ;(seen.map.onBusy as (busy: boolean) => void)(true)
+      await says('Loading the Map')
+    } finally {
+      Object.assign(seen, { slow: [false, false], missing: 0, hills: null })
+    }
   })
 })

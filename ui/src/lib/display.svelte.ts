@@ -1,4 +1,5 @@
 // How the ride looks, chosen before it or during it, and kept.
+import { keep } from './choices'
 import { fullScreen } from './bridge'
 import { savedPowerWindow } from './power'
 import type { Loudness } from './sound'
@@ -32,7 +33,8 @@ export const SOUNDS: [Loudness, string][] = [
 ]
 
 const time = localStorage.getItem('timeOfDay')
-const sounds = localStorage.getItem('sounds')
+// Not 'sounds': 0.1.6 wrote 'off' there for riders who never chose it.
+const sounds = localStorage.getItem('rideSounds')
 const detail = localStorage.getItem('sceneryDetail')
 
 export const display = $state({
@@ -42,23 +44,23 @@ export const display = $state({
   scenery: localStorage.getItem('scenery') === 'detailed' ? 'detailed' : 'simple',
   detail: DETAILS.find(([d]) => d === detail)?.[0] ?? 'auto',
   time: TIMES.find(([t]) => t === time)?.[0] ?? 'day',
-  sounds: SOUNDS.find(([s]) => s === sounds)?.[0] ?? 'off',
+  sounds: SOUNDS.find(([s]) => s === sounds)?.[0] ?? 'normal',
   full: localStorage.getItem('fullScreen') === 'true',
 })
 
 export function keepDisplay() {
-  localStorage.setItem('powerWindow', String(display.powerWindow))
-  localStorage.setItem('scenery', display.scenery)
-  localStorage.setItem('sceneryDetail', display.detail)
-  localStorage.setItem('timeOfDay', display.time)
-  localStorage.setItem('sounds', display.sounds)
+  keep('powerWindow', String(display.powerWindow))
+  keep('scenery', display.scenery)
+  keep('sceneryDetail', display.detail)
+  keep('timeOfDay', display.time)
+  keep('rideSounds', display.sounds)
 }
 
 /** Fill the screen or not; with no choice, the other of the two. */
 export async function fillScreen(on: boolean | null) {
   try {
     display.full = await fullScreen(on)
-    localStorage.setItem('fullScreen', String(display.full))
+    keep('fullScreen', String(display.full))
   } catch {
     // The window stays as it was, and the menu says so.
     display.full = false

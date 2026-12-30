@@ -73,8 +73,9 @@
   let dem = $state<{ url: string; maxZoom: number } | null>(null)
   /** Drawn once for each map, which can take a while on the first ride. */
   let hills = $state<'drawing' | 'ready' | 'failed'>('drawing')
-  let slow = $state(false)
   let overlaysGeo = $state.raw<{ features: unknown[] } | null>(null)
+  let overlays = $state<'loading' | 'downloading' | 'ready'>('loading')
+  let mapBusy = $state(false)
   let sceneryProblem = $state<string | null>(null)
   const VIEWS = ['2d', '3d', 'fp'] as const
   let view = $state<(typeof VIEWS)[number]>('3d')
@@ -125,12 +126,12 @@
         // The hills of the smaller map are still there after it grows.
         if (!over && !dem) hills = 'failed'
       })
-    const wait = window.setTimeout(() => (slow = true), 1500)
     // Show what is saved at once, then fetch the rest, however long the map
     // service is out.
     let timer: number | undefined
     async function loadOverlays(download: boolean) {
       let missing = 1
+      overlays = download ? 'downloading' : 'loading'
       try {
         const o = await mapOverlays(download)
         if (over) return
@@ -143,15 +144,25 @@
       } catch (e) {
         sceneryProblem = String(e)
       }
-      if (over || missing === 0) return
+      if (over) return
+      overlays = 'ready'
+      if (missing === 0) return
       timer = window.setTimeout(() => loadOverlays(true), download ? OVERLAY_RETRY_MS : 0)
     }
     loadOverlays(false)
     return () => {
       over = true
-      window.clearTimeout(wait)
       window.clearTimeout(timer)
     }
+  })
+
+  // A map that is still filling in looks broken unless it says so.
+  let doing = $derived.by(() => {
+    if (frame?.map_loading) return 'Downloading More Map…'
+    if (overlays === 'loading' || (mapBusy && !inWorld)) return 'Loading the Map…'
+    if (view !== '2d' && hills === 'drawing') return 'Drawing the Hills, Once for Each Map…'
+    if (overlays === 'downloading') return 'Downloading Buildings and Woods…'
+    return null
   })
 
   // The detailed first-person view, on trial; the map's own is the fallback.
@@ -385,11 +396,7 @@
     This ride is not being saved: {frame.record_problem}
   </div>
 {/if}
-{#if view !== '2d' && hills === 'drawing' && slow}
-  <div class="banner quiet" data-testid="hills-banner">
-    Drawing the hills. This is only needed once for each map; until then the ground is flat.
-  </div>
-{:else if view !== '2d' && hills === 'failed'}
+{#if view !== '2d' && hills === 'failed'}
   <div class="banner quiet" data-testid="hills-banner">
     The hills could not be drawn, so the ground is flat. Your gradients are not affected.
   </div>
@@ -435,12 +442,14 @@
       remaining={progress?.remaining_m ?? 0}
       skipped={home ? [] : skipped}
       company={frame?.company ?? []}
+      onBusy={(busy) => (mapBusy = busy)}
       onPick={(lon, lat) => {
         if (skipping && canSkip) skip({ lon, lat })
         else if (debugOpen) teleportAt(lon, lat).catch(report)
       }}
     />
   {/if}
+  {#if doing}<p class="doing" role="status" data-testid="doing"><i></i>{doing}</p>{/if}
   <Fps lower={!inWorld} />
   {#if frame?.company.length}<Company company={frame.company} />{/if}
   {#if displayOpen}
@@ -505,6 +514,43 @@
 {/if}
 
 <style>
+  /* Shown only once it has lasted a moment: tiles come and go all the time. */
+  .doing {
+    position: absolute;
+    top: 0.8rem;
+    left: 50%;
+    z-index: 2;
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    margin: 0;
+    padding: 0.5rem 1rem;
+    border-radius: 999px;
+    background: var(--panel);
+    font-weight: 600;
+    white-space: nowrap;
+    pointer-events: none;
+    transform: translateX(-50%);
+    animation: appear 0.2s 0.6s both;
+  }
+  .doing i {
+    width: 1.1rem;
+    height: 1.1rem;
+    border: 3px solid var(--muted);
+    border-top-color: var(--sign-yellow);
+    border-radius: 50%;
+    animation: turn 0.9s linear infinite;
+  }
+  @keyframes appear {
+    from {
+      opacity: 0;
+    }
+  }
+  @keyframes turn {
+    to {
+      transform: rotate(1turn);
+    }
+  }
   .big {
     display: flex;
     flex-direction: column;

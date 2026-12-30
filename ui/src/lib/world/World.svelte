@@ -1,6 +1,7 @@
 <script lang="ts">
   // The detailed first-person view (PLAN §9 Stage C): follows the ride through
   // scenery built from the map as it goes.
+  import { keep } from '../choices'
   import { onMount, untrack } from 'svelte'
   import { sceneHills, sceneOpen, sceneSquare, sceneWay } from '../bridge'
   import { glide, SWING, type LonLat, type View } from '../camera'
@@ -116,7 +117,7 @@
       const tuning = display.detail === 'auto' && made.ready && !document.hidden
       const lower = tuning ? nextLevel(level, fps) : level
       if (lower !== level) {
-        localStorage.setItem('sceneryLevel', lower)
+        keep('sceneryLevel', lower)
         setLevel(lower)
       }
       drawn = 0

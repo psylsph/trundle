@@ -53,7 +53,7 @@
   <h1>Saved Routes</h1>
   {#if err}<p class="err" data-testid="routes-error">{err}</p>{/if}
   {#if names?.length === 0}
-    <p class="muted">No saved routes yet. GPX files you add, and generated routes you ride or save, are kept here.</p>
+    <p class="muted">No saved routes yet. GPX files you import, and generated routes you ride or save, are kept here.</p>
   {/if}
   <ul>
     {#each names ?? [] as name (name)}
@@ -86,7 +86,7 @@
   <div class="actions">
     <button class="ghost" onclick={onClose} disabled={busy}>Back</button>
     <button onclick={() => chooser?.click()} disabled={busy}>
-      {busy ? 'Loading…' : 'Add a GPX File'}
+      {busy ? 'Loading…' : 'Import a GPX File'}
     </button>
   </div>
 </section>

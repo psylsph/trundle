@@ -155,6 +155,26 @@ impl Coverage {
         (blocks.len() < self.blocks.len()).then_some(Self { blocks, ..*self })
     }
 
+    /// The part of this joined to the block a place is in; `None` if that is
+    /// all of it, or the place is not on it.
+    pub fn joined_to(&self, e: f64, n: f64) -> Option<Self> {
+        let first = block_key(e, n);
+        self.blocks.get(&first)?;
+        let mut blocks = BTreeSet::from([first]);
+        let mut open = vec![first];
+        while let Some((x, y)) = open.pop() {
+            for key in (-1..=1).flat_map(|dx| (-1..=1).map(move |dy| (x + dx, y + dy))) {
+                if self.blocks.contains(&key) && blocks.insert(key) {
+                    open.push(key);
+                }
+            }
+        }
+        (blocks.len() < self.blocks.len()).then_some(Self {
+            blocks,
+            revision: REVISION,
+        })
+    }
+
     /// The same ground, if its map was built by an older version.
     pub fn outdated(&self) -> Option<Self> {
         (self.revision < REVISION).then(|| Self {
@@ -620,6 +640,17 @@ mod tests {
         let new = big.new_since(&small).unwrap();
         assert!(new.min_e > e && new.width() <= 2.0 * BLOCK_M, "{new:?}");
         assert_eq!(small.new_since(&big), None);
+    }
+
+    #[test]
+    fn ground_not_joined_to_home_can_be_told_apart() {
+        let home = Coverage::around(321_250.0, 501_250.0, 5000.0);
+        assert_eq!(home.joined_to(321_250.0, 501_250.0), None);
+        let mut both = home.clone();
+        both.blocks
+            .extend(Coverage::around(361_250.0, 501_250.0, 3000.0).blocks);
+        assert_eq!(both.joined_to(321_250.0, 501_250.0), Some(home));
+        assert_eq!(both.joined_to(0.0, 0.0), None);
     }
 
     #[test]

@@ -1,6 +1,7 @@
 <script lang="ts">
   // Where you are, seen from above, while the main view is at street level.
   // Turns with you, like the view; the compass shows north.
+  import { keep } from './choices'
   import type { LonLat } from './camera'
   import { createMiniMap } from './minimap'
   import { TRAIL } from './trail'
@@ -24,7 +25,7 @@
 
   function widen() {
     reach = REACHES[(REACHES.indexOf(reach) + 1) % REACHES.length]
-    localStorage.setItem('minimap', String(reach))
+    keep('minimap', String(reach))
   }
 
   let index = $derived(

@@ -91,13 +91,15 @@ accounts, free steering, traffic, mobile. Rejected: ESP32 handlebar buttons
 
 ## Recently done (29–30 December)
 
+- The ride says what the map is still doing (loading, drawing the hills,
+  downloading buildings), and settings are shared by every copy of the app
 - A route off the map is offered a map of its own: the strip along it, kept
   apart from home's, ridden from where the route starts
 - Area radius limited to 10 km, as the map grows by itself; frames a second
   shown in the corner of the ride
 - Ride sounds: wind and tyre noise that grow with speed, loose stones off road,
-  and freewheel clicks when coasting, all made in `ui/src/lib/sound.ts`; off
-  unless chosen under Display (Ride Sounds)
+  and freewheel clicks when coasting, all made in `ui/src/lib/sound.ts`; on at
+  normal level unless changed under Display (Ride Sounds)
 - Drawing the 3D ground takes a quarter of the memory and a third of the disk
   reading; a leafy lane draws in a fifth less time
 - Stage C step 2, finished: friends and the ghost ride in the round on the
