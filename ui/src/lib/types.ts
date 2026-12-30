@@ -305,6 +305,12 @@ export interface RouteWish {
   seed: number
 }
 
+/** A map to make up routes on, and where on it they start. */
+export interface PlanMap {
+  roads: unknown
+  start: [number, number] | null
+}
+
 /** A route made up from home; kept only if saved or ridden. */
 export interface MadeRoute {
   name: string

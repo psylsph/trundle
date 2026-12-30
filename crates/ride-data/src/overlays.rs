@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 
 use crate::cache::AreaCache;
 use crate::coords::wgs84_to_bng;
-use crate::overpass::OverpassSource;
+use crate::overpass::{Landmark, OverpassSource};
 use crate::source::DataError;
 use crate::tiles::{Bbox, TileId};
 
@@ -45,6 +45,46 @@ pub async fn download_rail_bridges(
         cache.put_rail_bridges(tile, &touching(&lines, tile))?;
     }
     Ok(())
+}
+
+/// Fetch the landmarks of tiles without them. Small, so one request covers all.
+pub async fn download_landmarks(
+    cache: &AreaCache,
+    tiles: &BTreeSet<TileId>,
+    source: &OverpassSource,
+) -> Result<(), DataError> {
+    let mut wanted = Vec::new();
+    for &tile in tiles {
+        if cache.cached_landmarks(tile)?.is_none() {
+            wanted.push(tile);
+        }
+    }
+    let Some(whole) = wanted.iter().map(TileId::bbox).reduce(|a, b| a.union(&b)) else {
+        return Ok(());
+    };
+    let found = source.landmarks(whole.to_wgs84_latlon()?).await?;
+    let mut by_tile: HashMap<TileId, Vec<Landmark>> = HashMap::new();
+    for l in found {
+        if let Ok((e, n)) = wgs84_to_bng(l.at[1], l.at[0]) {
+            by_tile.entry(TileId::from_bng(e, n)).or_default().push(l);
+        }
+    }
+    for tile in wanted {
+        cache.put_landmarks(tile, by_tile.get(&tile).map_or(&[], |l| l))?;
+    }
+    Ok(())
+}
+
+/// The landmarks saved for `tiles`.
+pub fn saved_landmarks(
+    cache: &AreaCache,
+    tiles: &BTreeSet<TileId>,
+) -> Result<Vec<Landmark>, DataError> {
+    let mut all = Vec::new();
+    for &tile in tiles {
+        all.extend(cache.cached_landmarks(tile)?.into_iter().flatten());
+    }
+    Ok(all)
 }
 
 fn touching(lines: &[Line], tile: TileId) -> Vec<Line> {

@@ -119,6 +119,104 @@ fn parse_rail_bridges(json: &str) -> Result<Vec<Vec<[f64; 2]>>, DataError> {
         .collect())
 }
 
+/// Somewhere to head for, or to know the way by.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, Deserialize)]
+pub struct Landmark {
+    pub name: String,
+    /// `town`, `village`, `sight`, `view`, `cafe`, `pub`, `station` or `bikes`.
+    pub kind: String,
+    /// `[lon, lat]`.
+    pub at: [f64; 2],
+}
+
+/// Query for named places, sights, viewpoints and somewhere to stop.
+fn landmarks_query((min_lon, min_lat, max_lon, max_lat): (f64, f64, f64, f64)) -> String {
+    let kinds = [
+        r#"node["place"~"^(city|town|suburb|village|hamlet)$"]["name"]"#,
+        r#"nwr["amenity"~"^(cafe|pub)$"]["name"]"#,
+        r#"nwr["tourism"~"^(attraction|museum|viewpoint)$"]"#,
+        r#"nwr["historic"~"^(castle|manor|monument|ruins)$"]["name"]"#,
+        r#"nwr["man_made"~"^(windmill|watermill|lighthouse|obelisk)$"]["name"]"#,
+        r#"node["natural"="peak"]["name"]"#,
+        r#"nwr["railway"="station"]["name"]"#,
+        r#"nwr["shop"="bicycle"]["name"]"#,
+    ];
+    format!(
+        "[out:json][timeout:60][bbox:{min_lat},{min_lon},{max_lat},{max_lon}];\n(\n  {};\n);\nout tags center;\n",
+        kinds.join(";\n  ")
+    )
+}
+
+fn landmark_kind(tags: &std::collections::BTreeMap<String, String>) -> Option<&'static str> {
+    let tag = |key: &str| tags.get(key).map(String::as_str);
+    Some(match (tag("place"), tag("amenity"), tag("tourism")) {
+        (Some("city" | "town"), ..) => "town",
+        (Some("suburb" | "village" | "hamlet"), ..) => "village",
+        (_, Some("cafe"), _) => "cafe",
+        (_, Some("pub"), _) => "pub",
+        (.., Some("viewpoint")) => "view",
+        _ if tag("natural") == Some("peak") => "view",
+        _ if tag("railway") == Some("station") => "station",
+        _ if tag("shop") == Some("bicycle") => "bikes",
+        (.., Some("attraction" | "museum")) => "sight",
+        _ if tags.contains_key("historic") || tags.contains_key("man_made") => "sight",
+        _ => return None,
+    })
+}
+
+fn parse_landmarks(json: &str) -> Result<Vec<Landmark>, DataError> {
+    #[derive(Deserialize)]
+    struct Found {
+        elements: Vec<Spot>,
+    }
+    #[derive(Deserialize)]
+    struct Spot {
+        #[serde(flatten)]
+        at: Option<GeoPoint>,
+        center: Option<GeoPoint>,
+        #[serde(default)]
+        tags: std::collections::BTreeMap<String, String>,
+    }
+    let found: Found = serde_json::from_str(json).map_err(|e| DataError::Parse {
+        service: "overpass".into(),
+        message: e.to_string(),
+    })?;
+    let mut landmarks: Vec<Landmark> = found
+        .elements
+        .into_iter()
+        .filter_map(|spot| {
+            let kind = landmark_kind(&spot.tags)?;
+            let at = spot.at.or(spot.center)?;
+            let name = match spot.tags.get("name") {
+                Some(name) => name.clone(),
+                // Many a viewpoint has none, and is worth the ride.
+                None if kind == "view" => "Viewpoint".into(),
+                None => return None,
+            };
+            Some(Landmark {
+                name,
+                kind: kind.into(),
+                at: [at.lon, at.lat],
+            })
+        })
+        .collect();
+    // One place can be mapped as both a point and an outline.
+    let mut kept: Vec<Landmark> = Vec::new();
+    landmarks.retain(|l| {
+        let again = kept.iter().any(|k| {
+            k.name == l.name
+                && k.kind == l.kind
+                && (k.at[0] - l.at[0]).abs() < 0.003
+                && (k.at[1] - l.at[1]).abs() < 0.002
+        });
+        if !again {
+            kept.push(l.clone());
+        }
+        !again
+    });
+    Ok(landmarks)
+}
+
 /// A house of two storeys, for buildings of unknown height.
 pub const HOUSE_HEIGHT_M: f64 = 8.0;
 
@@ -305,6 +403,10 @@ impl OverpassSource {
         parse_rail_bridges(&self.answer(rail_bridges_query(box_)).await?)
     }
 
+    pub async fn landmarks(&self, box_: (f64, f64, f64, f64)) -> Result<Vec<Landmark>, DataError> {
+        parse_landmarks(&self.answer(landmarks_query(box_)).await?)
+    }
+
     /// Ask each server in turn until one can be reached.
     async fn answer(&self, query: String) -> Result<String, DataError> {
         let first = self.current.load(Ordering::Relaxed);
@@ -329,6 +431,33 @@ impl OverpassSource {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn landmarks_are_sorted_into_kinds_and_named_once() {
+        let json = r#"{"elements":[
+            {"type":"node","id":1,"lat":51.1,"lon":-1.0,"tags":{"amenity":"cafe","name":"Tea Pot"}},
+            {"type":"way","id":2,"center":{"lat":51.1001,"lon":-1.0},"tags":{"amenity":"cafe","name":"Tea Pot"}},
+            {"type":"way","id":3,"center":{"lat":51.2,"lon":-1.1},"tags":{"historic":"castle","name":"Keep"}},
+            {"type":"node","id":4,"lat":51.3,"lon":-1.0,"tags":{"tourism":"viewpoint"}},
+            {"type":"node","id":5,"lat":51.3,"lon":-1.0,"tags":{"tourism":"attraction"}},
+            {"type":"node","id":6,"lat":51.3,"lon":-1.0,"tags":{"place":"hamlet","name":"Nook"}},
+            {"type":"node","id":7,"lat":51.3,"lon":-1.0,"tags":{"shop":"bakery","name":"Bun"}}
+        ]}"#;
+        let found = parse_landmarks(json).unwrap();
+        let said: Vec<_> = found.iter().map(|l| (&*l.name, &*l.kind)).collect();
+        assert_eq!(
+            said,
+            [
+                ("Tea Pot", "cafe"),
+                ("Keep", "sight"),
+                ("Viewpoint", "view"),
+                ("Nook", "village")
+            ]
+        );
+        assert_eq!(found[1].at, [-1.1, 51.2]);
+        let query = landmarks_query((-1.1, 51.0, -1.0, 51.1));
+        assert!(query.contains("[bbox:51,-1.1,51.1,-1]"), "{query}");
+    }
 
     #[test]
     fn overlays_close_rings_and_estimate_heights() {

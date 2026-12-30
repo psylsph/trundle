@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { onRoad, type Roads } from './pins'
+import { mapRadiusKm, onRoad, type Roads } from './pins'
 
 const road = (name: string, coordinates: [number, number][]) => ({
   properties: { name },
@@ -27,4 +27,11 @@ describe('a place picked', () => {
     expect(onRoad(roads, [-0.98, 51])).toBeNull()
     expect(onRoad({ features: [] }, [-1, 51])).toBeNull()
   })
+})
+
+it('a map away from home is big enough for the route, within reason', () => {
+  const km = (metres: number, shape: 'loop' | 'oneWay') =>
+    mapRadiusKm({ metres, shape, terrain: 'flat', offRoad: false, seed: 1 })
+  expect([km(5_000, 'loop'), km(30_000, 'loop'), km(100_000, 'loop')]).toEqual([4, 8, 10])
+  expect(km(10_000, 'oneWay')).toBe(8)
 })

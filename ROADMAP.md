@@ -88,7 +88,8 @@ routes directly (partners only, and its terms allow only its own export).
 
 - **Places to Pass**: up to ten places picked on the map, or found by name,
   that a generated route goes through in order, the distance made up between
-  them (PLAN.md §7); not yet ridden
+  them (PLAN.md §7); not yet ridden. The map there shows landmarks, road and
+  village names, woods and water, and a route can start anywhere in England
 - Cliffs that now and then stood beside the road in 3D on Linux: two ground
   tiles had swapped pictures while loading (`ui/src/lib/ground.ts`)
 - Houses of many kinds in the detailed scenery: brick of four colours, flint,

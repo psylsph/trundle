@@ -7,6 +7,7 @@
     connect,
     disconnect,
     listRoutes,
+    fetchRouteMap,
     openRoute,
     makeRoutes,
     stopDownloads,
@@ -18,6 +19,7 @@
   import DisplaySettings from './lib/DisplaySettings.svelte'
   import { describeRide, rideDate, readMaxHeart } from './lib/format'
   import Areas from './lib/Areas.svelte'
+  import Downloading from './lib/Downloading.svelte'
   import Generate from './lib/Generate.svelte'
   import Ride from './lib/Ride.svelte'
   import RouteOffMap from './lib/RouteOffMap.svelte'
@@ -35,6 +37,7 @@
     MadeRoute,
     OpenArea,
     OpenRoute,
+    Progress,
     RideMap,
     RideSummary,
     RouteCard,
@@ -69,6 +72,9 @@
   /** Places a made-up route must pass, until Trundle is closed. */
   let pins = $state.raw<Pin[]>([])
   let showPins = $state(false)
+  /** Where made-up routes start, when not at home. */
+  let away = $state<string | null>(null)
+  let progress = $state<Progress | null>(null)
   /** Said when the places alone take it well past the distance asked for. */
   const longer = $derived(
     pins.length && made[look]?.preview.distance_m > wish.metres * 1.15
@@ -101,6 +107,7 @@
   async function load() {
     // Home may have moved to another map.
     pins = []
+    away = null
     try {
       app = await appInfo()
       feel = app.feel_pct
@@ -194,6 +201,7 @@
       made = await makeRoutes(
         wish,
         pins.map((p) => p.at),
+        away !== null,
       )
       look = 0
     } catch (e) {
@@ -213,7 +221,10 @@
     busy = true
     err = null
     try {
-      const { name } = await addRoute(`${made[look].name}.gpx`, made[look].gpx)
+      let kept = await addRoute(`${made[look].name}.gpx`, made[look].gpx)
+      // Away from home it needs a map of its own, mostly downloaded already.
+      if (kept.map) kept = await fetchRouteMap(kept, (p) => (progress = p))
+      const { name } = kept
       if (riding) {
         await ride({ route: name })
       } else {
@@ -224,6 +235,7 @@
       err = String(e)
     } finally {
       busy = false
+      progress = null
     }
   }
 
@@ -330,6 +342,7 @@
     />
   {:else if made.length}
     {#if err}<p class="err" data-testid="connect-error">{err}</p>{/if}
+    {#if progress}<Downloading {progress} />{/if}
     <RoutePreview
       name={made[look].name}
       route={made[look].preview}
@@ -344,7 +357,7 @@
       }}
     />
   {:else if showPins}
-    <Pins bind:pins home={app?.setup?.home ?? null} onDone={() => (showPins = false)} />
+    <Pins bind:pins bind:away home={app?.setup?.home ?? null} {wish} onDone={() => (showPins = false)} />
   {:else if showRoutes}
     <Routes
       home={app?.setup?.home ?? null}
@@ -407,6 +420,7 @@
           bind:wish
           {busy}
           places={pins.length}
+          from={away}
           onPlaces={() => {
             err = null
             showPins = true

@@ -32,7 +32,7 @@ use ride_data::geocode::{Geocoder, Place};
 use ride_data::graphbuild::ElevationSource;
 use ride_data::live::LiveSource;
 use ride_data::loader::{self, Coverage, Progress, Snap, compass};
-use ride_data::overpass::OverpassSource;
+use ride_data::overpass::{Landmark, OverpassSource};
 use ride_data::scene::{Hills, Scene};
 use ride_data::source::DataError;
 use ride_data::store::{HomeChoice, Setup, SetupDraft, Store};
@@ -694,6 +694,7 @@ async fn delete_area(id: String, state: State<'_, AppState>) -> Result<(), Strin
     }
     *state.pending.lock().unwrap() = None;
     *state.scene.lock().unwrap() = None;
+    *state.away.lock().unwrap() = None;
     let root = state.data_dir.join("areas");
     tauri::async_runtime::spawn_blocking(move || {
         areas::remove(&AreaCache::open(root)?, &area.tiles)
@@ -743,6 +744,8 @@ pub struct AppState {
     strap_events: Arc<Mutex<VecDeque<(f64, String)>>>,
     /// Built but not yet confirmed: waiting for the rider to click home.
     pending: Arc<Mutex<Option<(AreaPack, Coverage)>>>,
+    /// A map to make routes on somewhere other than home, starting at its `home`.
+    away: Arc<Mutex<Option<(AreaPack, Coverage)>>>,
     /// Held for the length of a download, so two cannot run at once.
     preparing: Arc<AsyncMutex<()>>,
     fetching_overlays: Arc<AsyncMutex<()>>,
@@ -767,6 +770,7 @@ impl AppState {
             messages: Arc::default(),
             strap_events: Arc::default(),
             pending: Arc::default(),
+            away: Arc::default(),
             preparing: Arc::default(),
             fetching_overlays: Arc::default(),
             starting: Arc::default(),
@@ -858,6 +862,29 @@ impl AppState {
             return Ok(p);
         }
         loader::load(&self.map_dir().await).map_err(|e| e.to_string())
+    }
+
+    fn plan_coverage(&self, away: bool) -> Result<Coverage, String> {
+        if away {
+            let kept = self.away.lock().unwrap().as_ref().map(|m| m.1.clone());
+            return kept.ok_or("choose where to start again".into());
+        }
+        loader::coverage(&self.area_dir()).map_err(|_| "set your home first".into())
+    }
+
+    /// The map routes are made up on: home's, or the one away from it. With
+    /// where to start.
+    fn map_to_plan_on(&self, away: bool) -> Result<(AreaPack, Coverage), String> {
+        if away {
+            let kept = self.away.lock().unwrap().clone();
+            return kept.ok_or("choose where to start again".into());
+        }
+        let setup = self.store.setup().map_err(|e| e.to_string())?;
+        let h = setup.ok_or("set your home first")?.home;
+        let (mut area, coverage) =
+            loader::load(&self.area_dir()).map_err(|_| "set your home first")?;
+        loader::place_home(&mut area, h.lat, h.lon, h.bearing_deg).map_err(|e| e.to_string())?;
+        Ok((area, coverage))
     }
 
     fn strap_event(&self, at_s: f64, text: &str) {
@@ -1340,44 +1367,130 @@ fn add_route(
     Ok(route)
 }
 
-/// The roads of home's map, for picking places on with no ride under way.
+/// A map to pick places on, and where on it routes start, `[lon, lat]`.
+#[derive(Serialize)]
+struct PlanMap {
+    roads: serde_json::Value,
+    start: Option<[f64; 2]>,
+}
+
+fn plan_map_of(area: &AreaPack) -> PlanMap {
+    PlanMap {
+        roads: geojson_of(area),
+        start: area.home.as_ref().map(|h| lonlat(h.position)),
+    }
+}
+
+/// The map routes are made up on, with no ride under way.
 #[tauri::command]
-async fn home_map(state: State<'_, AppState>) -> Result<serde_json::Value, String> {
-    let dir = state.area_dir();
+async fn plan_map(away: bool, state: State<'_, AppState>) -> Result<PlanMap, String> {
+    let state = state.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let (area, _) = loader::load(&dir).map_err(|_| "set your home first")?;
-        Ok(geojson_of(&area))
+        state
+            .map_to_plan_on(away)
+            .map(|(area, _)| plan_map_of(&area))
     })
     .await
     .map_err(|e| e.to_string())?
 }
 
-/// Make up routes from home through `via`, `[lon, lat]` each. Nothing is saved until one is chosen.
+/// Fetch a map round somewhere away from home, to make up routes from there.
+/// Home and its map stay as they are.
+#[tauri::command]
+async fn plan_away(
+    lat: f64,
+    lon: f64,
+    radius_km: f64,
+    progress: Channel<Progress>,
+    state: State<'_, AppState>,
+) -> Result<PlanMap, String> {
+    let _one_at_a_time = state.wait_for_map(&progress).await;
+    let coverage = coverage_of(lat, lon, radius_km)?;
+    let (mut pack, coverage) = download_map(&state, coverage, false, progress).await?;
+    loader::place_home(&mut pack, lat, lon, 0.0).map_err(|e| e.to_string())?;
+    let map = plan_map_of(&pack);
+    *state.away.lock().unwrap() = Some((pack, coverage));
+    Ok(map)
+}
+
+#[derive(Serialize)]
+struct Landmarks {
+    landmarks: Vec<Landmark>,
+    /// Why there may be more than these.
+    problem: Option<String>,
+}
+
+/// Places, sights and somewhere to stop on the map routes are made up on;
+/// asked for once, then kept with the map.
+#[tauri::command]
+async fn plan_landmarks(away: bool, state: State<'_, AppState>) -> Result<Landmarks, String> {
+    let tiles = state.plan_coverage(away)?.road_tiles();
+    let cache = AreaCache::open(state.data_dir.join("areas")).map_err(|e| e.to_string())?;
+    let asked = async {
+        let source = OverpassSource::new()?;
+        overlays::download_landmarks(&cache, &tiles, &source).await
+    };
+    let problem = asked.await.err().map(|e| e.to_string());
+    let landmarks = overlays::saved_landmarks(&cache, &tiles).map_err(|e| e.to_string())?;
+    Ok(Landmarks { landmarks, problem })
+}
+
+/// The buildings, woods and water on the map routes are made up on; with
+/// `download`, fetch what is not kept yet first.
+#[tauri::command]
+async fn plan_ground(
+    away: bool,
+    download: bool,
+    state: State<'_, AppState>,
+) -> Result<Overlays, String> {
+    let coverage = state.plan_coverage(away)?;
+    let dir = state.area_dir();
+    let problem = if download {
+        let done = download_overlays(&state, &dir, &coverage, false).await;
+        done.err().map(|e| e.to_string())
+    } else {
+        None
+    };
+    let areas = state.data_dir.join("areas");
+    tauri::async_runtime::spawn_blocking(move || {
+        let cache = AreaCache::open(areas)?;
+        let tiles = coverage.road_tiles();
+        let (geojson, missing) = match one_file_overlays(&dir).filter(|_| !away) {
+            Some(geojson) => (geojson, 0),
+            None => overlays::saved(&cache, &tiles)?,
+        };
+        Ok(Overlays {
+            geojson,
+            missing,
+            problem,
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e: DataError| e.to_string())
+}
+
+/// Make up routes through `via`, `[lon, lat]` each, from home or the start
+/// `away` from it. Nothing is saved until one is chosen.
 #[tauri::command]
 async fn make_routes(
     wish: Wish,
     via: Vec<[f64; 2]>,
+    away: bool,
     state: State<'_, AppState>,
 ) -> Result<Vec<routes::MadeRoute>, String> {
     let km = wish.metres / 1000.0;
     if !(1.0..=300.0).contains(&km) {
         return Err("choose a distance between 1 and 300 km".into());
     }
-    let dir = state.area_dir();
-    let h = state
-        .store
-        .setup()
-        .map_err(|e| e.to_string())?
-        .ok_or("set your home first")?
-        .home;
+    let planning = state.inner().clone();
     let through = if via.is_empty() {
         ""
     } else {
         " through your places"
     };
     let made = tauri::async_runtime::spawn_blocking(move || {
-        let (mut area, _) = loader::load(&dir).map_err(|_| "set your home first")?;
-        loader::place_home(&mut area, h.lat, h.lon, h.bearing_deg).map_err(|e| e.to_string())?;
+        let (area, _) = planning.map_to_plan_on(away)?;
         routes::make(&area, wish, &via)
     })
     .await
@@ -2525,7 +2638,10 @@ pub fn run() {
             ride_detail,
             add_route,
             make_routes,
-            home_map,
+            plan_map,
+            plan_away,
+            plan_landmarks,
+            plan_ground,
             list_routes,
             rename_route,
             open_komoot,

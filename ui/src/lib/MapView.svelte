@@ -19,7 +19,7 @@
   import { createTrail, TRAIL } from './trail'
   import { jersey, place, riderFromAbove, riderFromBehind, sizeFromSaddle } from './company'
   import type { Companion } from './types'
-  import type { Town } from './places'
+  import { landmarkData, landmarkLayers, NAME_SCALE, namePicture, type Landmark } from './landmarks'
   import { Map as MLMap, Marker, setWorkerUrl, type GeoJSONSource } from 'maplibre-gl'
   import 'maplibre-gl/dist/maplibre-gl.css'
   // MapLibre 6 parses GeoJSON in a worker it cannot locate once bundled;
@@ -62,8 +62,9 @@
     company?: Companion[]
     /** Places picked, numbered in this order, `[lon, lat]`. */
     pins?: [number, number][]
-    /** Named on the map, biggest first. */
-    towns?: Town[]
+    /** Named on the map, and clicked for themselves; null for a map without names. */
+    landmarks?: Landmark[] | null
+    onLandmark?: (landmark: Landmark) => void
     onMovePin?: (index: number, lon: number, lat: number) => void
     onPick?: (lon: number, lat: number) => void
     /** Whether something it was given is still not all on show. */
@@ -85,7 +86,8 @@
     skipped = [],
     company = [],
     pins = [],
-    towns = [],
+    landmarks = null,
+    onLandmark,
     onMovePin,
     onPick,
     onBusy,
@@ -110,7 +112,8 @@
   // Indexing a whole area takes a moment, so only when the data changes.
   let scenery = $derived.by(() => {
     planted = null
-    if (!geojson) return null
+    // Only a ride is drawn with trees, and indexing holds everything up.
+    if (!geojson || !follow) return null
     const features = (g: unknown) => (g as { features: SourceFeature[] }).features
     return createScenery(features(geojson), overlays ? features(overlays) : [])
   })
@@ -216,7 +219,13 @@
     m.on('load', () => {
       ready = true
     })
-    m.on('click', (e) => onPick?.(e.lngLat.lng, e.lngLat.lat))
+    m.on('click', (e) => {
+      const layers = ['landmark-dots', 'landmark-names'].filter((id) => m.getLayer(id))
+      const near = layers.length ? m.queryRenderedFeatures(e.point, { layers }) : []
+      const landmark = landmarks?.[Number(near[0]?.properties.i ?? -1)]
+      if (landmark && onLandmark) onLandmark(landmark)
+      else onPick?.(e.lngLat.lng, e.lngLat.lat)
+    })
     map = m
 
     // One camera owner while following: every frame eases toward the ride.
@@ -362,6 +371,7 @@
     if (existing) existing.setData(overlays as Roads)
     else map.addSource('overlays', { type: 'geojson', data: overlays as Roads })
     const below = map.getLayer('roads-paths') ? 'roads-paths' : undefined
+    const names = map.getLayer('road-names') ? 'road-names' : undefined
     // In drawing order: landuse first, so parks and water show over towns.
     const fills: [string, string][] = [
       ['urban', '#dcd5c8'],
@@ -394,7 +404,7 @@
           'fill-extrusion-height': ['get', 'height_m'],
           'fill-extrusion-color': '#c99b78',
         },
-      })
+      }, names)
     }
   })
 
@@ -655,28 +665,26 @@
     return () => markers.forEach((marker) => marker.remove())
   })
 
-  /** More names than this run into each other. */
-  const MOST_TOWNS = 14
+  // Landmarks and names, over everything that lies flat.
   $effect(() => {
-    if (!map || !geojson || !towns.length) return
-    const m = map
-    let [w, s, e, n] = [180, 90, -180, -90]
-    for (const f of (geojson as { features: SourceFeature[] }).features) {
-      const [lon, lat] = (f.geometry.coordinates as [number, number][])[0]
-      w = Math.min(w, lon)
-      e = Math.max(e, lon)
-      s = Math.min(s, lat)
-      n = Math.max(n, lat)
+    if (!ready || !map || !landmarks || !map.getLayer('roads')) return
+    const data = landmarkData(landmarks) as Roads
+    const existing = map.getSource('landmarks') as GeoJSONSource | undefined
+    if (existing) {
+      existing.setData(data)
+      return
     }
-    const markers = towns
-      .filter(([, lon, lat]) => lon > w && lon < e && lat > s && lat < n)
-      .slice(0, MOST_TOWNS)
-      .map(([name, lon, lat]) => {
-        const el = element('town', '')
-        el.textContent = name
-        return new Marker({ element: el }).setLngLat([lon, lat]).addTo(m)
-      })
-    return () => markers.forEach((marker) => marker.remove())
+    const m = map
+    m.setMissingStyleImageResolver((id) => {
+      const picture = m.hasImage(id) ? null : namePicture(id)
+      if (picture) m.addImage(id, picture, { pixelRatio: NAME_SCALE })
+    })
+    m.addSource('landmarks', { type: 'geojson', data })
+    for (const layer of landmarkLayers()) m.addLayer(layer as Parameters<typeof m.addLayer>[0])
+    for (const id of ['landmark-dots', 'landmark-names']) {
+      m.on('mouseenter', id, () => (m.getCanvas().style.cursor = 'pointer'))
+      m.on('mouseleave', id, () => (m.getCanvas().style.cursor = ''))
+    }
   })
 
   // While following, the camera is the rider: no dragging the map around,
@@ -809,15 +817,6 @@
     font: 700 1rem/1.45rem var(--font);
     text-align: center;
     cursor: grab;
-  }
-  :global(.town) {
-    pointer-events: none;
-    color: var(--ink);
-    font: 600 0.85rem/1 var(--font);
-    text-shadow:
-      0 0 3px #fff,
-      0 0 3px #fff,
-      0 0 3px #fff;
   }
   :global(.map-end) {
     background: #b3261e;

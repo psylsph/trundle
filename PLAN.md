@@ -340,7 +340,12 @@ leaves tarmac by default if there is a paved way out. Generated routes keep to
 tarmac, or seek tracks with **Off-Road** ticked. They pass the places the rider
 picked, in order; a one way route then ends at the last. The places win over the
 distance: if they alone are longer, that is the route. They are forgotten when
-Trundle closes. Raise `loader::REVISION` when
+Trundle closes. Places are picked on a map of the roads, woods, water and
+buildings with landmarks (cafés, pubs, sights, viewpoints, villages) from
+Overpass, kept per tile in `landmarks.json`; names are drawn as pictures, as
+MapLibre has no letters without a server. Anywhere in England can be the start
+instead of home: a map of 4–10 km round it is fetched (`plan_away`), and a route
+kept from it gets a map of its own. Raise `loader::REVISION` when
 the same downloads would build a different map: saved ones are then built again
 from the cache at the next start.
 

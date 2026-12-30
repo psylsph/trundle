@@ -21,11 +21,13 @@ import type {
   RoutePreview,
   SkipTo,
   RouteWish,
+  PlanMap,
   Setup,
   SetupDraft,
   Snap,
   TrainerInfo,
 } from './types'
+import type { Landmark } from './landmarks'
 
 export async function appInfo(): Promise<AppInfo> {
   return invoke('app_info')
@@ -149,13 +151,38 @@ export async function makeRoutes(
   wish: RouteWish,
   /** Places to pass through in this order, `[lon, lat]`. */
   via: [number, number][],
+  /** From the start fetched by `planAway`, not from home. */
+  away: boolean,
 ): Promise<MadeRoute[]> {
-  return invoke('make_routes', { wish, via })
+  return invoke('make_routes', { wish, via, away })
 }
 
-/** The roads of home's map, as GeoJSON, with no ride under way. */
-export async function homeMap(): Promise<unknown> {
-  return invoke('home_map')
+/** The map routes are made up on: home's, or the one `planAway` fetched. */
+export async function planMap(away: boolean): Promise<PlanMap> {
+  return invoke('plan_map', { away })
+}
+
+/** Fetch a map to make up routes on, starting near a place away from home. */
+export async function planAway(
+  { lat, lon }: Place,
+  radiusKm: number,
+  onProgress: (p: Progress) => void,
+): Promise<PlanMap> {
+  const progress = new Channel<Progress>()
+  progress.onmessage = onProgress
+  return invoke('plan_away', { lat, lon, radiusKm, progress })
+}
+
+/** Somewhere to head for on that map, downloaded the first time. */
+export async function planLandmarks(
+  away: boolean,
+): Promise<{ landmarks: Landmark[]; problem: string | null }> {
+  return invoke('plan_landmarks', { away })
+}
+
+/** Its buildings, woods and water: what is kept, or with `download` the rest too. */
+export async function planGround(away: boolean, download: boolean): Promise<Overlays> {
+  return invoke('plan_ground', { away, download })
 }
 
 /** Get the ride's map ready for the first-person scenery. */

@@ -7,11 +7,13 @@
     busy: boolean
     /** How many places it has to pass. */
     places: number
+    /** Where it starts, if not at home. */
+    from: string | null
     onPlaces: () => void
     onGenerate: () => void
   }
 
-  let { wish = $bindable(), busy, places, onPlaces, onGenerate }: Props = $props()
+  let { wish = $bindable(), busy, places, from, onPlaces, onGenerate }: Props = $props()
 
   let km = $state(wish.metres / 1000)
 
@@ -60,6 +62,7 @@
     {places ? `Places to Pass: ${places}` : 'Places to Pass'}
   </button>
   <button class="ghost" disabled={busy}>Generate Route</button>
+  {#if from}<p class="muted small" data-testid="route-from">Starts in {from}, not at home.</p>{/if}
 </form>
 
 <style>
@@ -84,6 +87,10 @@
     flex: 1;
     width: auto;
     min-width: 0;
+  }
+  p {
+    flex: 1 1 100%;
+    margin: 0;
   }
   label {
     display: flex;

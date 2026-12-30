@@ -60,15 +60,31 @@ vi.mock('./lib/bridge', async (original) => ({
     saved.push(route.name)
     return { ...route, preview, map: null }
   },
-  homeMap: async () => ({
-    features: [
-      { properties: { name: 'Pub Lane' }, geometry: { coordinates: [[-1, 51], [-0.9, 51]] } },
-      { properties: { name: 'unnamed' }, geometry: { coordinates: [[-1, 51.1], [-0.9, 51.1]] } },
+  planMap: async (away: boolean) => {
+    maps.push(away)
+    return { roads, start: [-1, 51] }
+  },
+  planAway: async (place: { name: string }, km: number) => {
+    if (place.name.startsWith('Cardiff')) throw new Error('England only')
+    maps.push(km)
+    return { roads: far, start: [-1.5, 52.7] }
+  },
+  planLandmarks: async () => ({
+    landmarks: [
+      { name: 'Tea Pot', kind: 'cafe', at: [-0.93, 51.0005] },
+      { name: 'Halt', kind: 'station', at: [-0.93, 51] },
     ],
+    problem: null,
   }),
-  searchPlace: async (name: string) => [{ name, lat: name === 'Paris' ? 48 : 51.1, lon: -0.95 }],
-  makeRoutes: async (wish: RouteWish, via: [number, number][]) => {
+  planGround: async (_: boolean, download: boolean) => ({
+    geojson: { features: [] },
+    missing: download ? 0 : 3,
+    problem: download ? 'too busy' : null,
+  }),
+  searchPlace: async (name: string) => [{ name: `${name}, England`, lat: name === 'Hill' ? 51.1 : 52.7, lon: name === 'Hill' ? -0.95 : -1.55 }],
+  makeRoutes: async (wish: RouteWish, via: [number, number][], away: boolean) => {
     wishes.push(wish)
+    aways.push(away)
     vias.push(via)
     if (wish.metres > 100_000) throw new Error('No route')
     const km = wish.metres / 1000
@@ -109,6 +125,17 @@ const home = vi.hoisted(() => ({ radius: 5 }))
 const turn = vi.hoisted(() => ({ come: () => {} }))
 const fetched = vi.hoisted((): (string | undefined)[] => [])
 const asked = vi.hoisted((): RideOptions[] => [])
+const aways = vi.hoisted((): boolean[] => [])
+const maps = vi.hoisted((): (boolean | number)[] => [])
+const roads = vi.hoisted(() => ({
+  features: [
+    { properties: { name: 'Pub Lane' }, geometry: { coordinates: [[-1, 51], [-0.9, 51]] } },
+    { properties: { name: 'unnamed' }, geometry: { coordinates: [[-1, 51.1], [-0.9, 51.1]] } },
+  ],
+}))
+const far = vi.hoisted(() => ({
+  features: [{ properties: { name: 'Far Lane' }, geometry: { coordinates: [[-1.6, 52.7], [-1.5, 52.7]] } }],
+}))
 const vias = vi.hoisted((): [number, number][][] => [])
 const map = vi.hoisted(() => ({ props: {} as Record<string, unknown> }))
 const wishes = vi.hoisted((): RouteWish[] => [])
@@ -473,17 +500,15 @@ describe('routes', () => {
     pick(-0.95, 51.05)
     expect((await screen.findByTestId('pin-error')).textContent).toContain('No road there')
 
-    // By name: on the map or not.
+    // By name, on the map.
     const find = async (name: string) => {
       await fireEvent.input(screen.getByTestId('pin-query'), { target: { value: name } })
       await fireEvent.click(screen.getByText('Search'))
-      await fireEvent.click(await screen.findByText(name))
+      await fireEvent.click(await screen.findByText(`${name}, England`))
     }
-    await find('Paris')
-    await screen.findByText(/^Paris is not on your map. It is \d+ km from home/)
     await find('Hill')
-    await screen.findByText('Unnamed Road')
-    await fireEvent.click(screen.getByLabelText('Move Unnamed Road Earlier'))
+    await screen.findByText('Hill')
+    await fireEvent.click(screen.getByLabelText('Move Hill Earlier'))
     move(1, -0.92, 51.001)
     move(1, -0.92, 51.05)
     await screen.findByText(/left where it was/)
@@ -503,6 +528,57 @@ describe('routes', () => {
     await fireEvent.click(await screen.findByText('Clear All'))
     await fireEvent.click(screen.getByText('Done'))
     await screen.findByText('Places to Pass')
+    wishes.length = 0
+  })
+
+  it('pass landmarks, and start away from home on a map of their own', async () => {
+    const screen = await start()
+    const open = async () => {
+      await fireEvent.click(screen.getByTestId('places'))
+      await screen.findByText('Show on the Map')
+    }
+    await open()
+    // Said, but nothing to wait for.
+    expect((await screen.findByTestId('wanting')).textContent).toContain('too busy')
+    const shown = () => (map.props.landmarks as { name: string }[]).map((l) => l.name)
+    expect(shown()).toEqual(['Tea Pot'])
+    await fireEvent.click(screen.getByLabelText('Stations'))
+    expect(shown()).toEqual(['Tea Pot', 'Halt'])
+    ;(map.props.onLandmark as (l: unknown) => void)((map.props.landmarks as unknown[])[0])
+    await screen.findByText('Tea Pot')
+
+    const go = async (name: string) => {
+      await fireEvent.input(screen.getByTestId('pin-query'), { target: { value: name } })
+      await fireEvent.click(screen.getByText('Search'))
+      await fireEvent.click(await screen.findByText(`${name}, England`))
+      expect((await screen.findByTestId('far')).textContent).toContain('km from home')
+      expect(labels(screen.container).filter((l) => lowerCased(l).length)).toEqual([])
+      await fireEvent.click(screen.getByTestId('start-there'))
+    }
+    // One that fails leaves everything as it was.
+    await go('Cardiff')
+    expect((await screen.findByTestId('pin-error')).textContent).toContain('England only')
+    screen.getByText('Starts at Home')
+    screen.getByText('Tea Pot')
+    await go('Swadlincote')
+    await screen.findByText('Starts in Swadlincote')
+    expect(screen.queryByText('Tea Pot')).toBeNull()
+    await fireEvent.click(screen.getByText('Done'))
+    expect(screen.getByTestId('route-from').textContent).toContain('Swadlincote')
+    await fireEvent.click(screen.getByText('Generate Route'))
+    await screen.findByText('Route Preview')
+    expect(aways.at(-1)).toBe(true)
+
+    // The map is still that one, until sent home.
+    await fireEvent.click(screen.getByText('Cancel'))
+    await open()
+    expect(maps.at(-1)).toBe(true)
+    await fireEvent.click(await screen.findByText('Back to Home'))
+    await screen.findByText('Starts at Home')
+    expect(maps.at(-1)).toBe(false)
+    await vi.waitFor(() => expect(screen.getByTestId('pins-done')).toHaveProperty('disabled', false))
+    await fireEvent.click(screen.getByTestId('pins-done'))
+    expect(screen.queryByTestId('route-from')).toBeNull()
     wishes.length = 0
   })
 

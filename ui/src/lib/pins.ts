@@ -1,5 +1,6 @@
 /** Places picked for a made-up route to pass through. */
 import type { Point } from './places'
+import type { RouteWish } from './types'
 
 export interface Pin {
   /** On a road, `[lon, lat]`. */
@@ -12,6 +13,12 @@ export interface Pin {
 export const OFF_ROAD_M = 500
 /** As many as one route may have; the shell checks this too. */
 export const MOST_PINS = 10
+
+/** How far round a start away from home its map has to reach for such a route. */
+export function mapRadiusKm({ metres, shape }: RouteWish): number {
+  const reach = metres / 1000 / (shape === 'loop' ? 4 : 1.3)
+  return Math.min(10, Math.max(4, Math.ceil(reach)))
+}
 
 const M_PER_DEGREE = 111_200
 

@@ -48,8 +48,11 @@ window.__TAURI_INTERNALS__ = {
     : { list_rides: [ride], ride_detail: ride, list_routes: ['Sunday Loop', 'A Rather Long Name for a Route Through Several Villages'].map((title, i) => ({
           name: title, title, distance_m: 42000, saved_unix_ms: 1.79e12, ready: !i,
           line: ride.line.map(([x, y]) => [x - i / 2, y - i / 5]) })),
-        home_map: { type: 'FeatureCollection', features: [[[-1.1, 51], [-0.9, 51.02]], [[-1, 50.93], [-1, 51.08]]].map((coordinates) => ({
-          type: 'Feature', properties: { id: 1, name: 'A Rather Long Name for a Lane', class: 'tertiary', rough: false }, geometry: { type: 'LineString', coordinates } })) },
+        plan_landmarks: { landmarks: [{ name: 'Tea Pot', kind: 'cafe', at: [-1.05, 51] }], problem: null },
+        plan_ground: { geojson: { type: 'FeatureCollection', features: [] }, missing: 0, problem: null },
+        search_place: [{ name: 'A Rather Long Name for a Town, Somewhere, England', lat: 52.7, lon: -1.5 }],
+        plan_map: { start: [-1, 51], roads: { type: 'FeatureCollection', features: [[[-1.1, 51], [-0.9, 51.02]], [[-1, 50.93], [-1, 51.08]]].map((coordinates) => ({
+          type: 'Feature', properties: { id: 1, name: 'A Rather Long Name for a Lane', class: 'tertiary', rough: false }, geometry: { type: 'LineString', coordinates } })) } },
         make_routes: [1, 2].map(() => ({ name: '42 km Rolling Loop North West', gpx: '', preview: route })),
         saved_areas: { home: [90.4, 30.6], areas: [
           { id: 'a', kind: 'home', away: [1, 0], bytes: 1.6e9, km2: 400, fetched_at: 1.79e9, on_map: true, routes: [], tiles: [[90, 30], [91, 30], [90, 31]] },
@@ -237,7 +240,6 @@ class Layout(unittest.TestCase):
     def test_places_to_pass(self):
         def check(page):
             page.click('Places to Pass', '.pins canvas')
-            page.wait_for("document.querySelector('.town')")
             page.pause(500)
             # A click on the map puts a numbered place on the road.
             page.js("""(() => {
@@ -248,6 +250,11 @@ class Layout(unittest.TestCase):
             page.wait_for("document.querySelector('.pin') || document.querySelector('.pins .err')")
             self.assertEqual(page.js("document.querySelectorAll('.pin').length"), 1)
             self.assertEqual(page.js("document.querySelectorAll('.pins li').length"), 1)
+            self.check_controls(page)
+            page.js("(() => { const i = document.querySelector('[data-testid=pin-query]');"
+                    " i.value = 'Town'; i.dispatchEvent(new Event('input', { bubbles: true })) })()")
+            page.click('Search', '.found')
+            page.click('A Rather Long', '.far')
             self.check_controls(page)
             page.click('Done', '.start')
             self.check_controls(page)

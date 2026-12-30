@@ -27,6 +27,7 @@ use std::sync::Mutex;
 use async_trait::async_trait;
 use rusqlite::{Connection, params};
 
+use crate::overpass::Landmark;
 use crate::source::{DataError, ElevationRaster, RoadWay, Source};
 use crate::tiles::{Bbox, TileId};
 
@@ -175,6 +176,21 @@ impl AreaCache {
         std::fs::create_dir_all(&dir).map_err(cache_err)?;
         let text = serde_json::json!(lines).to_string();
         std::fs::write(dir.join("rail_bridges.json"), text).map_err(cache_err)
+    }
+
+    pub fn cached_landmarks(&self, tile: TileId) -> Result<Option<Vec<Landmark>>, DataError> {
+        match std::fs::read(self.tile_dir(tile).join("landmarks.json")) {
+            Ok(bytes) => Ok(serde_json::from_slice(&bytes).ok()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(cache_err(e)),
+        }
+    }
+
+    pub fn put_landmarks(&self, tile: TileId, found: &[Landmark]) -> Result<(), DataError> {
+        let dir = self.tile_dir(tile);
+        std::fs::create_dir_all(&dir).map_err(cache_err)?;
+        let text = serde_json::json!(found).to_string();
+        std::fs::write(dir.join("landmarks.json"), text).map_err(cache_err)
     }
 
     /// Saved Ordnance Survey buildings for a tile, as rings of `[lon, lat]`.
