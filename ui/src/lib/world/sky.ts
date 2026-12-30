@@ -3,6 +3,7 @@ import * as THREE from 'three'
 import { wind } from './draw'
 import { lightOn, type Hour } from './hour'
 import { teachShadows } from './shade'
+import { hash } from './util'
 
 export const SUN_DIR = new THREE.Vector3(0, 1, 0)
 
@@ -68,6 +69,28 @@ function dome(): THREE.Mesh {
   return mesh
 }
 
+/** What stands round a street, for paintwork to reflect: the ground, and hedges
+ * and houses along the skyline. Without them there is no line across a car. */
+function skyline(light: THREE.Color): THREE.Group {
+  const group = new THREE.Group()
+  const lit = (r: number, g: number, b: number) =>
+    new THREE.MeshBasicMaterial({ color: new THREE.Color(r, g, b).multiply(light), side: THREE.DoubleSide, toneMapped: false })
+  group.add(new THREE.Mesh(new THREE.CircleGeometry(60, 32).rotateX(-Math.PI / 2).translate(0, -1, 0), lit(0.045, 0.045, 0.043)))
+  const AROUND = 48
+  for (let i = 0; i < AROUND; i++) {
+    const luck = (salt: number) => hash(i, 0, salt)
+    const house = luck(150) < 0.3
+    const tall = house ? 5 + 2 * luck(151) : 1.5 + 4 * luck(151) ** 2
+    const wall = new THREE.BoxGeometry((2 * Math.PI * 20) / AROUND + 0.4, tall, 0.5)
+    const mesh = new THREE.Mesh(wall, house ? lit(0.06, 0.034, 0.026) : lit(0.014, 0.022, 0.008))
+    const a = (i / AROUND) * 2 * Math.PI
+    mesh.position.set(Math.cos(a) * 20, tall / 2 - 1, Math.sin(a) * 20)
+    mesh.rotation.y = -a + Math.PI / 2
+    group.add(mesh)
+  }
+  return group
+}
+
 const UP = new THREE.Vector3(0, 1, 0)
 
 /** The far shadows are drawn again once the rider is this far from their
@@ -99,26 +122,34 @@ export function createSky(scene: THREE.Scene, renderer: THREE.WebGLRenderer) {
   /** Frames since the far shadows were drawn, and whether they are out of date. */
   let age = 0
   let old = true
-  let mirror: THREE.WebGLRenderTarget | null = null
+  let mirrors: THREE.WebGLRenderTarget[] = []
   const [right, top] = [new THREE.Vector3(), new THREE.Vector3()]
 
-  /** The sky as shiny things reflect it. */
+  /** The sky as shiny things reflect it, alone and over a street. */
   function reflect() {
     const alone = new THREE.Scene()
     const copy = new THREE.Mesh(sky.geometry, sky.material)
     copy.scale.setScalar(0.01)
     alone.add(copy)
     const maker = new THREE.PMREMGenerator(renderer)
-    const next = maker.fromScene(alone, 0.01)
+    const open = maker.fromScene(alone, 0.01)
+    const light = LIT.sunCol.value.clone().multiplyScalar(Math.max(0.1, SUN_DIR.y)).add(LIT.skyCol.value)
+    const round = skyline(light)
+    alone.add(round)
+    const street = maker.fromScene(alone, 0.004)
     maker.dispose()
-    mirror?.dispose()
-    mirror = next
-    return next.texture
+    for (const o of round.children as THREE.Mesh[]) {
+      o.geometry.dispose()
+      ;(o.material as THREE.Material).dispose()
+    }
+    for (const m of mirrors) m.dispose()
+    mirrors = [open, street]
+    return { open: open.texture, street: street.texture }
   }
 
   return {
-    /** Light everything for an hour, and give back the sky to reflect. */
-    setHour(hour: Hour, winter: number): THREE.Texture {
+    /** Light everything for an hour, and give back what there is to reflect. */
+    setHour(hour: Hour, winter: number) {
       const l = lightOn(hour, winter)
       const [a, e] = [l.azimuth, l.elevation].map(THREE.MathUtils.degToRad)
       SUN_DIR.set(Math.sin(a) * Math.cos(e), Math.sin(e), -Math.cos(a) * Math.cos(e))
@@ -199,7 +230,7 @@ export function createSky(scene: THREE.Scene, renderer: THREE.WebGLRenderer) {
       age = 0
     },
     dispose() {
-      mirror?.dispose()
+      for (const m of mirrors) m.dispose()
     },
   }
 }

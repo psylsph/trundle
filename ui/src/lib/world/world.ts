@@ -229,8 +229,8 @@ export class World {
     const { lamps, exposure } = lightOn(hour, this.look.winter)
     const sky = this.sky.setHour(hour, this.look.winter)
     for (const [name, m] of Object.entries(this.materials.parts))
-      if (name === 'walls' && m instanceof THREE.MeshStandardMaterial) m.envMap = sky
-    this.cars.material.envMap = sky
+      if (name === 'walls' && m instanceof THREE.MeshStandardMaterial) m.envMap = sky.open
+    this.cars.material.envMap = sky.street
     this.asleep = hour === 'dusk'
     WINDOWS.lit.value = lamps
     const { lamp, pool } = this.materials.parts as Record<string, THREE.MeshBasicMaterial>

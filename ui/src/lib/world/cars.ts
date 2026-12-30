@@ -2,15 +2,18 @@
 import * as THREE from 'three'
 import { mergeGeometries, toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js'
 import { CAR, CARS, PAINTS, type CarKind } from './parking'
-import type { Point } from './util'
+import { lerp, type Point } from './util'
 
 const GLASS: Point = [0.016, 0.02, 0.024]
 const BLACK: Point = [0.012, 0.012, 0.013]
 const PAINT: Point = [1, 1, 1]
-const METAL: Point = [0.34, 0.35, 0.36]
+const METAL: Point = [0.42, 0.43, 0.44]
 
-/** `own`: of its own colour, whatever the paint. */
-function dyed(g: THREE.BufferGeometry, colour: Point, own = 1) {
+/** What a part is made of: lacquered in the car's own paint, or else of its own
+ * colour, dull or shiny. */
+const [LACQUER, DULL, SHINY] = [0, 1, 2]
+
+function dyed(g: THREE.BufferGeometry, colour: Point, own = DULL) {
   const flat = g.index ? g.toNonIndexed() : g
   const count = flat.getAttribute('position').count
   flat.setAttribute('color', new THREE.Float32BufferAttribute(Array.from({ length: count }, () => colour).flat(), 3))
@@ -38,13 +41,15 @@ function shell(ribs: Rib[]) {
     for (const k of [0, 1, 2, 0, 2, 3]) {
       at.push(...points[k])
       colour.push(...c)
-      own.push(c === PAINT ? 0 : 1)
+      own.push(c === PAINT ? LACQUER : c === GLASS ? SHINY : DULL)
     }
   }
   const row = ({ x, sill, waist, top, wide: [a, b, c] }: Rib, z: number): Point[] => [
     [x, sill, z * a * 0.94],
     [x, sill + 0.16, z * a],
-    [x, waist, z * b],
+    // Fuller below the windows than at them, so that light runs along it.
+    [x, lerp(sill + 0.16, waist, 0.55), z * (Math.max(a, b) + 0.018)],
+    [x, waist, z * (b - 0.022)],
     [x, top, z * c],
     [x, top + (top > waist + 0.1 ? 0.035 : 0.02), 0],
   ]
@@ -53,7 +58,7 @@ function shell(ribs: Rib[]) {
       // From the front backwards.
       const [p, q] = [row(ribs[i - 1], z), row(ribs[i], z)]
       const { side, over } = ribs[i - 1]
-      const paint = [BLACK, PAINT, side === 'glass' ? GLASS : PAINT, over === 'glass' ? GLASS : PAINT]
+      const paint = [BLACK, PAINT, PAINT, side === 'glass' ? GLASS : PAINT, over === 'glass' ? GLASS : PAINT]
       paint.forEach((c, k) => {
         const face = [p[k], q[k], q[k + 1], p[k + 1]]
         quad(z > 0 ? face.reverse() : face, c)
@@ -66,7 +71,7 @@ function shell(ribs: Rib[]) {
   // The two ends.
   for (const [rib, isFront] of [[ribs[0], true], [ribs[ribs.length - 1], false]] as const) {
     const [l, r] = [row(rib, 1), row(rib, -1)]
-    for (let k = 0; k < 4; k++) {
+    for (let k = 0; k < 5; k++) {
       const face = [l[k], r[k], r[k + 1], l[k + 1]]
       quad(isFront ? face : face.reverse(), k ? PAINT : BLACK)
     }
@@ -150,25 +155,25 @@ function shapeOf(kind: CarKind): Shape {
 function carOf(kind: CarKind) {
   const { ribs, axles, wide, wheel, lights, doors, mirror } = shapeOf(kind)
   const [front, back] = [ribs[0].x, ribs[ribs.length - 1].x]
-  const box = (size: Point, at: Point, colour: Point, own = 1) =>
+  const box = (size: Point, at: Point, colour: Point, own = DULL) =>
     dyed(new THREE.BoxGeometry(...(size as [number, number, number])).translate(at[0], at[1], at[2]), colour, own)
-  const disc = (r: number, x: number, z: number, thick: number, colour: Point, sides = 18) =>
-    dyed(new THREE.CylinderGeometry(r, r, thick, sides).rotateX(Math.PI / 2).translate(x, wheel, z), colour)
+  const disc = (r: number, x: number, z: number, thick: number, colour: Point, sides = 18, own = DULL) =>
+    dyed(new THREE.CylinderGeometry(r, r, thick, sides).rotateX(Math.PI / 2).translate(x, wheel, z), colour, own)
   const waist = ribs.find((r) => r.x < 0.5)!.waist
   return mergeGeometries([
     shell(ribs),
     ...[1, -1].flatMap((s) => [
       ...axles.flatMap((x) => [
         // The arch, the tyre in it and the wheel in that.
-        disc(wheel + 0.055, x, s * (wide - 0.06), 0.13, BLACK, 20),
-        disc(wheel, x, s * (wide - 0.09), 0.21, [0.02, 0.02, 0.021]),
-        disc(wheel * 0.66, x, s * (wide - 0.085), 0.215, METAL, 12),
-        disc(wheel * 0.2, x, s * (wide - 0.085), 0.225, [0.1, 0.1, 0.1], 8),
+        disc(wheel + 0.055, x, s * (wide - 0.045), 0.13, BLACK, 20),
+        disc(wheel, x, s * (wide - 0.08), 0.21, [0.02, 0.02, 0.021]),
+        disc(wheel * 0.66, x, s * (wide - 0.078), 0.215, METAL, 12, SHINY),
+        disc(wheel * 0.2, x, s * (wide - 0.078), 0.225, [0.1, 0.1, 0.1], 8),
       ]),
-      ...doors.map((x) => box([0.012, waist - 0.48, 0.02], [x, (waist + 0.4) / 2, s * (wide - 0.007)], BLACK)),
-      box([0.14, 0.1, 0.17], [mirror, waist + 0.09, s * (wide + 0.04)], PAINT, 0),
-      box([0.1, 0.11, 0.3], [front - 0.1, lights[0] - 0.01, s * 0.54], [0.8, 0.82, 0.84]),
-      box([0.08, 0.17, 0.2], [back + 0.05, lights[1], s * 0.62], [0.38, 0.008, 0.008]),
+      ...doors.map((x) => box([0.012, waist - 0.48, 0.05], [x, (waist + 0.4) / 2, s * (wide - 0.004)], BLACK)),
+      box([0.14, 0.1, 0.17], [mirror, waist + 0.09, s * (wide + 0.04)], PAINT, LACQUER),
+      box([0.1, 0.11, 0.3], [front - 0.1, lights[0] - 0.01, s * 0.54], [0.8, 0.82, 0.84], SHINY),
+      box([0.08, 0.17, 0.2], [back + 0.05, lights[1], s * 0.62], [0.38, 0.008, 0.008], SHINY),
     ]),
     // Grille and plates: white in front and yellow behind.
     box([0.06, 0.12, 0.9], [front - 0.018, 0.4, 0], BLACK),
@@ -179,16 +184,32 @@ function carOf(kind: CarKind) {
 
 export function createCars() {
   const shapes = CARS.map(carOf)
-  const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.32, metalness: 0.05 })
+  const material = new THREE.MeshPhysicalMaterial({
+    vertexColors: true,
+    roughness: 0.5,
+    clearcoat: 1,
+    clearcoatRoughness: 0.03,
+    envMapIntensity: 1.25,
+  })
   material.onBeforeCompile = (s) => {
     s.vertexShader = s.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute float own;')
+      .replace('#include <common>', '#include <common>\nattribute float own; varying float vOwn;')
       .replace(
         '#include <color_vertex>',
         `#include <color_vertex>
+        vOwn = own;
         #ifdef USE_INSTANCING_COLOR
-          vColor.rgb = mix(vColor.rgb, color.rgb, own);
+          vColor.rgb = mix(vColor.rgb, color.rgb, min(own, 1.));
         #endif`,
+      )
+    s.fragmentShader = s.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying float vOwn;')
+      .replace(
+        '#include <lights_physical_fragment>',
+        `#include <lights_physical_fragment>
+        // No lacquer on rubber; and glass is a better mirror than paint.
+        if (vOwn > .5) material.clearcoat = vOwn < 1.5 ? 0. : 1.;
+        if (vOwn > 1.5) material.clearcoatF0 = vec3(.08);`,
       )
   }
   return {

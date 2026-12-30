@@ -553,6 +553,7 @@ Visual stages:
     for, and nothing about the ride depends on it. The worker places parked cars
     and the pavements people walk (`world/parking.ts`); cars stand on drives and
     half on the pavement in streets with room, clear of junctions and drives.
+    Their paint and glass reflect the sky over a made-up skyline (`sky.ts`).
     Birds (`world/birds.ts`) belong to a place and a season: swallows in summer,
     crowds of rooks in winter. One stranger at a time is on the road
     (`world/traffic.ts`), a cyclist or, away from houses, a horse and rider, met
