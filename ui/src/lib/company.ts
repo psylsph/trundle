@@ -28,6 +28,8 @@ const JERSEYS: Record<string, string> = {
   Sam: '#f2b705',
   Kit: '#0fa3a3',
 }
+/** The rider, as drawn in third person. */
+export const YOU = { name: 'You', colour: '#c4127e' }
 export const jersey = (c: Companion) => (c.ghost ? '#f4f7f8' : (JERSEYS[c.name] ?? '#1769c2'))
 
 /** Where they are, in words: a race goes by time, company by distance. */

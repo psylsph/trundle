@@ -4,7 +4,8 @@
   import { DETAILS, display, fillScreen, keepDisplay, SOUNDS, TIMES } from './display.svelte'
   import { POWER_WINDOWS } from './power'
 
-  let { disabled = false }: { disabled?: boolean } = $props()
+  /** `detailed`: the detailed scenery is on show, whatever Rider’s View is. */
+  let { disabled = false, detailed = false }: { disabled?: boolean; detailed?: boolean } = $props()
 
   function chooseDetail() {
     // Automatic starts afresh, not from where slow frames once left it.
@@ -38,10 +39,10 @@
   Rider’s View
   <select bind:value={display.scenery} onchange={keepDisplay} {disabled} data-testid="scenery">
     <option value="simple">Simple Scenery</option>
-    <option value="detailed">Detailed Scenery (Trial)</option>
+    <option value="detailed">Detailed Scenery</option>
   </select>
 </label>
-{#if display.scenery === 'detailed'}
+{#if detailed || display.scenery === 'detailed'}
   <label class="row">
     Scenery Detail
     <select bind:value={display.detail} onchange={chooseDetail} {disabled} data-testid="detail">

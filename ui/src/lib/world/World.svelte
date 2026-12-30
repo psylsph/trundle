@@ -1,6 +1,6 @@
 <script lang="ts">
-  // The detailed first-person view (PLAN §9 Stage C): follows the ride through
-  // scenery built from the map as it goes.
+  // The detailed view (PLAN §9 Stage C), from the saddle or behind the bike:
+  // follows the ride through scenery built from the map as it goes.
   import { keep } from '../choices'
   import { onMount, untrack } from 'svelte'
   import { sceneHills, sceneOpen, sceneSquare, sceneWay } from '../bridge'
@@ -8,7 +8,7 @@
   import MiniMap from '../MiniMap.svelte'
   import { display } from '../display.svelte'
   import type { Frame } from '../types'
-  import { eyeOf, fromView, keepLeft, nextLevel, toView } from './eye'
+  import { chaseOf, eyeOf, fromChase, fromView, keepLeft, nextLevel, toView } from './eye'
   import { hourAt, type Hour } from './hour'
   import { Line } from './line'
   import { LEVELS, World, type Level } from './world'
@@ -23,13 +23,15 @@
     /** Metres of it left, and what changes when it does. */
     left: number
     route: unknown
+    /** Third person: from behind the bike, with the rider on it. */
+    chase?: boolean
     /** Show how fast it draws. */
     debug: boolean
     /** It cannot be shown after all. */
     onProblem: (problem: string) => void
   }
 
-  let { frame, geojson, overlays, trail, left, route, debug, onProblem }: Props = $props()
+  let { frame, geojson, overlays, trail, left, route, chase = false, debug, onProblem }: Props = $props()
 
   let host: HTMLDivElement
   let world = $state.raw<World | null>(null)
@@ -91,6 +93,7 @@
 
     let last = performance.now()
     let shown: View | null = null
+    let behind: View | null = null
     const line = new Line()
     let out: number | null = null
     let drawn = 0
@@ -101,9 +104,13 @@
       last = now
       if (!frame) return
       shown = glide(shown, toView(eyeOf(frame, line)), dt, SWING.street)
+      behind = glide(behind, toView(chaseOf(frame, line)), dt, SWING.street)
       out = keepLeft(out, frame.snap.surface, dt)
       try {
-        made.draw(fromView(shown, out), dt, left, line.company(frame))
+        const eyes = fromView(shown, out)
+        const others = line.company(frame)
+        if (chase) made.draw(fromChase(behind, out), dt, left, [...others, line.rider(frame, out)], eyes)
+        else made.draw(eyes, dt, left, others)
       } catch (e) {
         cancelAnimationFrame(running)
         onProblem(String(e))

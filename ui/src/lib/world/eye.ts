@@ -22,6 +22,36 @@ export function heightAhead(ahead: [number, number][], d: number): number {
   return a[1] + ((b[1] - a[1]) * (d - a[0])) / (b[0] - a[0] || 1)
 }
 
+/** The camera behind the bike in third person: how far back, how far above the
+ * road there, and how far down it looks (radians), which keeps the bike clear of
+ * the junction sign. High enough to see over
+ * hedges on the inside of a bend. */
+const BACK_M = 5.5
+const CHASE_UP_M = 2.5
+const DOWN = 0.2
+/** The camera swings round about this late, so it is told of bends as early. */
+const SWING_S = 0.5
+
+/** The bike, and which way the camera behind it looks. The camera keeps to the
+ * road just ridden: straight back from the bike is off it on a bend. */
+export function chaseOf(frame: Frame, line: Line): Eye {
+  const { e, n } = line.at(frame)
+  const lead = Math.min(8, frame.snap.speed * SWING_S)
+  const { heading, back, ahead } = line.trail(BACK_M, lead, LOOK_M)
+  return { e, n, heading, up: back, pitch: Math.atan((ahead - back) / (LOOK_M + BACK_M)) - DOWN }
+}
+
+/** The smoothed view as a camera behind a bike `left` metres out. */
+export function fromChase(v: View, left: number): Eye {
+  const bike = fromView(v, left)
+  return {
+    ...bike,
+    e: bike.e - Math.cos(bike.heading) * BACK_M,
+    n: bike.n - Math.sin(bike.heading) * BACK_M,
+    up: v.ground + CHASE_UP_M,
+  }
+}
+
 export function eyeOf(frame: Frame, line: Line): Eye {
   const here = heightAhead(frame.ahead, 0)
   return {

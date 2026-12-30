@@ -79,6 +79,9 @@ const GOING = {
   tuck: `if (fract(float(gl_VertexID / 4) * .618034 + .01) < gone * 2. - 1.) transformed = vec3(0., .3, 0.);
         transformed.yz *= mix(vec2(1.), vec2(.7, .4), gone);`,
 }
+/** Leaves nearer the camera than this shrink away, metres; 0 for never. Behind the
+ * bike it is among low branches, which would hide the rider. */
+export const CLEARING = { value: 0 }
 export function plant(
   material: THREE.MeshLambertMaterial,
   { sway, fade, going, pictured = false }: { sway: number; going: keyof typeof GOING; fade: { value: THREE.Vector2 }; /** A picture is there by half way, for it to fade out over. */ pictured?: boolean },
@@ -87,6 +90,7 @@ export function plant(
     s.uniforms.uTime = wind
     s.uniforms.fade = fade
     s.uniforms.samples = SAMPLES
+    s.uniforms.clearing = CLEARING
     s.vertexShader = s.vertexShader
       .replace('#include <common>', '#include <common>\nuniform float uTime; uniform vec2 fade;')
       .replace(
@@ -103,10 +107,11 @@ export function plant(
         transformed.xz += vec2(.8, .5) * gust * ${sway.toFixed(3)} * position.y;`,
       )
     s.fragmentShader = s.fragmentShader
-      .replace('#include <common>', `#include <common>\n${COVER}`)
+      .replace('#include <common>', `#include <common>\nuniform float clearing;\n${COVER}`)
       .replace(
         '#include <alphatest_fragment>',
         `#ifdef USE_ALPHATEST
+          ${going === 'sink' ? '' : 'if (clearing > 0.) diffuseColor.a *= smoothstep(clearing * .5, clearing, length(vViewPosition));'}
           diffuseColor.a = cover(diffuseColor.a, vMapUv, vec2(textureSize(map, 0)), alphaTest);
           if (diffuseColor.a < mix(.5, .1, samples)) discard;
         #endif`,

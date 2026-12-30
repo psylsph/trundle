@@ -1,9 +1,9 @@
-// The live first-person world: squares of scenery that come and go round the
+// The live world of the first- and third-person views: squares of scenery that come and go round the
 // rider, and the hills beyond them.
 import * as THREE from 'three'
 import type { Done, Job } from './build.worker'
 import BuildWorker from './build.worker?worker'
-import { geometry, picture, SAMPLES, wind } from './draw'
+import { CLEARING, geometry, picture, SAMPLES, wind } from './draw'
 import { farTrees, treeMaterial, treeShade } from './far-trees'
 import { LIGHTS, type Hour } from './hour'
 import { createLeaves } from './leaves'
@@ -22,11 +22,14 @@ import { hash, SQUARE } from './util'
 
 /** `glow`: round bright things, when it is dark enough to need it. `corners`:
  * shade in them. `soft`: how blurred the edges of shadows are.
- * `pixels`: the most drawn at once, however big the window. */
+ * `pixels`: the most drawn at once, however big the window.
+ * `grass`: how far it is whole, and gone. It sinks into the ground between, which
+ * looks like growing unless it is far off and slow; `tufts`, the share of them
+ * drawn, pays for the distance. */
 export const LEVELS = {
-  low: { glow: false, corners: false, soft: 1, ratio: 0.8, pixels: 1.1e6, shadow: 1024, radius: 30, far: 150, tree: [28, 42], hedge: [22, 34], grass: [12, 22] },
-  medium: { glow: true, corners: false, soft: 1, ratio: 1, pixels: 2.2e6, shadow: 2048, radius: 48, far: 240, tree: [36, 54], hedge: [34, 50], grass: [24, 40] },
-  high: { glow: true, corners: true, soft: 2.5, ratio: 2, pixels: Infinity, shadow: 4096, radius: 95, far: 300, tree: [95, 125], hedge: [80, 110], grass: [38, 62] },
+  low: { glow: false, corners: false, soft: 1, ratio: 0.8, pixels: 1.1e6, shadow: 1024, radius: 30, far: 150, tree: [28, 42], hedge: [22, 34], grass: [20, 65], tufts: 0.3 },
+  medium: { glow: true, corners: false, soft: 1, ratio: 1, pixels: 2.2e6, shadow: 2048, radius: 48, far: 240, tree: [36, 54], hedge: [34, 50], grass: [28, 80], tufts: 0.5 },
+  high: { glow: true, corners: true, soft: 2.5, ratio: 2, pixels: Infinity, shadow: 4096, radius: 95, far: 300, tree: [95, 125], hedge: [80, 110], grass: [40, 110], tufts: 1 },
 }
 export type Level = keyof typeof LEVELS
 
@@ -44,6 +47,10 @@ const CELLS_A_FRAME = 2
  * casts much the same shadow, in far less time. */
 const SHADE_LEAVES = 0.25
 const SHADE_HEDGE = 0.4
+
+/** In third person, leaves this near the camera are out of the way: as far as
+ * the bike. */
+const CLEAR_M = 6
 
 /** Where the scenery comes from. */
 export interface Supply {
@@ -211,6 +218,9 @@ export class World {
   }
 
   setLevel(level: Level) {
+    // As much grass as this level has.
+    if (LEVELS[level].tufts !== LEVELS[this.level].tufts)
+      for (const plot of this.plots.values()) for (const c of plot.cells) this.uproot(plot, c)
     this.level = level
     const q = LEVELS[level]
     this.plants.FADE.value.fromArray(q.tree)
@@ -256,7 +266,8 @@ export class World {
     return { triangles, calls, squares: this.plots.size, near: NEAR.value.z, level: this.level }
   }
 
-  draw(eye: Eye, dt: number, left: number, company: Seen[]) {
+  /** `bike`: where the rider's own eyes are, if not looking through them. */
+  draw(eye: Eye, dt: number, left: number, company: Seen[], bike = eye) {
     const { e, n } = eye
     const here = this.origin
     // Far from where it was laid, positions lose their fine detail.
@@ -267,6 +278,7 @@ export class World {
     if (this.open) this.stream(e, n)
     const [x, z] = this.spot(e, n)
     wind.value += dt
+    CLEARING.value = bike === eye ? 0 : CLEAR_M
     const [cos, sin] = [Math.cos(eye.heading), Math.sin(eye.heading)]
     const ahead = new THREE.Vector3(cos, 0, -sin)
     this.camera.position.set(x, eye.up, z)
@@ -275,8 +287,10 @@ export class World {
     this.tend(e, n)
     this.paintWay(left)
     this.riders.draw(company, dt, WINDOWS.lit.value > 0, (e, n) => this.spot(e, n))
-    this.torch.position.set(x, eye.up - 0.5, z)
-    this.torch.target.position.set(x + cos * 12, eye.up - 1.9 + Math.tan(eye.pitch) * 12, z - sin * 12)
+    const [bx, bz] = this.spot(bike.e, bike.n)
+    const [bcos, bsin] = [Math.cos(bike.heading), Math.sin(bike.heading)]
+    this.torch.position.set(bx, bike.up - 0.5, bz)
+    this.torch.target.position.set(bx + bcos * 12, bike.up - 1.9 + Math.tan(bike.pitch) * 12, bz - bsin * 12)
     if (this.post) this.post.render()
     else this.renderer.render(this.scene, this.camera)
   }
@@ -447,10 +461,11 @@ export class World {
   // ---- Whole plants, close by ----
   private tend(e: number, n: number) {
     const q = LEVELS[this.level]
+    const reach = Math.max(q.tree[1], q.grass[1])
     let trees = 0
     const wanted: { plot: Plot; cell: Plot['cells'][number]; d: number }[] = []
     for (const plot of this.plots.values()) {
-      if (distanceTo(plot.x, plot.y, e, n) > q.tree[1] + CELL) {
+      if (distanceTo(plot.x, plot.y, e, n) > reach + CELL) {
         for (const c of plot.cells) this.uproot(plot, c)
         continue
       }
@@ -458,8 +473,8 @@ export class World {
         const [x, y] = [plot.x * SQUARE + cell.x, plot.y * SQUARE + cell.y]
         const d = Math.hypot(x - e, y - n) - CELL * 0.71
         if (d < 25) trees += cell.trees.length / TREE
-        if (d > q.tree[1] + CELL) this.uproot(plot, cell)
-        if (d < q.tree[1] && !cell.planted) wanted.push({ plot, cell, d })
+        if (d > reach + CELL) this.uproot(plot, cell)
+        if (d < reach && !cell.planted) wanted.push({ plot, cell, d })
         if (!cell.planted) continue
         for (const m of cell.planted.children) m.visible = d < (m.userData.until as number[])[1]
       }
@@ -556,8 +571,13 @@ export class World {
       const v = 0.75 + 0.4 * hash((t[0] + ox) * 5, (t[1] + oy) * 5, 34)
       return [v * (t[5] ? 0.95 : 1.08), v, v * 0.9]
     }
-    many(grass.geometry, grass.material, split(cell.grass, TUFT), q.grass, 0, even, blade)
-    many(parsley.geometry, parsley.material, split(cell.parsley, TUFT), q.grass, 0, even, blade)
+    // The same ones each time, and wider where there are fewer.
+    const some = (all: Float32Array) =>
+      split(all, TUFT).filter((t) => hash((t[0] + ox) * 7, (t[1] + oy) * 7, 37) < q.tufts)
+    const wide = q.tufts ** -0.25
+    const tuft = (t: Float32Array): [number, number, number] => [t[3] * wide, t[3], t[3] * wide]
+    many(grass.geometry, grass.material, some(cell.grass), q.grass, 0, tuft, blade)
+    many(parsley.geometry, parsley.material, some(cell.parsley), q.grass, 0, tuft, blade)
     // Their solid middles cast the shadows.
     const leafy = (o: Float32Array): [number, number, number] => {
       const v = 0.85 + 0.3 * hash(o[0] + ox, o[1] + oy, 36)
@@ -565,7 +585,7 @@ export class World {
     }
     many(clipped.geometry, clipped.material, split(cell.clipped, HEDGE), q.hedge, 0, (h) => [1, h[3], h[5]], leafy)
     many(shrub.geometry, shrub.material, split(cell.shrubs, TUFT), q.hedge, SHADE_HEDGE, even, leafy)
-    many(flowers.geometry, flowers.material, split(cell.flowers, TUFT), q.hedge, 0, even, (t) => {
+    many(flowers.geometry, flowers.material, split(cell.flowers, TUFT), q.grass, 0, even, (t) => {
       const v = 0.85 + 0.3 * hash((t[0] + ox) * 5, (t[1] + oy) * 5, 35)
       return [v, v, v]
     })

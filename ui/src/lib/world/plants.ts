@@ -333,6 +333,6 @@ export function createPlants(renderer: THREE.WebGLRenderer) {
     shrub: { geometry: shrub, material: hedgeLeaf },
     grass: { geometry: tuft(0.95, 0.42), material: grassy(blades(41, false)) },
     parsley: { geometry: tuft(1.0, 0.85), material: grassy(blades(42, true)) },
-    flowers: { geometry: tuft(0.95, 0.75), material: plant(new THREE.MeshLambertMaterial({ map: border(), alphaTest: 0.32, side: THREE.DoubleSide, vertexColors: true }), { sway: 0.05, going: 'sink', fade: HEDGE }) },
+    flowers: { geometry: tuft(0.95, 0.75), material: plant(new THREE.MeshLambertMaterial({ map: border(), alphaTest: 0.32, side: THREE.DoubleSide, vertexColors: true }), { sway: 0.05, going: 'sink', fade: GRASS }) },
   }
 }

@@ -13,6 +13,8 @@ export interface Seen {
   up: number
   heading: number
   pitch: number
+  /** Turns of the pedals a minute, if known; otherwise they turn while moving. */
+  cadence?: number
 }
 
 /** Seconds to close two thirds of a gap, as for the rider's own eyes. */
@@ -329,7 +331,8 @@ export function createRiders(scene: THREE.Scene) {
           const went = Math.hypot(r.at.e - from.e, r.at.n - from.n)
           const speed = dt > 0 ? went / dt : 0
           r.spin = (r.spin + went / WHEEL) % (2 * Math.PI)
-          if (speed > 0.6) r.pedal = (r.pedal + dt * CADENCE * 2 * Math.PI) % (2 * Math.PI)
+          const turns = who.cadence === undefined ? (speed > 0.6 ? CADENCE : 0) : who.cadence / 60
+          r.pedal = (r.pedal + dt * turns * 2 * Math.PI) % (2 * Math.PI)
           const wanted = dt > 0 ? clamp((speed * by) / dt / 9.81, -0.35, 0.35) : 0
           r.lean = lerp(r.lean, wanted, 1 - Math.exp(-dt / 0.25))
         }

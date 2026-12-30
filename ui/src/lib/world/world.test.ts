@@ -3,7 +3,7 @@ import * as THREE from 'three'
 import { buildBridge, corners } from './bridges'
 import { HEADROOM, offRoad, sweep } from './clear'
 import { boxes, buildHouses, clearOf, joined, stepped } from './houses'
-import { fromView, heightAhead, keepLeft, nextLevel, toView } from './eye'
+import { chaseOf, fromChase, fromView, heightAhead, keepLeft, nextLevel, toView } from './eye'
 import { patch } from './hills'
 import { hourAt, sunAt } from './hour'
 import { along, headings } from './join'
@@ -416,6 +416,60 @@ describe('the line ridden', () => {
     expect(back.every((s) => Number.isFinite(s.e + s.heading))).toBe(true)
     expect(Math.abs(back.at(-1)!.heading)).toBeCloseTo(Math.PI)
     expect(ride(line, (d) => [500, d], 0, 0)[0]).toMatchObject({ e: 500, n: 0 })
+  })
+})
+
+describe('the camera behind the bike', () => {
+  const frame = (at: number[], heading: number, road: number[][], speed = 0) =>
+    ({
+      snap: { position: at.slice(0, 2), heading, speed, surface: 'paved' },
+      tel: { cadence_rpm: 80 },
+      road,
+      company: [],
+    }) as unknown as Frame
+  /** East to the corner at 0, then north. */
+  const bend = (d: number) => (d < 0 ? [d, 0, 50] : [0, d, 50])
+  const camera = (line: Line, f: Frame) => fromChase(toView(chaseOf(f, line)), 0)
+  const at = (line: Line, d: number, speed = 0) => {
+    const road = Array.from({ length: 20 }, (_, k) => bend(d + 2 * k))
+    return camera(line, frame(bend(d), d < 0 ? 0 : Math.PI / 2, road, speed))
+  }
+
+  it('starts straight behind, above the road and looking down at the rider', () => {
+    const eye = at(new Line(), -30)
+    expect(eye.e).toBeCloseTo(-35.5, 1)
+    expect(eye.n).toBeCloseTo(0)
+    expect(eye.up).toBeCloseTo(52.5)
+    expect(eye.pitch).toBeLessThan(0)
+  })
+
+  it('keeps near the road round a corner, with the rider in front of it', () => {
+    const line = new Line()
+    for (let d = -30; d <= 30; d += 0.5) {
+      const eye = at(line, d)
+      const off = eye.e < 0 && eye.n < 0 ? Math.abs(eye.n) : Math.min(Math.abs(eye.e), Math.abs(eye.n))
+      expect(off).toBeLessThan(2.5)
+    }
+    expect(at(line, 30).heading).toBeCloseTo(Math.PI / 2)
+  })
+
+  it('turns round with the bike', () => {
+    const line = new Line()
+    const road = (d: number, way: number) =>
+      Array.from({ length: 20 }, (_, k) => [d + way * 2 * k, 0, 50])
+    for (let d = 0; d <= 20; d++) camera(line, frame([d, 0], 0, road(d, 1)))
+    for (let d = 20; d >= 0; d--) {
+      const eye = camera(line, frame([d, 0], Math.PI, road(d, -1)))
+      expect(eye.e).toBeCloseTo(d + 5.5, 1)
+    }
+  })
+
+  it('sees the rider on the left of the road, pedalling as they do', () => {
+    const f = frame([0, 0], 0, [[0, 0, 50], [40, 0, 54]])
+    const you = new Line().rider(f, 1.15)
+    expect(you).toMatchObject({ name: 'You', cadence: 80, ghost: false })
+    expect(you.n).toBeCloseTo(1.15)
+    expect(Math.tan(you.pitch)).toBeGreaterThan(0.04)
   })
 })
 

@@ -77,7 +77,7 @@
   let overlays = $state<'loading' | 'downloading' | 'ready'>('loading')
   let mapBusy = $state(false)
   let sceneryProblem = $state<string | null>(null)
-  const VIEWS = ['2d', '3d', 'fp'] as const
+  const VIEWS = ['2d', '3d', 'tp', 'fp'] as const
   let view = $state<(typeof VIEWS)[number]>('3d')
   // The way home comes before the GPX route while being taken there.
   let home = $derived(frame?.snap.home ?? null)
@@ -165,14 +165,17 @@
     return null
   })
 
-  // The detailed first-person view, on trial; the map's own is the fallback.
+  // The detailed scenery: always behind the bike, and by choice from the saddle.
+  // The map's own views are the fallback.
   let worldProblem = $state<string | null>(null)
   $effect(() => {
     // Chosen afresh: worth another try.
     void [display.scenery, display.detail]
     worldProblem = null
   })
-  let inWorld = $derived(display.scenery === 'detailed' && view === 'fp' && !worldProblem)
+  let inWorld = $derived(
+    (view === 'tp' || (view === 'fp' && display.scenery === 'detailed')) && !worldProblem,
+  )
   // Three.js is big: only for those who want it.
   let World = $state.raw<typeof import('./world/World.svelte').default | null>(null)
   $effect(() => {
@@ -343,6 +346,13 @@
       >3D</button
     >
     <button
+      class={view === 'tp' ? 'chosen' : 'ghost'}
+      onclick={() => (view = 'tp')}
+      data-testid="view-tp"
+      title="Third Person: Behind Your Bike"
+      >3rd</button
+    >
+    <button
       class={view === 'fp' ? 'chosen' : 'ghost'}
       onclick={() => (view = 'fp')}
       data-testid="view-fp"
@@ -425,6 +435,7 @@
         trail={trailLine}
         left={progress?.remaining_m ?? 0}
         route={line}
+        chase={view === 'tp'}
         onProblem={(problem) => (worldProblem = problem)} debug={debugOpen} />
       {/key}
     {/if}
@@ -436,7 +447,7 @@
       bearing={frame?.bearing_deg ?? 0}
       end={frame?.end_of_map ?? null}
       {dem}
-      mode={view}
+      mode={view === 'tp' ? '3d' : view}
       overlays={overlaysGeo}
       route={home ? wayHome : route}
       remaining={progress?.remaining_m ?? 0}
@@ -461,7 +472,7 @@
       onchange={() => (document.activeElement as HTMLElement | null)?.blur()}
       data-testid="display-settings"
     >
-      <DisplaySettings />
+      <DisplaySettings detailed={view === 'tp'} />
       {#if view !== 'fp'}
         <p class="muted small">
           Rider’s View is what 1st shows.
@@ -476,7 +487,7 @@
         <button onclick={() => skip({ kind: 'junction' })}>Next Junction</button>
         <button onclick={() => skip({ kind: 'metres', m: 1000 })}>1 km</button>
         <button onclick={() => skip({ kind: 'metres', m: 5000 })}>5 km</button>
-        {#if view !== 'fp'}<p>Or click the route on the map.</p>{/if}
+        {#if !inWorld && view !== 'fp'}<p>Or click the route on the map.</p>{/if}
       </div>
     {/if}
     {#if canSkip}

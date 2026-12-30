@@ -236,7 +236,7 @@ jump to 100–300 W; `0` stop pedalling; `Space` hold to coast; `S` 5 s sprint a
 `,`/`.` time 1×/2×/5×/10×/20×.
 
 Ride keys (any trainer): `←`/`→` junction exit; `B` hold brake; `U` U-turn;
-`H` take me home; `N` skip to the next junction; `P` pause; `C` camera; `F1`
+`H` take me home; `N` skip to the next junction; `P` pause; `C` next view (2D, 3D, 3rd, 1st); `F1`
 debug panel. Window blur releases every held key; shortcuts ignored while
 typing in a text field.
 
@@ -489,6 +489,10 @@ Visual stages:
   settings, and a check on Windows (the display settings during a ride below
   are already built). It is a choice, "Rider's View", and the simple view
   stays for slower graphics and whenever the detailed one cannot draw.
+  - 3rd is the same detailed scenery from behind the bike, whatever Rider's View
+    is, with the rider drawn as a friend is, legs turning at the real cadence
+    (`eye.ts`: `chaseOf`). The camera keeps to the road just ridden, and leaves
+    close to it are not drawn. If the scenery cannot be drawn it shows the 3D map.
   - Ride sounds (`sound.ts`) are made with Web Audio, not recordings, and follow
     speed, surface and coasting (under 5 W). On, at the quiet level, by default; if they cannot be
     played the ride is silent and nothing else changes.

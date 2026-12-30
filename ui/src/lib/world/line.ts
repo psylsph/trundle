@@ -1,13 +1,15 @@
 // The line ridden: the road with its corners rounded, as a bike takes them.
 // The ride itself runs along the middle of each road and turns on the spot
 // where two meet.
-import { jersey } from '../company'
+import { jersey, YOU } from '../company'
 import type { Companion, Frame } from '../types'
 import type { Seen } from './riders'
 import { clamp, lerp, type Point } from './util'
 
 /** The road is averaged this far either way. A right angle is cut by 2 m. */
 const REACH = 8
+/** The road behind is kept for this far: the camera in third person is there. */
+const KEEP = REACH + 8
 /** Further than this between two frames is a skip and not riding. */
 const JUMP = 40
 const apart = (a: Point, b: Point) => Math.hypot(b[0] - a[0], b[1] - a[1])
@@ -25,8 +27,9 @@ const PASS_LEFT_M = 0.2
  * to one side of it, and move over to pass. */
 const TRACK_M = 0.6
 const TRACK_PASS_M = 0.95
-/** Those further back than this are out of sight. */
-const BEHIND_M = -2
+/** Those further back than this are out of sight, or would fill the view of the
+ * camera behind the bike. */
+const BEHIND_M = -3.5
 /** The road's own surface lies about this far above its height. */
 const SURFACE_M = 0.07
 
@@ -65,7 +68,7 @@ export class Line {
     const { position, heading, speed, surface } = frame.snap
     const offRoad = surface !== 'paved'
     const road = frame.road.length ? frame.road : [[...position, 0]]
-    this.remember(road[0])
+    this.remember(road[0], direction(road, 0))
     this.way = [...this.behind, ...road]
     const far = [0]
     for (let i = 1; i < this.way.length; i++)
@@ -77,19 +80,41 @@ export class Line {
     this.seen = frame.company.flatMap((who, i) => {
       const d = who.ahead_m
       if (d < BEHIND_M || d > end + 1) return []
-      const { e, n, heading: way } = this.pose(d, 3, heading)
-      const left = leftOf(who, i, offRoad)
-      return {
-        name: who.name,
-        colour: jersey(who),
-        ghost: who.ghost,
-        e: e - Math.sin(way) * left,
-        n: n + Math.cos(way) * left,
-        up: this.point(d, heading)[2] + SURFACE_M,
-        heading: way,
-        pitch: Math.atan((this.point(d + 2, heading)[2] - this.point(d - 2, heading)[2]) / 4),
-      }
+      const as = { name: who.name, colour: jersey(who), ghost: who.ghost }
+      return { ...as, ...this.wheels(d, leftOf(who, i, offRoad), heading) }
     })
+  }
+
+  /** The rider, `left` metres out from the middle, for others to see. */
+  rider(frame: Frame, left: number): Seen {
+    this.take(frame)
+    const cadence = frame.tel.cadence_rpm
+    return { ...YOU, ghost: false, cadence, ...this.wheels(0, left, frame.snap.heading) }
+  }
+
+  /** From `back` metres behind the bike to the bike, as it will be in `lead`
+   * metres: which way that runs, and the road's height `back` behind it now
+   * and `ahead` in front. */
+  trail(back: number, lead: number, ahead: number) {
+    const { heading } = this.last!.snap
+    const [from, to] = [this.smooth(lead - back, heading), this.smooth(lead, heading)]
+    return {
+      heading: Math.atan2(to[1] - from[1], to[0] - from[0]),
+      back: this.point(-back, heading)[2],
+      ahead: this.point(ahead, heading)[2],
+    }
+  }
+
+  /** A bike on the road `d` metres ahead and `left` of its middle. */
+  private wheels(d: number, left: number, heading: number) {
+    const { e, n, heading: way } = this.pose(d, 3, heading)
+    return {
+      e: e - Math.sin(way) * left,
+      n: n + Math.cos(way) * left,
+      up: this.point(d, heading)[2] + SURFACE_M,
+      heading: way,
+      pitch: Math.atan((this.point(d + 2, heading)[2] - this.point(d - 2, heading)[2]) / 4),
+    }
   }
 
   /** The place `d` metres ahead, facing one `reach` beyond it. */
@@ -129,13 +154,17 @@ export class Line {
     return way[i].map((v, k) => lerp(way[i - 1][k], v, t))
   }
 
-  private remember(position: Point) {
+  /** `on`: the way the road now goes on from there. */
+  private remember(position: Point, on: Point | null) {
+    const came = direction(this.behind, this.behind.length - 2)
+    // Turned round in the road: what was behind is now ahead.
+    if (on && came && on[0] * came[0] + on[1] * came[1] < -0.9) this.behind = []
     const last = this.behind.at(-1)
     if (last && apart(last, position) > JUMP) this.behind = []
     else if (last && apart(last, position) < 0.2) return
     this.behind.push(position)
     let [i, far] = [this.behind.length - 1, 0]
-    while (i > 0 && far < REACH) {
+    while (i > 0 && far < KEEP) {
       far += apart(this.behind[i - 1], this.behind[i])
       i--
     }

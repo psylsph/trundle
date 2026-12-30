@@ -90,6 +90,10 @@ routes directly (partners only, and its terms allow only its own export).
   that a generated route goes through in order, the distance made up between
   them (PLAN.md §7); not yet ridden. The map there shows landmarks, road and
   village names, woods and water, and a route can start anywhere in England
+- **Third person view** (3rd, or C): the detailed scenery from behind the bike,
+  with the rider on it; not yet ridden, nor tried on Windows
+- Grass in the detailed scenery no longer springs up beside the road: it rises
+  slowly from much further off, with fewer tufts on Low and Medium to pay for it
 - Cliffs that now and then stood beside the road in 3D on Linux: two ground
   tiles had swapped pictures while loading (`ui/src/lib/ground.ts`)
 - Houses of many kinds in the detailed scenery: brick of four colours, flint,

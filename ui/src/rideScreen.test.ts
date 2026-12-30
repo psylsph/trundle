@@ -5,7 +5,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import Ride from './lib/Ride.svelte'
 import type { Frame, RideCmd, RouteStatus } from './lib/types'
 
-const seen = vi.hoisted(() => ({ map: {} as Record<string, unknown>, sent: [] as unknown[],
+const seen = vi.hoisted(() => ({ map: {} as Record<string, unknown>,
+  world: {} as Record<string, unknown>, worlds: 0, sent: [] as unknown[],
   // What the map waits for: what is saved, then the download; and the hills.
   slow: [false, false],
   go: () => {},
@@ -18,6 +19,12 @@ const way = vi.hoisted(() => ({ distance_m: 900, line: [[-1, 51]] }))
 vi.mock('./lib/MapView.svelte', () => ({
   default: (_: unknown, props: Record<string, unknown>) => {
     seen.map = props
+  },
+}))
+vi.mock('./lib/world/World.svelte', () => ({
+  default: (_: unknown, props: Record<string, unknown>) => {
+    seen.world = props
+    seen.worlds++
   },
 }))
 vi.mock('@tauri-apps/api/core', () => ({ convertFileSrc: (p: string) => p, invoke: vi.fn() }))
@@ -101,14 +108,38 @@ beforeEach(() => {
 
 describe('ride screen', () => {
   it('goes round the views with C', async () => {
-    ride()
-    const views = [seen.map.mode]
-    for (let i = 0; i < 3; i++) {
+    const { getByTestId } = ride()
+    const chosen = () =>
+      ['2d', '3d', 'tp', 'fp'].filter((v) => getByTestId(`view-${v}`).className === 'chosen')
+    const views = [chosen()]
+    for (let i = 0; i < 4; i++) {
       await fireEvent.keyDown(window, { code: 'KeyC' })
-      views.push(seen.map.mode)
+      views.push(chosen())
     }
-    expect(views).toEqual(['3d', 'fp', '2d', '3d'])
+    expect(views).toEqual([['3d'], ['tp'], ['fp'], ['2d'], ['3d']])
     expect(seen.sent).toEqual([])
+  })
+
+  it('rides behind the bike in the detailed scenery, whatever 1st shows', async () => {
+    const { getByTestId, queryByTestId } = ride()
+    await fireEvent.click(getByTestId('view-tp'))
+    await vi.waitFor(() => expect(seen.world.chase).toBe(true))
+    // The same world goes on when the view moves to the saddle.
+    await fireEvent.keyDown(window, { code: 'KeyD' })
+    getByTestId('time-of-day')
+    await fireEvent.change(getByTestId('scenery'), { target: { value: 'detailed' } })
+    await fireEvent.click(getByTestId('view-fp'))
+    expect(seen.world.chase).toBe(false)
+    expect(seen.worlds).toBe(1)
+    await fireEvent.change(getByTestId('scenery'), { target: { value: 'simple' } })
+    expect(seen.map.mode).toBe('fp')
+
+    // Without it there is still the map.
+    await fireEvent.click(getByTestId('view-tp'))
+    await vi.waitFor(() => expect(seen.worlds).toBe(2))
+    ;(seen.world.onProblem as (p: string) => void)('no graphics')
+    await vi.waitFor(() => expect(queryByTestId('world-banner')).not.toBeNull())
+    expect(seen.map.mode).toBe('3d')
   })
 
   it('changes the display during the ride, and keeps it', async () => {
