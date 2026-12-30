@@ -132,6 +132,35 @@ describe('what is on it', () => {
     expect(Math.max(...heights)).toBeLessThan(112)
   })
 
+  it('no window or door is cut in half where a wing or the house next door meets the wall', () => {
+    const tee = [[0, 0], [14, 0], [14, 7], [9.5, 7], [9.5, 13], [4.5, 13], [4.5, 7], [0, 7]]
+    const main = [[0, 0], [14, 0], [14, 7], [0, 7]]
+    const next = [[4.5, 7], [9.5, 7], [9.5, 13], [4.5, 13]]
+    for (const rings of [[tee], [main, next]])
+      for (let seed = 0; seed < 40; seed++) {
+        const parts: Record<string, Mesher> = {}
+        // The road is on the wing's side, so that is where the door goes.
+        const doors: number[][] = []
+        buildHouses(rings, [seed * 31, 0], () => 0, (n) => (parts[n] ??= new Mesher()), () => [7, 60], (_, at) => doors.push(at))
+        const { p, u } = parts.walls
+        let seen = 0
+        for (let v = 0; v < p.length / 3; v += 4) {
+          const at = [0, 1, 2, 3].map((k) => v + k)
+          if (Math.floor(u[v * 2] / LAYER_U) % 2 || !at.every((k) => Math.abs(-p[k * 3 + 2] - 7) < 0.05)) continue
+          const xs = at.map((k) => p[k * 3])
+          seen++
+          expect(Math.min(...xs) >= 9.3 || Math.max(...xs) <= 4.7, `house ${seed}: ${xs}`).toBe(true)
+          // Whole windows only.
+          const across = Math.abs(u[at[1] * 2] - u[v * 2])
+          expect(across).toBeCloseTo(Math.round(across))
+        }
+        expect(seen).toBeGreaterThan(0)
+        const onWall = doors.filter((d) => Math.abs(d[1] - 7) < 0.05)
+        expect(onWall.length).toBeGreaterThan(0)
+        for (const [x] of onWall) expect(x < 4 || x > 10).toBe(true)
+      }
+  })
+
   it('houses on a hill have no window below the ground, and step down it', () => {
     const slope = (x: number) => 100 + x / 10
     const terrace = [

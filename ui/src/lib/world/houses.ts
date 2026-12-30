@@ -2,6 +2,15 @@
 import { DOORS, layerU, NEAR_M, ONE_FLOOR, roofLayer, STREET, styleOf, wallLayer, type Roof, type Wall } from './styles'
 import { clamp, hash, Mesher, rng, type Point } from './util'
 
+const isIn = (pts: Point[], x: number, y: number) => {
+  let on = false
+  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+    const [a, b] = [pts[i], pts[j]]
+    if (a[1] > y !== b[1] > y && x < ((b[0] - a[0]) * (y - a[1])) / (b[1] - a[1]) + a[0]) on = !on
+  }
+  return on
+}
+
 /** Split an outline into upright boxes in its own frame, biggest first. */
 export function boxes(ring: Point[]) {
   let [len, ang] = [0, 0]
@@ -21,17 +30,9 @@ export function boxes(ring: Point[]) {
     }
   }
   const [xs, ys] = [cuts(0), cuts(1)]
-  const isIn = (x: number, y: number) => {
-    let on = false
-    for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
-      const [a, b] = [pts[i], pts[j]]
-      if (a[1] > y !== b[1] > y && x < ((b[0] - a[0]) * (y - a[1])) / (b[1] - a[1]) + a[0]) on = !on
-    }
-    return on
-  }
   const cell = ys
     .slice(1)
-    .map((y, j) => xs.slice(1).map((x, i) => isIn((x + xs[i]) / 2, (y + ys[j]) / 2)))
+    .map((y, j) => xs.slice(1).map((x, i) => isIn(pts, (x + xs[i]) / 2, (y + ys[j]) / 2)))
   const found: Box[] = []
   for (let n = 0; n < 4; n++) {
     let top = { a: 0, i0: 0, i1: 0, j0: 0, j1: 0 }
@@ -127,6 +128,29 @@ const DEEP = 12.5
 const FLOOR = 2.55
 /** No bungalow is less wide than this. */
 const NARROWEST = 7.5
+/** No window or door goes on less wall than this. */
+const PIECE = 1.8
+
+/** A length of wall, and whether something is built against it. */
+interface Stretch {
+  from: number
+  to: number
+  hidden: boolean
+}
+/** A wall in the lengths that can be seen and those that cannot. */
+export function stretches(long: number, hidden: (s: number) => boolean): Stretch[] {
+  const count = Math.max(1, Math.ceil(long / 0.2))
+  const out: Stretch[] = []
+  for (let i = 0; i < count; i++) {
+    const [from, to] = [(long * i) / count, (long * (i + 1)) / count]
+    const now = hidden((from + to) / 2)
+    const last = out[out.length - 1]
+    if (last?.hidden === now) last.to = to
+    else out.push({ from, to, hidden: now })
+  }
+  return out
+}
+
 /** The front of each home in a row, metres. */
 const FRONT = 6.2
 const TERRACOTTA = [0.45, 0.17, 0.08]
@@ -200,6 +224,7 @@ export function buildHouses(
 ) {
   const centres = rings.map(centre)
   const together = joined(rings)
+  const reach = rings.map((ring, i) => Math.max(...ring.map((p) => Math.hypot(p[0] - centres[i][0], p[1] - centres[i][1]))))
   rings.forEach((ring, which) => {
     const { found: drawn, out } = boxes(ring)
     const clear = drawn.map((b) =>
@@ -284,6 +309,15 @@ export function buildHouses(
       const steps = stepped(box, land)
       return steps.map((b, k) => ({ box: b, n, eaves, first: k === 0, last: k === steps.length - 1 }))
     })
+    const beside = rings.filter(
+      (_, i) => i !== which && Math.hypot(centres[i][0] - cx, centres[i][1] - cy) < reach[i] + reach[which] + 1,
+    )
+    /** Whether another part of the house, or the one next door, stands here. */
+    const built = (x: number, y: number) => {
+      if (wings.some(({ box: b }) => x > b[0] && x < b[2] && y > b[1] && y < b[3])) return true
+      const [e, no] = out(x, y)
+      return beside.some((other) => isIn(other, e, no))
+    }
     wings.forEach(({ box, n, eaves, first, last }) => {
       const [x0, y0, x1, y1] = box
       // The floor is level with the highest ground, so no window is buried.
@@ -295,7 +329,7 @@ export function buildHouses(
       const hi = floor + eaves
       const floors = windows ? Math.max(1, Math.round(eaves / FLOOR)) : 1
       const storey = eaves / floors
-      const homes = row ? Math.max(1, Math.round(Math.max(x1 - x0, y1 - y0) / FRONT)) : 1
+      const homesIn = (l: number) => (row ? Math.max(1, Math.round(l / FRONT)) : 1)
 
       const side = (a: Point, b: Point, f: Point, open: boolean, front: boolean, peep: number) => {
         const l = Math.hypot(b[0] - a[0], b[1] - a[1])
@@ -307,29 +341,45 @@ export function buildHouses(
         }
         const patch = (of: Skin, s0: number, s1: number, z0: number, z1: number, by: number, uv: Point[] = []) =>
           face(of, [W(s0, z0, by), W(s1, z0, by), W(s1, z1, by), W(s0, z1, by)], f, uv)
-        const each = open ? homes : 1
-        const bays = each * Math.max(l / each > 4.6 ? 2 : 1, Math.round(l / each / 3.3))
-        const us = sheet ? l / 4 : Math.min(40, open ? bays : Math.max(1, Math.round(l / 3.3)))
-        const strip = (of: Skin, z0: number, z1: number, v0: number, v1: number) =>
-          patch(of, 0, l, z0, z1, 0, [[0, v0], [us, v0], [us, v1], [0, v1]])
-        if (sheet) strip(skin('boards', false, style.tint), lo, hi, 0, (hi - lo) / 4)
-        else {
-          // Down to the lowest ground: the same wall, with no windows in it.
-          strip(skin(style.ground, false, style.tint), lo, floor, (lo - floor) / 2.6, 0)
-          for (let k = 0; k < floors; k++) {
-            const [wall, tint] = k ? [style.upper, style.upperTint] : [style.ground, style.tint]
-            const tall = open ? 1 : storey / 2.6
-            strip(skin(wall, open, tint), floor + k * storey, floor + (k + 1) * storey, k * tall, (k + 1) * tall)
+        // Windows are spaced along what can be seen of the wall: one that ran on
+        // behind another part of the house would be cut in half at the join.
+        const parts = open || peep
+          ? stretches(l, (s) => built(a[0] + along[0] * s + along[1] * 0.3, a[1] + along[1] * s - along[0] * 0.3))
+          : [{ from: 0, to: l, hidden: false }]
+        const seen = parts.filter((p) => !p.hidden && p.to - p.from >= PIECE)
+        const widest = seen.reduce<Stretch | null>((m, p) => (m && m.to - m.from >= p.to - p.from ? m : p), null)
+        const strip = (of: Skin, s0: number, s1: number, us: number, z0: number, z1: number, v0: number, v1: number) =>
+          patch(of, s0, s1, z0, z1, 0, [[0, v0], [us, v0], [us, v1], [0, v1]])
+        /** Where the doors go: the wall in lengths, each of so many homes and bays. */
+        const fronts: { from: number; wide: number; each: number; bays: number }[] = []
+        if (sheet) strip(skin('boards', false, style.tint), 0, l, l / 4, lo, hi, 0, (hi - lo) / 4)
+        else
+          for (const p of open ? parts : [{ from: 0, to: l, hidden: false }]) {
+            const wide = p.to - p.from
+            const each = homesIn(wide)
+            const bays = each * Math.max(wide / each > 4.6 ? 2 : 1, Math.round(wide / each / 3.3))
+            const fits = open && (parts.length === 1 || seen.includes(p))
+            // With room for only one or the other, a front has its door.
+            const doorOnly = fits && front && !hall && parts.length > 1 && p === widest && bays === 1
+            const glazed = fits && !doorOnly
+            if (fits && (doorOnly || bays >= 2 * each) && (row || p === widest)) fronts.push({ from: p.from, wide, each, bays })
+            const us = Math.min(40, glazed ? bays : Math.max(1, Math.round(wide / 3.3)))
+            // Down to the lowest ground: the same wall, with no windows in it.
+            strip(skin(style.ground, false, style.tint), p.from, p.to, us, lo, floor, (lo - floor) / 2.6, 0)
+            for (let k = 0; k < floors; k++) {
+              const [wall, tint] = k ? [style.upper, style.upperTint] : [style.ground, style.tint]
+              const tall = glazed ? 1 : storey / 2.6
+              strip(skin(wall, glazed, tint), p.from, p.to, us, floor + k * storey, floor + (k + 1) * storey, k * tall, (k + 1) * tall)
+            }
           }
-        }
         // Flint has no corners of its own: they are brick.
         if (style.ground === 'flint' && !shed)
           for (const s of [0, l - 0.36])
             patch(skin('old', false, [1, 1, 1]), s, s + 0.36, lo, hi, 0.02, [[0, 0], [0.11, 0], [0.11, (hi - lo) / 2.6], [0, (hi - lo) / 2.6]])
-        if (peep)
+        if (peep && widest && widest.to - widest.from >= 3.4)
           for (let k = 0; k < floors; k++) {
             const [wall, tint] = k ? [style.upper, style.upperTint] : [style.ground, style.tint]
-            const s = clamp(l * peep, 1.7, l - 1.7)
+            const s = clamp(l * peep, widest.from + 1.7, widest.to - 1.7)
             patch(skin(wall, true, tint), s - 1.65, s + 1.65, floor + k * storey, floor + (k + 1) * storey, 0.012, [[k, k], [k + 1, k], [k + 1, k + 1], [k, k + 1]])
           }
         if (!front) return
@@ -338,14 +388,18 @@ export function buildHouses(
           patch(paint(r() < 0.6 ? [0.75, 0.75, 0.72] : DOORS[Math.floor(r() * DOORS.length)]), (l - w) / 2, (l + w) / 2, floor, floor + 1.95, 0.03)
           return
         }
-        if (!open || hall || bays < 2 * each) return
+        if (!open || hall || !fronts.length) return
         // A bungalow's eaves are too low for one.
         const porches = !row && floors > 1 && r() < 0.55
         const swing = r()
-        for (let k = 0; k < each; k++) {
-          const per = bays / each
-          // Between two windows.
-          const s = ((k * per + 1 + Math.floor(swing * (per - 1))) * l) / bays
+        const places = fronts.flatMap(({ from, wide, each, bays }) =>
+          Array.from({ length: each }, (_, k) => {
+            const per = bays / each
+            // Between two windows.
+            return from + (per < 2 ? 0.5 : ((k * per + 1 + Math.floor(swing * (per - 1))) / bays)) * wide
+          }),
+        )
+        for (const s of places) {
           const top = floor + Math.min(2.05, storey - 0.05)
           const sill = W(s, floor)
           onDoor(which, [sill[0], -sill[2]], [f[0], -f[2]])
@@ -477,7 +531,7 @@ export function buildHouses(
       if (!style.chimney || shed || barn || n) return
       // Chimneys: near an end, or between homes in a row.
       const stacks = row
-        ? Array.from({ length: homes }, (_, k) => l0 + ((l1 - l0) * (k + 0.5)) / homes)
+        ? Array.from({ length: homesIn(l1 - l0) }, (_, k) => l0 + ((l1 - l0) * (k + 0.5)) / homesIn(l1 - l0))
         : [r() < 0.5 ? a + Math.max(insets[0], over) + 0.75 : b - Math.max(insets[1], over) - 0.75]
       if (!row && l1 - l0 > 9 && gables[0] === 1 && r() < 0.4) stacks.push(l0 + l1 - stacks[0])
       const brick = skin(style.ground === 'red' || style.ground === 'brown' ? style.ground : 'old', false, [0.9, 0.9, 0.9])
