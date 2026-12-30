@@ -3496,7 +3496,7 @@ dependencies = [
 
 [[package]]
 name = "ride-cli"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "clap",
  "ride-core",
@@ -3511,7 +3511,7 @@ dependencies = [
 
 [[package]]
 name = "ride-core"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "bincode",
  "proptest",
@@ -3523,7 +3523,7 @@ dependencies = [
 
 [[package]]
 name = "ride-data"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "async-trait",
  "flate2",
@@ -3544,7 +3544,7 @@ dependencies = [
 
 [[package]]
 name = "ride-desktop"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "bincode",
  "dirs 6.0.0",
@@ -3563,7 +3563,7 @@ dependencies = [
 
 [[package]]
 name = "ride-record"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "crc32fast",
  "fitparser",
@@ -3575,7 +3575,7 @@ dependencies = [
 
 [[package]]
 name = "ride-trainer"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "btleplug",
  "rand 0.9.5",
