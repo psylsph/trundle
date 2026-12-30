@@ -1,11 +1,29 @@
 /// <reference types="vitest/config" />
 import { svelte } from '@sveltejs/vite-plugin-svelte'
 import { svelteTesting } from '@testing-library/svelte/vite'
-import { defineConfig } from 'vite'
+import { defineConfig, type Plugin } from 'vite'
+
+// A window left from an earlier dev server can ask for a component's styles
+// before the component. The Svelte plugin only has them once the component is
+// compiled, and otherwise fails with "Unknown word", so compile it first.
+const stylesAfterComponent: Plugin = {
+  name: 'styles-after-component',
+  apply: 'serve',
+  configureServer(server) {
+    server.middlewares.use(async (req, _res, next) => {
+      const [path, query = ''] = (req.url ?? '').split('?')
+      if (path.endsWith('.svelte') && query.includes('type=style')) {
+        // A component that does not compile is reported by its own request.
+        await server.transformRequest(path).catch(() => {})
+      }
+      next()
+    })
+  },
+}
 
 // https://vite.dev/config/
 export default defineConfig({
-  plugins: [svelte(), svelteTesting()],
+  plugins: [stylesAfterComponent, svelte(), svelteTesting()],
   server: {
     // tauri.conf.json devUrl points here.
     port: 1420,
