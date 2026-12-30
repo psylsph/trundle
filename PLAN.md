@@ -471,6 +471,9 @@ Visual stages:
   settings, and a check on Windows (the display settings during a ride below
   are already built). It is a choice, "Rider's View", and the simple view
   stays for slower graphics and whenever the detailed one cannot draw.
+  - Ride sounds (`sound.ts`) are made with Web Audio, not recordings, and follow
+    speed, surface and coasting (under 5 W). Off by default; if they cannot be
+    played the ride is silent and nothing else changes.
   - Display settings (window, power shown, rider's view, scenery detail) can be
     changed during a ride: Display button or D. F11 fills the screen. Automatic
     detail steps down when slow; a chosen level stays.

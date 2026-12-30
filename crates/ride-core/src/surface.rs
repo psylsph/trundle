@@ -1,9 +1,12 @@
 //! `surface` — what a road is made of, and how much harder it rolls.
 
+use serde::Serialize;
+
 use crate::graph::SegmentTags;
 
 /// Ground by how it rolls.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub enum Surface {
     Paved,
     /// Fine or rolled stone: a good towpath.

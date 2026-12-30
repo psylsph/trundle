@@ -1,6 +1,6 @@
 <script lang="ts">
   // The display settings, one row each: on the start screen and during a ride.
-  import { DETAILS, display, fillScreen, keepDisplay, TIMES } from './display.svelte'
+  import { DETAILS, display, fillScreen, keepDisplay, SOUNDS, TIMES } from './display.svelte'
   import { POWER_WINDOWS } from './power'
 
   let { disabled = false }: { disabled?: boolean } = $props()
@@ -58,3 +58,17 @@
     </select>
   </label>
 {/if}
+<label class="row">
+  Ride Sounds
+  <select
+    bind:value={display.sounds}
+    onchange={keepDisplay}
+    {disabled}
+    title="Wind, Tyres and Freewheel"
+    data-testid="sounds"
+  >
+    {#each SOUNDS as [value, label] (value)}
+      <option {value}>{label}</option>
+    {/each}
+  </select>
+</label>

@@ -1,6 +1,7 @@
 // How the ride looks, chosen before it or during it, and kept.
 import { fullScreen } from './bridge'
 import { savedPowerWindow } from './power'
+import type { Loudness } from './sound'
 import type { Hour } from './world/hour'
 
 /** How much scenery to draw: by itself as fast as this computer allows, or fixed. */
@@ -22,7 +23,16 @@ export const TIMES: [TimeOfDay, string][] = [
   ['now', 'As It Is Outside'],
 ]
 
+/** Wind, tyres and freewheel: how loud, if at all. */
+export const SOUNDS: [Loudness, string][] = [
+  ['off', 'Off'],
+  ['quiet', 'Quiet'],
+  ['normal', 'Normal'],
+  ['loud', 'Loud'],
+]
+
 const time = localStorage.getItem('timeOfDay')
+const sounds = localStorage.getItem('sounds')
 const detail = localStorage.getItem('sceneryDetail')
 
 export const display = $state({
@@ -32,6 +42,7 @@ export const display = $state({
   scenery: localStorage.getItem('scenery') === 'detailed' ? 'detailed' : 'simple',
   detail: DETAILS.find(([d]) => d === detail)?.[0] ?? 'auto',
   time: TIMES.find(([t]) => t === time)?.[0] ?? 'day',
+  sounds: SOUNDS.find(([s]) => s === sounds)?.[0] ?? 'off',
   full: localStorage.getItem('fullScreen') === 'true',
 })
 
@@ -40,6 +51,7 @@ export function keepDisplay() {
   localStorage.setItem('scenery', display.scenery)
   localStorage.setItem('sceneryDetail', display.detail)
   localStorage.setItem('timeOfDay', display.time)
+  localStorage.setItem('sounds', display.sounds)
 }
 
 /** Fill the screen or not; with no choice, the other of the two. */

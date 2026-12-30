@@ -39,6 +39,7 @@ export interface Snapshot {
   cadence: number
   gradient_ahead: number
   distance: number
+  surface: 'paved' | 'fineGravel' | 'gravel' | 'ground'
   junction: JunctionView | null
   /** Only on a GPX ride. */
   route?: RouteStatus

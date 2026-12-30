@@ -23,6 +23,7 @@
   import { keyCmd } from './keys'
   import MapView from './MapView.svelte'
   import { rollingAverage } from './power'
+  import { heard, startSounds, type Sounds } from './sound'
   import { createTrail } from './trail'
   import type { Frame, MsgLog, RideCmd, RoutePreview, SkipTo, TrainerInfo } from './types'
 
@@ -45,6 +46,22 @@
   let average = $derived(rollingAverage(display.powerWindow))
   $effect(() => {
     if (frame) watts = average(performance.now() / 1000, frame.tel.power_w)
+  })
+
+  // Wind, tyres and freewheel. Without them the ride is just quiet.
+  let sounds = $state.raw<Sounds | null>(null)
+  let wantSounds = $derived(display.sounds !== 'off')
+  $effect(() => {
+    if (!wantSounds) return
+    const made = startSounds()
+    sounds = made
+    return () => {
+      sounds = null
+      made?.stop()
+    }
+  })
+  $effect(() => {
+    if (frame) sounds?.play(heard(frame), display.sounds)
   })
 
   let msgs = $state<MsgLog[]>([])

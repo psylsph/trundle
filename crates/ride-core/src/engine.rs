@@ -154,6 +154,8 @@ pub struct Snapshot {
     /// True gradient over the next ~20 m (§4.1).
     pub gradient_ahead: f64,
     pub distance: f64,
+    /// What the road is made of here.
+    pub surface: Surface,
     pub junction: Option<JunctionView>,
     pub trainer: TrainerStatus,
     /// Only on a GPX ride.
@@ -1056,6 +1058,7 @@ impl Engine {
             cadence: self.cadence,
             gradient_ahead,
             distance: self.distance,
+            surface: self.surface_of(self.seg),
             junction,
             trainer: self.trainer.clone(),
             route: self.route_status(),
