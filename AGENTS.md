@@ -115,6 +115,9 @@ only.
 - Buildings OSM lacks come from OS OpenMap Local (`openmap`): a zip per 100 km
   square, of which only `_Building.shp` is fetched by byte range (47 MB for SU) and
   kept in `areas/`. An OS building is left out if any OSM one overlaps it.
+- A route off the map gets a map of its own (`routes/<name>.map/`, blocks within 1 km of
+  the line), never joined to home's `area/`. During a ride use `AppState::map_dir`, not
+  `area_dir`, which is always home's.
 - Pavements (`pavements`): OSM `sidewalk` tags, else street lights and houses near the
   road. LIDAR cannot tell which side a kerb is on (tried). The rider's corrections are
   in `areas/pavements.json` in the data dir: `{ "Road Name": "north" }`, or `east`,

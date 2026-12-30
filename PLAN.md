@@ -432,6 +432,14 @@ eased onto the roads it joins. These paths belong to a copy of the area made for
 that ride: the saved map never has them, and they are laid again when the map
 grows or a cut-short ride carries on. The preview draws them in white and says
 how far they run. Parts with no heights are off the map and stay unmatched.
+A route with less than 98 % on the map is offered a map of its own
+(`fetch_route_map`): the blocks within 1 km of its line, saved beside it in
+`routes/<name>.map/` and never joined to home's, because the 3D ground of
+everything in between would have to be drawn as well. Whatever rides that route
+(or races an earlier ride of it) uses that map; it grows only for a rider who
+leaves the route. An unsaved file is saved once its map is there. Deleting the
+route deletes its map, and deleting the ground in Downloaded Maps does too, but
+leaves the route.
 A route starting more than 100 m from home by road offers "Ride to the Start",
 the shortest way there and then the route as one, or "Start There"; the ride
 log says which.

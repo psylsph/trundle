@@ -48,10 +48,10 @@ window.__TAURI_INTERNALS__ = {
     : { list_rides: [ride], ride_detail: ride, list_routes: ['Sunday Loop', 'A Rather Long Name for a Route Through Several Villages'],
         make_routes: [1, 2].map(() => ({ name: '42 km Rolling Loop North West', gpx: '', preview: route })),
         saved_areas: { home: [90.4, 30.6], areas: [
-          { id: 'a', kind: 'home', away: [1, 0], bytes: 1.6e9, km2: 400, fetched_at: 1.79e9, on_map: true, tiles: [[90, 30], [91, 30], [90, 31]] },
-          { id: 'b', kind: 'away', away: [42, 45], bytes: 3e8, km2: 60, fetched_at: 1.79e9, on_map: false, tiles: [[97, 36]] },
-          { id: 'c', kind: 'roads_only', away: [9, 180], bytes: 3e6, km2: 0, fetched_at: null, on_map: false, tiles: [[92, 30]] }] },
-        add_route: { name: 'Loop', preview: route } }[cmd] ?? null,
+          { id: 'a', kind: 'home', away: [1, 0], bytes: 1.6e9, km2: 400, fetched_at: 1.79e9, on_map: true, routes: [], tiles: [[90, 30], [91, 30], [90, 31]] },
+          { id: 'b', kind: 'away', away: [42, 45], bytes: 3e8, km2: 60, fetched_at: 1.79e9, on_map: false, routes: ['A Rather Long Name for a Route Through Several Villages'], tiles: [[97, 36]] },
+          { id: 'c', kind: 'roads_only', away: [9, 180], bytes: 3e6, km2: 0, fetched_at: null, on_map: false, routes: [], tiles: [[92, 30]] }] },
+        add_route: { name: 'Loop', preview: route, map: window.offMap ? { total: 9, missing: 8 } : null } }[cmd] ?? null,
 };
 """
 
@@ -215,6 +215,14 @@ class Layout(unittest.TestCase):
             page.wait_for("document.querySelector('.preview')")
             self.check_controls(page)
             self.assert_shape(page)
+            # One that needs a map of its own.
+            page.click('Cancel', '.routes li')
+            page.js("(() => { window.offMap = true; const t = new DataTransfer();"
+                    " t.items.add(new File(['<gpx/>'], 'far.gpx'));"
+                    " const i = document.querySelector('input[type=file]'); i.files = t.files;"
+                    " i.dispatchEvent(new Event('change', { bubbles: true })) })()")
+            page.wait_for("document.querySelector('.off')")
+            self.check_controls(page)
 
         self.every_page(check)
 

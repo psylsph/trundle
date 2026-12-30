@@ -58,11 +58,22 @@ pub struct RideDetail {
     pub profile: Vec<[f64; 2]>,
 }
 
-/// A saved route opened again.
+/// Map to fetch, in 2.5 km blocks of heights: all of it, and what is not here.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+pub struct Blocks {
+    pub total: usize,
+    pub missing: usize,
+}
+
+/// A route from a file, or a saved one opened again.
 #[derive(Debug, Serialize)]
 pub struct OpenRoute {
     pub name: String,
-    pub preview: RoutePreview,
+    /// `None` when none of it is on the map.
+    pub preview: Option<RoutePreview>,
+    /// What a map of its own would take, when a good part of it is off the
+    /// map there is.
+    pub map: Option<Blocks>,
 }
 
 /// A route made up for the rider, not saved yet.
@@ -94,9 +105,28 @@ pub fn saved(dir: &Path) -> Vec<String> {
     found.into_iter().map(|(_, name)| name).collect()
 }
 
-/// Keep a GPX file under its own name, without its folder or anything a file
-/// name cannot hold. Never replaces a different route: that one gets a number.
+/// Where the map fetched for one route alone is, if it has one.
+pub fn map_dir(dir: &Path, name: &str) -> PathBuf {
+    dir.join(format!("{name}.map"))
+}
+
+/// Keep a GPX file under the name [`name_for`] gives it.
 pub fn save(dir: &Path, file: &str, xml: &str) -> std::io::Result<String> {
+    let name = name_for(dir, file, xml);
+    let path = path_of(dir, &name);
+    if !path.exists() {
+        std::fs::create_dir_all(dir)?;
+        // Of a route of this name deleted by hand.
+        let _ = std::fs::remove_dir_all(map_dir(dir, &name));
+        std::fs::write(path, xml)?;
+    }
+    Ok(name)
+}
+
+/// What to call a GPX file: its own name, without its folder or anything a file
+/// name cannot hold. A different route already called that gives this one a
+/// number; the same one is the same.
+pub fn name_for(dir: &Path, file: &str, xml: &str) -> String {
     let base = match file
         .len()
         .checked_sub(4)
@@ -116,17 +146,12 @@ pub fn save(dir: &Path, file: &str, xml: &str) -> std::io::Result<String> {
         .collect();
     let clean = clean.trim_matches(|c: char| c == '.' || c.is_whitespace());
     let clean = if clean.is_empty() { "Route" } else { clean };
-    std::fs::create_dir_all(dir)?;
     let mut name = clean.to_string();
     let mut n = 2;
     loop {
         let path = path_of(dir, &name);
-        if !path.exists() {
-            std::fs::write(path, xml)?;
-            return Ok(name);
-        }
-        if std::fs::read(&path).is_ok_and(|old| old == xml.as_bytes()) {
-            return Ok(name);
+        if !path.exists() || std::fs::read(&path).is_ok_and(|old| old == xml.as_bytes()) {
+            return name;
         }
         name = format!("{clean} {n}");
         n += 1;

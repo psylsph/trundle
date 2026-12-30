@@ -90,7 +90,7 @@ describe('downloaded maps', () => {
   it('names an area by where it is from home', () => {
     const area = {
       id: 'a', kind: 'away' as const, away: [41.6, 44] as [number, number], bytes: 1, km2: 1,
-      fetched_at: null, on_map: false, tiles: [],
+      fetched_at: null, on_map: false, tiles: [], routes: [],
     }
     expect(areaName(area)).toBe('42 km North-East of Home')
     expect(areaName({ ...area, kind: 'home' })).toBe('Round Home')

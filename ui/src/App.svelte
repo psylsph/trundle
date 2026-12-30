@@ -17,6 +17,7 @@
   import Areas from './lib/Areas.svelte'
   import Generate from './lib/Generate.svelte'
   import Ride from './lib/Ride.svelte'
+  import RouteOffMap from './lib/RouteOffMap.svelte'
   import RoutePreview from './lib/RoutePreview.svelte'
   import Rides from './lib/Rides.svelte'
   import Routes from './lib/Routes.svelte'
@@ -275,7 +276,14 @@
         err = null
       }}
     />
-  {:else if route}
+  {:else if route?.map}
+    <RouteOffMap
+      {route}
+      onFetched={(r) => (route = r)}
+      onAsItIs={() => (route = route && { ...route, map: null })}
+      onCancel={() => (route = null)}
+    />
+  {:else if route?.preview}
     {#if err}<p class="err" data-testid="connect-error">{err}</p>{/if}
     <RoutePreview
       name={route.name}

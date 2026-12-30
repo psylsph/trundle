@@ -272,7 +272,12 @@ export interface RideMap {
 /** A saved route, ready to look at and ride. */
 export interface OpenRoute {
   name: string
-  preview: RoutePreview
+  /** Null when none of it is on the map. */
+  preview: RoutePreview | null
+  /** What a map of its own would take, in blocks, when it needs one. */
+  map: { total: number; missing: number } | null
+  /** The file, while the route is not saved: it is once its map is fetched. */
+  gpx?: string
 }
 
 /** What kind of route to make up; the same wish and seed give the same ones. */
@@ -286,7 +291,9 @@ export interface RouteWish {
 }
 
 /** A route made up from home; kept only if saved or ridden. */
-export interface MadeRoute extends OpenRoute {
+export interface MadeRoute {
+  name: string
+  preview: RoutePreview
   gpx: string
 }
 
@@ -301,6 +308,8 @@ export interface SavedArea {
   km2: number
   fetched_at: number | null
   on_map: boolean
+  /** Routes whose own map lies on it. */
+  routes: string[]
   tiles: [number, number][]
 }
 
@@ -323,7 +332,7 @@ export interface Place {
 }
 
 export interface Progress {
-  stage: 'roads' | 'elevation'
+  stage: 'roads' | 'elevation' | 'buildings'
   done: number
   total: number
 }

@@ -3,6 +3,7 @@
   // download the roads round it, click your own road and pick a direction.
   import { areaBlocks, prepareArea, saveMass, saveSetup, searchPlace, snapRoad } from './bridge'
   import { areaDownload, closestBearing, compassName, parseLatLon } from './format'
+  import Downloading from './Downloading.svelte'
   import MapView from './MapView.svelte'
   import type { OpenArea, Place, Progress, Setup, SetupDraft, Snap } from './types'
 
@@ -208,10 +209,7 @@
       </p>
     </section>
     {#if progress}
-      <p data-testid="progress">
-        Downloading {progress.stage}: {progress.done + 1} of {progress.total}
-      </p>
-      <progress max={progress.total} value={progress.done}></progress>
+      <Downloading {progress} />
     {:else if busy}
       <p>Working…</p>
     {/if}

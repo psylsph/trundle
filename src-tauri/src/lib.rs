@@ -355,6 +355,8 @@ struct Session {
     friends: Friends,
     /// `None` on the demo village, which has no edge.
     coverage: Option<Coverage>,
+    /// Where that map is saved: home's, or one fetched for the route.
+    map_dir: PathBuf,
     map_version: u32,
     /// The download of more map, near the edge of this one.
     growing: Option<tauri::async_runtime::JoinHandle<()>>,
@@ -387,8 +389,14 @@ impl Session {
         if self.map_loading() || Instant::now() < self.grow_after {
             return;
         }
+        let within_m = if self.map_dir == state.area_dir() {
+            loader::GROW_WITHIN_M
+        } else {
+            loader::GROW_WITHIN_STRIP_M
+        };
         let had = self.coverage.as_ref();
-        let Some(wanted) = had.and_then(|c| c.grown(e, n).or_else(|| c.outdated())) else {
+        let Some(wanted) = had.and_then(|c| c.grown(e, n, within_m).or_else(|| c.outdated()))
+        else {
             return;
         };
         let line = self.route.as_ref().map(|r| r.0.clone());
@@ -433,9 +441,8 @@ async fn rebuild(
     tauri::async_runtime::spawn_blocking(move || {
         let (mut area, coverage) =
             loader::build(fetched, &Default::default()).map_err(|e| e.to_string())?;
-        if let Some(Setup { home: h, .. }) = home {
-            loader::place_home(&mut area, h.lat, h.lon, h.bearing_deg)
-                .map_err(|e| e.to_string())?;
+        if let Some(setup) = home {
+            home_on(&mut area, &coverage, &setup.home)?;
         }
         let lay = |line: Line| {
             let mut ground = open_ground(&areas)?;
@@ -446,6 +453,25 @@ async fn rebuild(
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+/// Put home on a map, unless the map is of somewhere else.
+fn home_on(
+    area: &mut AreaPack,
+    coverage: &Coverage,
+    home: &HomeChoice,
+) -> Result<Option<Start>, String> {
+    let (e, n) = wgs84_to_bng(home.lat, home.lon).map_err(|e| e.to_string())?;
+    if !coverage.contains(e, n) {
+        return Ok(None);
+    }
+    let (home, dir) = loader::place_home(area, home.lat, home.lon, home.bearing_deg)
+        .map_err(|e| e.to_string())?;
+    Ok(Some(Start {
+        segment: home.segment,
+        dir,
+        at_m: home.at_m,
+    }))
 }
 
 /// Build the saved map again if an older version made it.
@@ -496,8 +522,8 @@ async fn grow_map(state: &AppState, wanted: Coverage, line: Option<Line>) -> Res
         .as_ref()
         .map(|l| Route::resume(&l.path, &area.graph, (segment, dir), at_m, gone_m));
     // While the ride is held still, and before the screens ask for it.
-    drop_old_overlays(&state.area_dir(), &coverage);
-    loader::save(&state.area_dir(), &plain, &coverage).map_err(|e| e.to_string())?;
+    drop_old_overlays(&s.map_dir, &coverage);
+    loader::save(&s.map_dir, &plain, &coverage).map_err(|e| e.to_string())?;
     let at = Start { segment, dir, at_m };
     s.engine.change_area(area.clone(), at, follow);
     if let Some(laid) = laid {
@@ -533,6 +559,8 @@ struct SavedAreaInfo {
     fetched_at: Option<i64>,
     /// Some of it is on the map in use.
     on_map: bool,
+    /// Routes whose own map lies on it.
+    routes: Vec<String>,
     tiles: Vec<[i32; 2]>,
 }
 
@@ -555,7 +583,8 @@ fn areas_kept(state: &AppState) -> Result<(Vec<areas::SavedArea>, Option<[f64; 2
 #[tauri::command]
 async fn saved_areas(state: State<'_, AppState>) -> Result<SavedAreas, String> {
     let (kept, home) = areas_kept(&state)?;
-    let on_map = loader::load(&state.area_dir()).ok().map(|m| m.1);
+    let on_map = loader::coverage(&state.area_dir()).ok();
+    let strips = state.route_maps();
     let areas = kept
         .iter()
         .map(|a| {
@@ -573,6 +602,11 @@ async fn saved_areas(state: State<'_, AppState>) -> Result<SavedAreas, String> {
                 on_map: on_map
                     .as_ref()
                     .is_some_and(|m| m.blocks.intersection(&a.ground.blocks).next().is_some()),
+                routes: strips
+                    .iter()
+                    .filter(|(_, map)| map.without(&a.tiles).is_some())
+                    .map(|(name, _)| name.clone())
+                    .collect(),
                 tiles: a.tiles.iter().map(|t| [t.tx, t.ty]).collect(),
             }
         })
@@ -606,6 +640,7 @@ async fn delete_area(id: String, state: State<'_, AppState>) -> Result<(), Strin
             "coverage.json",
             "overlays_v2",
             "buildings.geojson",
+            DEM_KEY,
         ] {
             match std::fs::remove_file(dir.join(file)) {
                 Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.to_string()),
@@ -618,6 +653,13 @@ async fn delete_area(id: String, state: State<'_, AppState>) -> Result<(), Strin
         let (pack, left, _) = rebuild(&state, left, None).await?;
         drop_old_overlays(&dir, &left);
         loader::save(&dir, &pack, &left).map_err(|e| e.to_string())?;
+    }
+    // The routes stay, and can have their maps fetched again.
+    for (name, map) in state.route_maps() {
+        if map.without(&area.tiles).is_some() {
+            std::fs::remove_dir_all(routes::map_dir(&state.routes_dir(), &name))
+                .map_err(|e| e.to_string())?;
+        }
     }
     *state.pending.lock().unwrap() = None;
     *state.scene.lock().unwrap() = None;
@@ -655,6 +697,9 @@ struct OpenArea {
     roads: serde_json::Value,
     centre: [f64; 2],
 }
+
+/// Beside a saved map: which folder of `dem` holds its 3D ground.
+const DEM_KEY: &str = "dem";
 
 const MAP_BUSY: &str = "still working on the map: try again in a moment";
 
@@ -716,12 +761,55 @@ impl AppState {
         self.area_dir().join("pack.bin").exists()
     }
 
+    /// Where a route's own map is, if one was fetched for it.
+    fn route_map_dir(&self, name: &str) -> Option<PathBuf> {
+        routes::find(&self.routes_dir(), name).ok()?;
+        let dir = routes::map_dir(&self.routes_dir(), name);
+        dir.join("pack.bin").exists().then_some(dir)
+    }
+
+    /// The routes with a map of their own, and what ground it covers.
+    fn route_maps(&self) -> Vec<(String, Coverage)> {
+        routes::saved(&self.routes_dir())
+            .into_iter()
+            .filter_map(|name| {
+                let dir = self.route_map_dir(&name)?;
+                Some((name, loader::coverage(&dir).ok()?))
+            })
+            .collect()
+    }
+
+    /// The map to ride on: the route's own, or one that all of an earlier ride
+    /// being raced is on, or home's.
+    fn map_dir_for(&self, route: Option<&str>, line: Option<&Line>) -> PathBuf {
+        if let Some(line) = line.filter(|l| l.times.is_some()) {
+            let holds = |c: &Coverage| line.points.iter().all(|p| c.contains(p[0], p[1]));
+            if !loader::coverage(&self.area_dir()).is_ok_and(|c| holds(&c))
+                && let Some((name, _)) = self.route_maps().iter().find(|(_, c)| holds(c))
+            {
+                return routes::map_dir(&self.routes_dir(), name);
+            }
+            return self.area_dir();
+        }
+        route
+            .and_then(|name| self.route_map_dir(name))
+            .unwrap_or_else(|| self.area_dir())
+    }
+
+    /// Where the map being ridden is saved; between rides, home's.
+    async fn map_dir(&self) -> PathBuf {
+        match self.session.lock().await.as_ref() {
+            Some(s) => s.map_dir.clone(),
+            None => self.area_dir(),
+        }
+    }
+
     /// The area being set up, else the one being ridden, else the saved one.
     async fn current_area(&self) -> Result<(AreaPack, Coverage), String> {
         if let Some(p) = self.pending.lock().unwrap().clone() {
             return Ok(p);
         }
-        loader::load(&self.area_dir()).map_err(|e| e.to_string())
+        loader::load(&self.map_dir().await).map_err(|e| e.to_string())
     }
 
     fn strap_event(&self, at_s: f64, text: &str) {
@@ -1096,24 +1184,92 @@ fn list_rides(state: State<'_, AppState>) -> Vec<Summary> {
     rides::finished(&state.rides_dir())
 }
 
-/// Fit a GPX to the saved map.
-fn fit_route(state: &AppState, track: &[[f64; 2]]) -> Result<routes::RoutePreview, String> {
-    let (mut area, _) = loader::load(&state.area_dir()).map_err(|_| "set your home first")?;
+/// Less of a route than this on the map, percent, and it is offered its own.
+const MOSTLY_ON_PCT: f64 = 98.0;
+
+/// Fit a route to its own map if it has one, else to home's; and say what a map
+/// of its own would take if it needs one.
+fn look_at(
+    state: &AppState,
+    name: String,
+    track: &[[f64; 2]],
+) -> Result<routes::OpenRoute, String> {
+    let own = state.route_map_dir(&name);
+    let dir = own.clone().unwrap_or_else(|| state.area_dir());
+    let (mut area, _) = loader::load(&dir).map_err(|_| "set your home first")?;
     let mut ground = open_ground(&state.data_dir.join("areas"))?;
-    Ok(routes::fit(&mut area, track, Some(&mut ground))?.1)
+    let fitted = routes::fit(&mut area, track, Some(&mut ground)).map(|f| f.1);
+    let enough = fitted
+        .as_ref()
+        .is_ok_and(|p| p.matched_pct >= MOSTLY_ON_PCT);
+    if own.is_some() || enough {
+        let preview = Some(fitted?);
+        return Ok(routes::OpenRoute {
+            name,
+            preview,
+            map: None,
+        });
+    }
+    let coverage = Coverage::along(track, loader::STRIP_M);
+    let cache = AreaCache::open(state.data_dir.join("areas")).map_err(|e| e.to_string())?;
+    Ok(routes::OpenRoute {
+        name,
+        preview: fitted.ok(),
+        map: Some(blocks_of(&coverage, &cache)),
+    })
 }
 
-/// Take in a GPX file: fit it to the map, and keep it for later if it fits.
+/// Fetch a map of the ground along a route, for that route alone: home's stays
+/// as it is. `gpx` when the route is not saved yet, and `name` its file's.
+#[tauri::command]
+async fn fetch_route_map(
+    name: String,
+    gpx: Option<String>,
+    progress: Channel<Progress>,
+    state: State<'_, AppState>,
+) -> Result<routes::OpenRoute, String> {
+    let _one_at_a_time = state.preparing.try_lock().map_err(|_| MAP_BUSY)?;
+    if state.session.lock().await.is_some() {
+        return Err("finish the ride first".into());
+    }
+    let dir = state.routes_dir();
+    let track = match &gpx {
+        Some(gpx) => routes::track(gpx)?,
+        None => routes::read(&dir, &name)?,
+    };
+    let coverage = Coverage::along(&track, loader::STRIP_M);
+    let (mut pack, coverage) = download_map(&state, coverage, false, progress).await?;
+    if let Some(setup) = state.store.setup().map_err(|e| e.to_string())? {
+        home_on(&mut pack, &coverage, &setup.home)?;
+    }
+    let name = match gpx {
+        Some(gpx) => {
+            routes::save(&dir, &name, &gpx).map_err(|e| format!("the route was not saved: {e}"))?
+        }
+        None => name,
+    };
+    loader::save(&routes::map_dir(&dir, &name), &pack, &coverage).map_err(|e| e.to_string())?;
+    let state = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || look_at(&state, name, &track))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// Take in a GPX file: fit it to the map, and keep it for later if any of it
+/// fits. One that does not is kept once its map is fetched.
 #[tauri::command(async)]
 fn add_route(
     file: String,
     gpx: String,
     state: State<'_, AppState>,
 ) -> Result<routes::OpenRoute, String> {
-    let preview = fit_route(&state, &routes::track(&gpx)?)?;
-    let name = routes::save(&state.routes_dir(), &file, &gpx)
-        .map_err(|e| format!("the route was not saved: {e}"))?;
-    Ok(routes::OpenRoute { name, preview })
+    let dir = state.routes_dir();
+    let name = routes::name_for(&dir, &file, &gpx);
+    let route = look_at(&state, name, &routes::track(&gpx)?)?;
+    if route.preview.is_some() {
+        routes::save(&dir, &file, &gpx).map_err(|e| format!("the route was not saved: {e}"))?;
+    }
+    Ok(route)
 }
 
 /// Make up routes from home. Nothing is saved until one is chosen.
@@ -1156,13 +1312,18 @@ fn list_routes(state: State<'_, AppState>) -> Vec<String> {
 
 #[tauri::command(async)]
 fn open_route(name: String, state: State<'_, AppState>) -> Result<routes::OpenRoute, String> {
-    let preview = fit_route(&state, &routes::read(&state.routes_dir(), &name)?)?;
-    Ok(routes::OpenRoute { name, preview })
+    let track = routes::read(&state.routes_dir(), &name)?;
+    look_at(&state, name, &track)
 }
 
+/// Delete a route, and the map made for it. What that was made from stays
+/// among the downloads.
 #[tauri::command]
 fn delete_route(name: String, state: State<'_, AppState>) -> Result<(), String> {
     let path = routes::find(&state.routes_dir(), &name)?;
+    if let Some(map) = state.route_map_dir(&name) {
+        std::fs::remove_dir_all(map).map_err(|e| e.to_string())?;
+    }
     std::fs::remove_file(path).map_err(|e| e.to_string())
 }
 
@@ -1282,11 +1443,11 @@ fn full_screen(on: Option<bool>, window: tauri::WebviewWindow) -> Result<bool, S
     Ok(on)
 }
 
-/// Elevation blocks for an area: all of them, and those not here yet.
-#[derive(Serialize)]
-struct AreaBlocks {
-    total: usize,
-    missing: usize,
+fn blocks_of(coverage: &Coverage, cache: &AreaCache) -> routes::Blocks {
+    routes::Blocks {
+        total: coverage.blocks.len(),
+        missing: coverage.missing(cache),
+    }
 }
 
 #[tauri::command]
@@ -1295,13 +1456,10 @@ async fn area_blocks(
     lon: f64,
     radius_km: f64,
     state: State<'_, AppState>,
-) -> Result<AreaBlocks, String> {
+) -> Result<routes::Blocks, String> {
     let coverage = coverage_of(lat, lon, radius_km)?;
     let cache = AreaCache::open(state.data_dir.join("areas")).map_err(|e| e.to_string())?;
-    Ok(AreaBlocks {
-        total: coverage.blocks.len(),
-        missing: coverage.missing(&cache),
-    })
+    Ok(blocks_of(&coverage, &cache))
 }
 
 fn coverage_of(lat: f64, lon: f64, radius_km: f64) -> Result<Coverage, String> {
@@ -1322,9 +1480,22 @@ async fn prepare_area(
     let coverage = coverage_of(place.lat, place.lon, place.radius_km)?;
     // Before the download, which can fail or be cut short.
     state.store.save_draft(&place).map_err(|e| e.to_string())?;
+    let (pack, coverage) = download_map(&state, coverage, refresh, progress).await?;
+    let geojson = geojson_of(&pack);
+    *state.pending.lock().unwrap() = Some((pack, coverage));
+    Ok(geojson)
+}
+
+/// Download (or read from cache) and build the map of `coverage`.
+async fn download_map(
+    state: &AppState,
+    coverage: Coverage,
+    refresh: bool,
+    progress: Channel<Progress>,
+) -> Result<(AreaPack, Coverage), String> {
     let cache = AreaCache::open(state.data_dir.join("areas")).map_err(|e| e.to_string())?;
     let source = CachedSource::new(LiveSource::new().map_err(|e| e.to_string())?, cache);
-    let fetched = loader::fetch(&source, coverage, refresh, move |p| {
+    let fetched = loader::fetch(&source, coverage, refresh, |p| {
         let _ = progress.send(p);
     })
     .await
@@ -1334,17 +1505,21 @@ async fn prepare_area(
             .await
             .map_err(|e| e.to_string())?
             .map_err(|e| e.to_string())?;
-    let geojson = geojson_of(&pack);
     // Buildings and woodland for the 3D map (§8 Stage B). Best effort: what is
     // missing is fetched at the next ride.
-    let _ = download_overlays(&state, &coverage, refresh).await;
-    *state.pending.lock().unwrap() = Some((pack, coverage));
-    Ok(geojson)
+    let _ = progress.send(Progress {
+        stage: "buildings",
+        done: 0,
+        total: 1,
+    });
+    let _ = download_overlays(state, &state.area_dir(), &coverage, refresh).await;
+    Ok((pack, coverage))
 }
 
 /// Fetch whatever the 3D map still lacks for an area; with `refresh`, all of it.
 async fn download_overlays(
     state: &AppState,
+    map_dir: &Path,
     coverage: &Coverage,
     refresh: bool,
 ) -> Result<(), DataError> {
@@ -1353,19 +1528,19 @@ async fn download_overlays(
     let tiles = coverage.road_tiles();
     // Neither service being out keeps the other's from the rider.
     let os = openmap::download(&cache, &tiles, refresh).await;
-    download_osm(state, &cache, &tiles, refresh).await?;
+    download_osm(map_dir, &cache, &tiles, refresh).await?;
     os
 }
 
 async fn download_osm(
-    state: &AppState,
+    map_dir: &Path,
     cache: &AreaCache,
     tiles: &BTreeSet<TileId>,
     refresh: bool,
 ) -> Result<(), DataError> {
     let source = OverpassSource::new()?;
     overlays::download_rail_bridges(cache, tiles, &source, refresh).await?;
-    let one_file = state.area_dir().join("overlays_v2");
+    let one_file = map_dir.join("overlays_v2");
     if one_file.exists() && !refresh {
         return Ok(());
     }
@@ -1396,14 +1571,14 @@ async fn map_overlays(download: bool, state: State<'_, AppState>) -> Result<Over
             problem: None,
         });
     };
+    let dir = state.map_dir().await;
     let problem = if download {
-        let done = download_overlays(&state, &coverage, false).await;
+        let done = download_overlays(&state, &dir, &coverage, false).await;
         done.err().map(|e| e.to_string())
     } else {
         None
     };
     let cache = AreaCache::open(state.data_dir.join("areas")).map_err(|e| e.to_string())?;
-    let dir = state.area_dir();
     tauri::async_runtime::spawn_blocking(move || {
         let tiles = coverage.road_tiles();
         let (geojson, missing) = saved_overlays(&dir, &cache, &tiles, &pack)?;
@@ -1451,16 +1626,16 @@ fn saved_overlays(
 /// and woods are saved by now. Call again when there are more, or more map.
 #[tauri::command]
 async fn scene_open(state: State<'_, AppState>) -> Result<(), String> {
-    let (area, coverage) = {
+    let (area, coverage, dir) = {
         let guard = state.session.lock().await;
         let s = guard.as_ref().ok_or("not connected")?;
-        (s.area.clone(), s.coverage.clone())
+        (s.area.clone(), s.coverage.clone(), s.map_dir.clone())
     };
     let state = state.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         let cache = AreaCache::open(state.data_dir.join("areas"))?;
         let tiles = coverage.map(|c| c.road_tiles()).unwrap_or_default();
-        let (geojson, _) = saved_overlays(&state.area_dir(), &cache, &tiles, &area)?;
+        let (geojson, _) = saved_overlays(&dir, &cache, &tiles, &area)?;
         *state.scene.lock().unwrap() = Some(Scene::new(&cache, area, &geojson)?);
         Ok(())
     })
@@ -1619,13 +1794,17 @@ async fn connect(
         }
         (None, None) => (demo, real),
     };
-    let (mut area, coverage, mut start) = if demo {
+    let map_dir = match demo {
+        true => state.area_dir(),
+        false => state.map_dir_for(route.as_deref(), line.as_ref()),
+    };
+    let (mut area, coverage, start) = if demo {
         let start = Start {
             segment: 0,
             dir: Dir::Forward,
             at_m: 5.0,
         };
-        (demo_area()?, None, start)
+        (demo_area()?, None, Some(start))
     } else {
         let setup = state
             .store
@@ -1633,15 +1812,8 @@ async fn connect(
             .map_err(|e| e.to_string())?
             .ok_or("set your home first")?;
         config.rider.mass_kg = setup.mass_kg;
-        let (mut area, coverage) = loader::load(&state.area_dir()).map_err(|e| e.to_string())?;
-        let h = setup.home;
-        let (home, dir) = loader::place_home(&mut area, h.lat, h.lon, h.bearing_deg)
-            .map_err(|e| e.to_string())?;
-        let start = Start {
-            segment: home.segment,
-            dir,
-            at_m: home.at_m,
-        };
+        let (mut area, coverage) = loader::load(&map_dir).map_err(|e| e.to_string())?;
+        let start = home_on(&mut area, &coverage, &setup.home)?;
         (area, Some(coverage), start)
     };
     let lay = |line: Line| {
@@ -1657,31 +1829,37 @@ async fn connect(
     };
     let laid = match line.map(lay) {
         Some(Err(_)) if interrupted.is_some() => None,
+        Some(Err(_)) if route.is_some() => {
+            return Err(
+                "that route is off your map: open it in Saved Routes to fetch its map".into(),
+            );
+        }
         laid => laid.transpose()?,
     };
     if let Some(laid) = &laid {
         area = laid.area.clone();
     }
-    let follow = match (&interrupted, &laid) {
+    let (start, follow) = match (&interrupted, &laid) {
         (Some((_, ride)), laid) => {
-            start = rejoin(&area, &ride.samples)?;
-            laid.as_ref().map(|l| {
+            let start = rejoin(&area, &ride.samples)?;
+            let follow = laid.as_ref().map(|l| {
                 let leg = (start.segment, start.dir);
                 let gone_m = ride.route_m.unwrap_or(0.0);
                 Route::resume(&l.path, &area.graph, leg, start.at_m, gone_m)
-            })
+            });
+            (start, follow)
         }
         // A route starts where its file does.
         (None, Some(l)) => {
             let (segment, dir) = l.path.legs[0];
-            start = Start {
+            let start = Start {
                 segment,
                 dir,
                 at_m: l.path.start_at_m,
             };
-            Some(Route::new(&l.path, &area.graph))
+            (start, Some(Route::new(&l.path, &area.graph)))
         }
-        (None, None) => None,
+        (None, None) => (start.ok_or("your home is not on the saved map")?, None),
     };
     let mass_kg = config.rider.mass_kg;
     let rider = config.rider;
@@ -1750,6 +1928,7 @@ async fn connect(
         ghost,
         friends: Friends::new(&friends, rider),
         coverage,
+        map_dir,
         map_version: 0,
         growing: None,
         grow_after: Instant::now(),
@@ -2006,6 +2185,7 @@ fn area_bbox(pack: &AreaPack) -> Option<Bbox> {
 #[tauri::command]
 async fn dem_tiles(state: State<'_, AppState>) -> Result<DemInfo, String> {
     let (pack, _) = state.current_area().await?;
+    let map_dir = state.map_dir().await;
     let bbox = area_bbox(&pack).ok_or("no area loaded")?;
     let cache = AreaCache::open(state.data_dir.join("areas")).map_err(|e| e.to_string())?;
     let max_zoom = ride_data::dem::max_zoom_for(bbox.width().max(bbox.height()));
@@ -2017,7 +2197,8 @@ async fn dem_tiles(state: State<'_, AppState>) -> Result<DemInfo, String> {
         bbox.max_n,
         ride_data::dem::REVISION
     );
-    let dir = state.data_dir.join("dem").join(key);
+    let dir = state.data_dir.join("dem").join(&key);
+    std::fs::write(map_dir.join(DEM_KEY), &key).map_err(|e| e.to_string())?;
     let done = dir.join("_done");
     if !done.exists() {
         let out = dir.clone();
@@ -2045,15 +2226,7 @@ async fn dem_tiles(state: State<'_, AppState>) -> Result<DemInfo, String> {
             tiles: rendered,
         });
     }
-    // Terrain drawn for maps this one has since outgrown.
-    for old in std::fs::read_dir(state.data_dir.join("dem"))
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter(|e| e.path() != dir)
-    {
-        let _ = std::fs::remove_dir_all(old.path());
-    }
+    drop_old_ground(&state, &key);
     let tiles = std::fs::read_to_string(&done)
         .map_err(|e| e.to_string())?
         .trim()
@@ -2064,6 +2237,39 @@ async fn dem_tiles(state: State<'_, AppState>) -> Result<DemInfo, String> {
         max_zoom,
         tiles,
     })
+}
+
+/// Delete the 3D ground drawn for maps since outgrown or gone: all but `key`
+/// and what home's map and the routes' own maps use.
+fn drop_old_ground(state: &AppState, key: &str) {
+    let dir = state.routes_dir();
+    let mut maps: Vec<_> = state
+        .route_maps()
+        .iter()
+        .map(|(name, _)| routes::map_dir(&dir, name))
+        .collect();
+    if state.has_area() {
+        // Drawn before this was noted down: which it is comes out at the next
+        // ride from home.
+        if !state.area_dir().join(DEM_KEY).exists() {
+            return;
+        }
+        maps.push(state.area_dir());
+    }
+    let used: Vec<_> = maps
+        .iter()
+        .filter_map(|m| std::fs::read_to_string(m.join(DEM_KEY)).ok())
+        .collect();
+    for old in std::fs::read_dir(state.data_dir.join("dem"))
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
+        let name = old.file_name();
+        if name != key && !used.iter().any(|u| name == u.as_str()) {
+            let _ = std::fs::remove_dir_all(old.path());
+        }
+    }
 }
 
 /// Debug panel teleport: click a road on the map (§4.4).
@@ -2183,6 +2389,7 @@ pub fn run() {
             list_routes,
             open_route,
             delete_route,
+            fetch_route_map,
             export_ride,
             show_export,
             open_strava,
@@ -2282,6 +2489,107 @@ mod tests {
 
         last.position[0] += 50_000.0;
         assert!(rejoin(&area, &[last]).is_err());
+    }
+
+    fn gpx_of(points: &[[f64; 2]]) -> String {
+        let points: String = points
+            .iter()
+            .map(|&p| lonlat(p))
+            .map(|[lon, lat]| format!("<trkpt lat=\"{lat}\" lon=\"{lon}\"/>"))
+            .collect();
+        format!("<gpx><trk><trkseg>{points}</trkseg></trk></gpx>")
+    }
+
+    #[test]
+    fn a_route_off_the_map_is_offered_its_own_and_then_rides_on_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state = AppState::new(tmp.path().into(), tmp.path().join("out")).unwrap();
+        let area = demo_area().unwrap();
+        let near = area.graph.segment(0).unwrap().points.clone();
+        let far: Vec<_> = near.iter().map(|&[e, n]| [e, n + 40_000.0]).collect();
+        let home = Coverage::along(&near, 5000.0);
+        loader::save(&state.area_dir(), &area, &home).unwrap();
+
+        let on = look_at(&state, "Near".into(), &near).unwrap();
+        assert!(on.preview.is_some() && on.map.is_none());
+        let off = look_at(&state, "Far".into(), &far).unwrap();
+        let needs = off.map.unwrap();
+        assert!(off.preview.is_none() && needs.total > 0 && needs.missing == needs.total);
+
+        // With a map of its own it is ridden there, and home's is as it was.
+        // (The village stands in for the far place.)
+        let routes_dir = state.routes_dir();
+        let name = routes::save(&routes_dir, "Far.gpx", &gpx_of(&near)).unwrap();
+        assert_eq!(state.map_dir_for(Some(&name), None), state.area_dir());
+        let own = routes::map_dir(&routes_dir, &name);
+        let strip = Coverage::along(&far, loader::STRIP_M);
+        loader::save(&own, &area, &strip).unwrap();
+        assert_eq!(state.map_dir_for(Some(&name), None), own);
+        assert_eq!(state.map_dir_for(None, None), state.area_dir());
+        assert_eq!(state.route_maps(), [(name.clone(), strip)]);
+        assert_eq!(routes::saved(&routes_dir), std::slice::from_ref(&name));
+        let opened = look_at(&state, name.clone(), &near).unwrap();
+        assert!(opened.preview.is_some() && opened.map.is_none());
+
+        // A race goes where the earlier ride went.
+        let race = |points: &Vec<[f64; 2]>| Line {
+            points: points.clone(),
+            times: Some(vec![0.0; points.len()]),
+            from_home: false,
+        };
+        assert_eq!(state.map_dir_for(None, Some(&race(&far))), own);
+        assert_eq!(
+            state.map_dir_for(None, Some(&race(&near))),
+            state.area_dir()
+        );
+
+        // Another route saved under its name does not take over its map.
+        std::fs::remove_file(routes_dir.join("Far.gpx")).unwrap();
+        routes::save(&routes_dir, "Far.gpx", &gpx_of(&far)).unwrap();
+        assert!(!own.exists());
+    }
+
+    #[test]
+    fn the_3d_ground_of_every_map_in_use_is_kept() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state = AppState::new(tmp.path().into(), tmp.path().join("out")).unwrap();
+        let area = demo_area().unwrap();
+        let near = area.graph.segment(0).unwrap().points.clone();
+        let coverage = Coverage::along(&near, loader::STRIP_M);
+        loader::save(&state.area_dir(), &area, &coverage).unwrap();
+        let name = routes::save(&state.routes_dir(), "A.gpx", &gpx_of(&near)).unwrap();
+        let own = routes::map_dir(&state.routes_dir(), &name);
+        loader::save(&own, &area, &coverage).unwrap();
+        for key in ["home", "route", "old"] {
+            std::fs::create_dir_all(tmp.path().join("dem").join(key)).unwrap();
+        }
+        let left = || ["home", "route", "old"].map(|key| tmp.path().join("dem").join(key).exists());
+        // Which is home's is not known yet, so nothing goes.
+        std::fs::write(own.join(DEM_KEY), "route").unwrap();
+        drop_old_ground(&state, "route");
+        assert_eq!(left(), [true; 3]);
+        std::fs::write(state.area_dir().join(DEM_KEY), "home").unwrap();
+        drop_old_ground(&state, "home");
+        assert_eq!(left(), [true, true, false]);
+    }
+
+    #[test]
+    fn home_is_only_put_on_a_map_it_is_on() {
+        let mut area = demo_area().unwrap();
+        area.home = None;
+        let [e, n] = area.graph.segment(0).unwrap().points[0];
+        let coverage = Coverage::around(e, n, loader::STRIP_M);
+        let home = |[lon, lat]: [f64; 2]| HomeChoice {
+            lat,
+            lon,
+            bearing_deg: 0.0,
+        };
+        let far = home(lonlat([e, n + 40_000.0]));
+        assert!(home_on(&mut area, &coverage, &far).unwrap().is_none());
+        assert!(area.home.is_none());
+        let near = home(lonlat([e, n]));
+        assert!(home_on(&mut area, &coverage, &near).unwrap().is_some());
+        assert!(area.home.is_some());
     }
 
     #[test]

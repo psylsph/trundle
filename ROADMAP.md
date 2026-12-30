@@ -80,6 +80,10 @@ Each feature agreed with the rider before it is built.
     the past-ride ghost ("Race This Ride") machinery; subsumes climb
     detection and personal bests.
 11. **TV display with a phone remote.**
+12. **Planned routes from komoot** — pick a route the rider has planned there
+    without downloading its GPX file first. Asked for on 2026-12-30. To find
+    out first: what komoot lets an app like this one read, and how the rider
+    would sign in. A route anywhere in England then fetches its own map.
 
 Decided out of version 1: ERG mode and structured workouts, multiplayer and
 accounts, free steering, traffic, mobile. Rejected: ESP32 handlebar buttons
@@ -87,6 +91,8 @@ accounts, free steering, traffic, mobile. Rejected: ESP32 handlebar buttons
 
 ## Recently done (29–30 December)
 
+- A route off the map is offered a map of its own: the strip along it, kept
+  apart from home's, ridden from where the route starts
 - Area radius limited to 10 km, as the map grows by itself; frames a second
   shown in the corner of the ride
 - Ride sounds: wind and tyre noise that grow with speed, loose stones off road,

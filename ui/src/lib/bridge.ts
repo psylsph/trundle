@@ -127,9 +127,20 @@ export async function rideDetail(file: string): Promise<RideDetail> {
   return invoke('ride_detail', { file })
 }
 
-/** Fit a GPX file to the saved map, and keep it for later. */
+/** Fit a GPX file to the saved map, and keep it for later if it is on it. */
 export async function addRoute(file: string, gpx: string): Promise<OpenRoute> {
-  return invoke('add_route', { file, gpx })
+  const route = await invoke<OpenRoute>('add_route', { file, gpx })
+  return route.preview ? route : { ...route, gpx }
+}
+
+/** Fetch a map of its own for a route off the saved one. */
+export async function fetchRouteMap(
+  { name, gpx }: OpenRoute,
+  onProgress: (p: Progress) => void,
+): Promise<OpenRoute> {
+  const progress = new Channel<Progress>()
+  progress.onmessage = onProgress
+  return invoke('fetch_route_map', { name, gpx: gpx ?? null, progress })
 }
 
 /** Make up routes from home, best first. */

@@ -30,6 +30,11 @@ pub const BLOCK_MB: f64 = 26.0;
 /// Come this close to the end of the map and the next piece is fetched: four
 /// minutes' riding at 30 km/h.
 pub const GROW_WITHIN_M: f64 = 2000.0;
+/// Ground each side of a route on the map fetched for it alone.
+pub const STRIP_M: f64 = 1000.0;
+/// [`GROW_WITHIN_M`] on such a map: only for a rider who leaves the route. The
+/// corners of the square looked at must stay inside [`STRIP_M`].
+pub const GROW_WITHIN_STRIP_M: f64 = 650.0;
 /// How far round the rider the grown map reaches. More than the corner of the
 /// square [`Coverage::near_edge`] looks at, so growing once is enough.
 const GROW_TO_M: f64 = 3000.0;
@@ -103,6 +108,30 @@ impl Coverage {
         }
     }
 
+    /// Blocks within `margin_m` of a line of BNG points.
+    pub fn along(line: &[[f64; 2]], margin_m: f64) -> Self {
+        let mut all = Self {
+            blocks: BTreeSet::new(),
+            revision: REVISION,
+        };
+        let mut add = |[e, n]: [f64; 2]| {
+            all.blocks.extend(Self::around(e, n, margin_m).blocks);
+        };
+        line.first().copied().map(&mut add);
+        for pair in line.windows(2) {
+            let ([ae, an], [be, bn]) = (pair[0], pair[1]);
+            // Points can be far apart: look in between them too.
+            let steps = ((be - ae).hypot(bn - an) / (margin_m / 2.0))
+                .ceil()
+                .max(1.0);
+            for i in 1..=steps as u32 {
+                let t = f64::from(i) / steps;
+                add([ae + t * (be - ae), an + t * (bn - an)]);
+            }
+        }
+        all
+    }
+
     /// The blocks these boxes are, leaving out any of another size.
     pub fn of_boxes(boxes: impl Iterator<Item = Bbox>) -> Self {
         let blocks = boxes
@@ -135,9 +164,9 @@ impl Coverage {
     }
 
     /// This and the ground round a rider close to its edge; `None` while the
-    /// edge is far off.
-    pub fn grown(&self, e: f64, n: f64) -> Option<Self> {
-        self.near_edge(e, n, GROW_WITHIN_M).then(|| {
+    /// edge is more than `within_m` off.
+    pub fn grown(&self, e: f64, n: f64, within_m: f64) -> Option<Self> {
+        self.near_edge(e, n, within_m).then(|| {
             let near = Self::around(e, n, GROW_TO_M);
             Self {
                 blocks: self.blocks.union(&near.blocks).copied().collect(),
@@ -396,9 +425,13 @@ pub fn save(dir: &Path, pack: &AreaPack, coverage: &Coverage) -> Result<(), Load
 pub fn load(dir: &Path) -> Result<(AreaPack, Coverage), LoadError> {
     let mut pack = AreaPack::load(&dir.join("pack.bin"))?;
     pack.graph.finish();
+    Ok((pack, coverage(dir)?))
+}
+
+/// The ground a saved map covers, without reading the map.
+pub fn coverage(dir: &Path) -> Result<Coverage, LoadError> {
     let json = std::fs::read_to_string(dir.join("coverage.json"))?;
-    let coverage = serde_json::from_str(&json).map_err(std::io::Error::other)?;
-    Ok((pack, coverage))
+    Ok(serde_json::from_str(&json).map_err(std::io::Error::other)?)
 }
 
 /// The road nearest a click, and the two ways you could set off along it.
@@ -573,20 +606,47 @@ mod tests {
     #[test]
     fn coverage_grows_only_near_its_edge_and_once_is_enough() {
         let small = Coverage::around(321_250.0, 501_250.0, 10_000.0);
-        assert_eq!(small.grown(321_250.0, 501_250.0), None);
+        assert_eq!(small.grown(321_250.0, 501_250.0, GROW_WITHIN_M), None);
         // Riding east until the edge is close.
         let e = (0..)
             .map(|i| 321_250.0 + 50.0 * f64::from(i))
             .find(|&e| small.near_edge(e, 501_250.0, GROW_WITHIN_M))
             .unwrap();
-        let big = small.grown(e, 501_250.0).unwrap();
+        let big = small.grown(e, 501_250.0, GROW_WITHIN_M).unwrap();
         assert!(small.blocks.is_subset(&big.blocks));
-        assert_eq!(big.grown(e, 501_250.0), None);
+        assert_eq!(big.grown(e, 501_250.0, GROW_WITHIN_M), None);
         // A few blocks, not another whole area.
         assert!((1..=6).contains(&(big.blocks.len() - small.blocks.len())));
         let new = big.new_since(&small).unwrap();
         assert!(new.min_e > e && new.width() <= 2.0 * BLOCK_M, "{new:?}");
         assert_eq!(small.new_since(&big), None);
+    }
+
+    #[test]
+    fn a_strip_of_map_follows_a_route_and_grows_only_for_a_rider_who_leaves_it() {
+        // Two points 20 km apart, slantwise.
+        let line = [[321_250.0, 501_250.0], [337_250.0, 513_250.0]];
+        let strip = Coverage::along(&line, STRIP_M);
+        for i in 0..=1000 {
+            let t = f64::from(i) / 1000.0;
+            let (e, n) = (321_250.0 + 16_000.0 * t, 501_250.0 + 12_000.0 * t);
+            assert!(strip.contains(e, n));
+            assert_eq!(strip.grown(e, n, GROW_WITHIN_STRIP_M), None, "{t}");
+        }
+        assert!(!strip.contains(321_250.0, 513_250.0));
+        // 12 to 25 blocks, where the circle round it all has over 60.
+        assert!(
+            (12..=25).contains(&strip.blocks.len()),
+            "{}",
+            strip.blocks.len()
+        );
+        assert!(
+            strip
+                .grown(325_000.0, 509_000.0, GROW_WITHIN_STRIP_M)
+                .is_some()
+        );
+        assert!(Coverage::along(&[], STRIP_M).blocks.is_empty());
+        assert_eq!(Coverage::along(&line[..1], STRIP_M).blocks.len(), 1);
     }
 
     /// The rider's place, speed and distance carry over to the grown map.
@@ -620,7 +680,12 @@ mod tests {
         let before = ride(&mut engine, 120);
 
         let [e, n] = before.position;
-        let got = fetch(&source, small.grown(e, n).unwrap(), false, |_| {});
+        let got = fetch(
+            &source,
+            small.grown(e, n, GROW_WITHIN_M).unwrap(),
+            false,
+            |_| {},
+        );
         let (grown, coverage) = build(got.await.unwrap(), &filter).unwrap();
         assert!(coverage.contains(323_000.0, 501_000.0));
         let (segment, dir, at_m) = grown.graph.locate([e, n], before.heading, 5.0).unwrap();

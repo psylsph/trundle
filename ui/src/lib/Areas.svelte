@@ -60,6 +60,7 @@
   function standing(area: SavedArea): string {
     if (area.kind === 'roads_only') return 'Spare: left from an unfinished download, or fetched ahead of you.'
     if (area.on_map) return 'On your map. Rides here need no internet.'
+    if (area.routes.length) return `The map of ${area.routes.join(', ')}. Riding it needs no internet.`
     return 'Not on your map. Move home here to ride it, with no internet needed.'
   }
 </script>
@@ -111,6 +112,9 @@
               This deletes your map too. You would set up home again before riding.
             {:else if doomed === area.id && area.on_map}
               This takes it off your map. It is fetched again if you ride there.
+            {:else if doomed === area.id && area.routes.length}
+              This deletes the map of {area.routes.join(', ')}. The route itself stays, and can fetch
+              its map again.
             {:else}
               {standing(area)}
             {/if}

@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import App from './App.svelte'
 import type { RideOptions } from './lib/bridge'
-import type { RouteWish } from './lib/types'
+import type { OpenRoute, Progress, RouteWish } from './lib/types'
 
 vi.mock('./lib/bridge', async (original) => ({
   ...(await original<typeof import('./lib/bridge')>()),
@@ -27,10 +27,18 @@ vi.mock('./lib/bridge', async (original) => ({
   listRides: async () => [ride],
   rideDetail: async () => detail,
   listRoutes: async () => [...saved],
-  addRoute: async (file: string) => {
+  addRoute: async (file: string, gpx: string) => {
     const name = file.replace('.gpx', '')
+    if (name === 'Far') return { name, preview: null, map: { total: 9, missing: 8 }, gpx }
     saved.push(name)
-    return { name, preview }
+    return { name, preview, map: name === 'Edge' ? { total: 9, missing: 0 } : null }
+  },
+  fetchRouteMap: async (route: OpenRoute, onProgress: (p: Progress) => void) => {
+    onProgress({ stage: 'elevation', done: 2, total: 9 })
+    fetched.push(route.gpx)
+    if (fetched.length === 1) throw new Error('no internet')
+    saved.push(route.name)
+    return { name: route.name, preview, map: null }
   },
   makeRoutes: async (wish: RouteWish) => {
     wishes.push(wish)
@@ -42,13 +50,14 @@ vi.mock('./lib/bridge', async (original) => ({
       preview,
     }))
   },
-  openRoute: async (name: string) => ({ name, preview }),
+  openRoute: async (name: string) => ({ name, preview, map: null }),
   deleteRoute: async (name: string) => {
     saved.splice(saved.indexOf(name), 1)
   },
 }))
 
 const home = vi.hoisted(() => ({ radius: 5 }))
+const fetched = vi.hoisted((): (string | undefined)[] => [])
 const asked = vi.hoisted((): RideOptions[] => [])
 const wishes = vi.hoisted((): RouteWish[] => [])
 const ride = vi.hoisted(() => ({
@@ -308,6 +317,35 @@ describe('routes', () => {
     await fireEvent.click(screen.getByText('Delete for Good'))
     await screen.findByText(/No saved routes yet/)
     expect(saved).toEqual([])
+  })
+
+  it('off the map fetch their own, and only then are saved and ridden', async () => {
+    const screen = await start()
+    await fireEvent.click(screen.getByText('Saved Routes'))
+    const add = async (name: string) => {
+      const file = new File(['<gpx/>'], `${name}.gpx`)
+      file.text = async () => '<gpx/>'
+      await fireEvent.change(await screen.findByTestId('gpx-file'), { target: { files: [file] } })
+    }
+    await add('Far')
+    expect((await screen.findByTestId('route-download')).textContent).toContain('0.2 GB')
+    expect(labels(screen.container).filter((l) => lowerCased(l).length)).toEqual([])
+    expect(screen.queryByText('Use the Part on My Map')).toBeNull()
+    expect(saved).toEqual([])
+    // A download that fails can be tried again.
+    await fireEvent.click(screen.getByText('Download Its Map'))
+    expect((await screen.findByTestId('route-map-error')).textContent).toContain('no internet')
+    await fireEvent.click(screen.getByText('Download Its Map'))
+    await screen.findByText('Ride This Route')
+    expect(fetched).toEqual(['<gpx/>', '<gpx/>'])
+    expect(saved).toEqual(['Far'])
+    await fireEvent.click(screen.getByText('Cancel'))
+
+    // Partly on it: that part can be ridden as it is.
+    await add('Edge')
+    await fireEvent.click(await screen.findByText('Use the Part on My Map'))
+    await screen.findByText('Ride This Route')
+    saved.length = 0
   })
 
   it('away from home can be ridden to first, or started there', async () => {

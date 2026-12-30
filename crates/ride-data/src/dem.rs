@@ -469,6 +469,20 @@ impl<'a> Painter<'a> {
     }
 }
 
+/// Ground this far from any raster is not drawn: a long route's map is a thin
+/// strip in a wide box. The corners of the box round a 10 km circle are nearer.
+const DRAWN_M: f64 = 5000.0;
+
+fn any_near(rasters: &[(PathBuf, Bbox)], (zoom, x, y): (u8, u32, u32)) -> bool {
+    let (west, south, east, north) = tile_bounds(zoom, x, y);
+    let (Ok(a), Ok(b)) = (wgs84_to_bng(south, west), wgs84_to_bng(north, east)) else {
+        return true;
+    };
+    let tile = Bbox::new(a.0.min(b.0), a.1.min(b.1), a.0.max(b.0), a.1.max(b.1));
+    let near = tile.expanded(DRAWN_M);
+    rasters.iter().any(|(_, r)| r.intersects(&near))
+}
+
 /// Render `bbox` into a terrarium tile pyramid from the cached DTM blocks,
 /// with the ground levelled to the roads of `area`.
 pub fn render(
@@ -526,7 +540,8 @@ pub fn render(
         // Tile indices shrink by two per zoom level down from the top.
         let scale = 1u32 << (max_zoom - zoom);
         for x in (x0 / scale)..=(x1 / scale) {
-            wanted.extend(((y0 / scale)..=(y1 / scale)).map(|y| (zoom, x, y)));
+            let column = ((y0 / scale)..=(y1 / scale)).map(|y| (zoom, x, y));
+            wanted.extend(column.filter(|&tile| any_near(&rasters, tile)));
         }
     }
     // The rider is waiting, but the ride needs a core or two as well.
@@ -601,6 +616,20 @@ mod tests {
         ground.at(402_150.0, 50.0);
         ground.at(400_050.0, 50.0);
         assert!(open(&ground).contains(&21) && !open(&ground).contains(&22));
+    }
+
+    #[test]
+    fn ground_far_from_any_raster_is_not_drawn() {
+        let raster = |e: f64| {
+            (
+                PathBuf::new(),
+                Bbox::new(e, 100_000.0, e + 2500.0, 102_500.0),
+            )
+        };
+        let (lat, lon) = bng_to_wgs84(440_000.0, 101_000.0).unwrap();
+        let tile = (14, lng_to_x(lon, 14), lat_to_y(lat, 14));
+        assert!(any_near(&[raster(400_000.0), raster(434_000.0)], tile));
+        assert!(!any_near(&[raster(400_000.0), raster(460_000.0)], tile));
     }
 
     #[test]
