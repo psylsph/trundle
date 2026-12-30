@@ -63,6 +63,7 @@ function frame(home?: RouteStatus, along = riding, cooldown_left_s?: number): Fr
       cadence: 80,
       gradient_ahead: 0,
       distance: 100,
+      shelter: 0,
       junction: null,
       route: along,
       home,

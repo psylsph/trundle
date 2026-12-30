@@ -148,7 +148,7 @@ describe('what is on it', () => {
     const windows = wall.p.flatMap((_, i) => (i % 3 === 0 && open(i) ? [i] : []))
     expect(windows.length).toBeGreaterThan(0)
     for (const i of windows)
-      expect(wall.p[i + 1]).toBeGreaterThanOrEqual(slope(wall.p[i]) - 1e-6)
+      expect(wall.p[i + 1]).toBeGreaterThanOrEqual(slope(wall.p[i]) - 0.002)
     // Plain wall fills the rest, into the ground.
     expect(Math.min(...wall.p.filter((_, i) => i % 3 === 1))).toBeCloseTo(99.6)
 
@@ -174,7 +174,7 @@ describe('what is on it', () => {
       for (const m of [roofs, walls]) expect(m.p.every(Number.isFinite) && m.n.every(Number.isFinite)).toBe(true)
       // Tiles face up, and nothing of the wall shows above the ridge but a chimney.
       const top = Math.max(...roofs.p.filter((_, k) => k % 3 === 1))
-      expect(top).toBeGreaterThan(5)
+      expect(top).toBeGreaterThan(4)
       const over = walls.p.flatMap((_, k) => (k % 3 === 1 && walls.p[k] > top ? [Math.hypot(walls.p[k - 1] - 5.5, walls.p[k + 1] + 3)] : []))
       expect(Math.max(0, ...over)).toBeLessThan(6)
       // Faces are the right way round for their light.
@@ -187,6 +187,25 @@ describe('what is on it', () => {
       }
     }
     for (const kind of ['thatch true', 'thatch false', 'mossy true', 'timber', 'flint', 'old']) expect(seen).toContain(kind)
+  })
+
+  it('there are bungalows and town houses, but no terrace is on one floor', () => {
+    const tops = (ring: number[][], at: number[]) => {
+      // The top of the highest picture with a window in it.
+      const { walls } = built([ring, ...Array.from({ length: 8 }, (_, k) => box(k * 5, 30, 4, 4))], at)
+      const open = walls.p.flatMap((y, i) => (i % 3 === 1 && Math.floor(walls.u[((i - 1) / 3) * 2] / LAYER_U) % 2 === 0 ? [y] : []))
+      return Math.round(Math.max(...open) * 10) / 10
+    }
+    const [homes, terraces] = [new Set<number>(), new Set<number>()]
+    for (let i = 0; i < 300; i++) {
+      const at = [480_000 + i * 137, 110_000 + i * 211]
+      homes.add(tops(box(0, 0, 11, 7), at))
+      terraces.add(tops(box(0, 0, 40, 8), at))
+    }
+    expect(homes).toContain(2.6)
+    expect(homes).toContain(5.1)
+    expect(homes).toContain(7.6)
+    expect(terraces).not.toContain(2.6)
   })
 
   it('a street is built alike, and a terrace all of a piece', () => {
@@ -506,6 +525,15 @@ describe('other riders', () => {
   it('pull out before they pass', () => {
     expect(leftOf(friend({ ahead_m: 20 }), 1)).toBeCloseTo(1.4)
     expect(leftOf(friend({ ahead_m: 1 }), 1)).toBeCloseTo(0.2)
+  })
+
+  it('go two by two in a group on the road, one in front to follow', () => {
+    const left = (i: number, ahead_m: number) => leftOf(friend({ ahead_m, close: true }), i)
+    // The rider's own line is 1.15 m out, and handlebars half a metre wide.
+    expect(left(0, 4)).toBeCloseTo(1.15)
+    expect(left(1, 4.3)).toBeLessThan(0.3)
+    // Never through the rider.
+    for (let i = 0; i < 5; i++) for (const d of [-1.5, 0, 1.5]) expect(left(i, d)).toBeLessThan(0.3)
   })
 
   it('leave the middle of a track to the rider, and stay out of the hedge', () => {

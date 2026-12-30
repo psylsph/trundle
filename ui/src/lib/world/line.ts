@@ -23,6 +23,10 @@ const LEFT_M = [0.2, 1.4, 0.5, 0.4, 1.4]
 /** Nearer than this they have pulled out to pass. */
 const PASSING_M = [2, 6]
 const PASS_LEFT_M = 0.2
+/** A group on a road goes two by two: in the rider's own line, or beside it. */
+const FILE_M = [1.15, 0.1, 0.1, 1.15, 0.1]
+/** Nearer than this, whoever is in that line moves out of it. */
+const WHEEL_M = [2, 3.4]
 /** Off road the rider has the middle, and a track is narrow: they keep this far
  * to one side of it, and move over to pass. */
 const TRACK_M = 0.6
@@ -36,6 +40,10 @@ const SURFACE_M = 0.07
 export function leftOf(who: Companion, i: number, offRoad = false): number {
   if (who.ghost) return offRoad ? TRACK_PASS_M : PASS_LEFT_M
   const t = clamp((who.ahead_m - PASSING_M[0]) / (PASSING_M[1] - PASSING_M[0]), 0, 1)
+  if (who.close && !offRoad) {
+    const near = clamp((Math.abs(who.ahead_m) - WHEEL_M[0]) / (WHEEL_M[1] - WHEEL_M[0]), 0, 1)
+    return lerp(0.1, FILE_M[i % FILE_M.length], near)
+  }
   if (offRoad) return (i % 2 ? 1 : -1) * lerp(TRACK_PASS_M, TRACK_M, t)
   return lerp(PASS_LEFT_M, LEFT_M[i % LEFT_M.length], t)
 }

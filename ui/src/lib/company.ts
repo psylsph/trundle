@@ -40,9 +40,15 @@ export function describeGap(c: Companion): string {
     return `You ${c.finished ? 'finished' : 'are'} ${formatDuration(s)} ${c.lead_s > 0 ? 'ahead' : 'behind'}`
   }
   const m = Math.round(Math.abs(c.ahead_m))
-  if (m < 6) return 'Beside you'
+  if (m < 3) return 'Beside you'
   return `${m} m ${c.ahead_m > 0 ? 'ahead' : 'behind'}`
 }
+
+/** Shelter worth telling the rider of. */
+const FELT = 0.05
+/** What riding behind them saves, or null for next to nothing. */
+export const describeShelter = (shelter: number) =>
+  shelter < FELT ? null : `Drafting, ${Math.round(shelter * 100)}% Less Wind`
 
 /** Friends ride a little to one side, so they do not hide the road. */
 const ASIDE_M = [-1.3, 1.3, -2.2, -1.3, 1.3]

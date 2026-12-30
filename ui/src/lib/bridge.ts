@@ -6,6 +6,7 @@ import type {
   AppInfo,
   OpenArea,
   SavedAreas,
+  Exported,
   Frame,
   HeartChoice,
   MadeRoute,
@@ -35,6 +36,11 @@ export async function appInfo(): Promise<AppInfo> {
 
 export async function searchPlace(query: string): Promise<Place[]> {
   return invoke('search_place', { query })
+}
+
+/** Close the app. */
+export async function quit(): Promise<void> {
+  await invoke('quit')
 }
 
 /** Fill the screen or not; with no choice, the other of the two. Says which it is now. */
@@ -237,14 +243,13 @@ export async function deleteRoute(name: string): Promise<void> {
   await invoke('delete_route', { name })
 }
 
-/** Write a ride as a FIT file; resolves to its path. */
+/** Write a ride as a FIT file; resolves to where, and what it is called. */
 export async function exportRide(
   file: string,
   label: string,
   trim: boolean,
-  indoor: boolean,
-): Promise<string> {
-  return invoke('export_ride', { file, label, trim, indoor })
+): Promise<Exported> {
+  return invoke('export_ride', { file, label, trim })
 }
 
 export async function showExport(): Promise<void> {

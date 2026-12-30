@@ -1,6 +1,7 @@
 <script lang="ts">
   // One finished ride: where it went, the figures, and the FIT export.
-  import { exportRide, openStrava, rideDetail, showExport } from './bridge'
+  import { exportRide, rideDetail } from './bridge'
+  import Exported from './Exported.svelte'
   import {
     fileLabel,
     formatDistance,
@@ -10,7 +11,7 @@
     ZONE_COLOURS,
   } from './format'
   import RouteShape from './RouteShape.svelte'
-  import type { RideDetail } from './types'
+  import type { Exported as Done, RideDetail } from './types'
 
   interface Props {
     file: string
@@ -24,9 +25,8 @@
 
   let ride = $state<RideDetail | null>(null)
   let trim = $state(true)
-  let indoor = $state(false)
   let busy = $state(false)
-  let path = $state<string | null>(null)
+  let done = $state<Done | null>(null)
   let err = $state<string | null>(null)
 
   const report = (e: unknown) => {
@@ -69,7 +69,7 @@
     busy = true
     err = null
     try {
-      path = await exportRide(ride.file, fileLabel(ride.started_unix_ms), trim, indoor)
+      done = await exportRide(ride.file, fileLabel(ride.started_unix_ms), trim)
     } catch (e) {
       report(e)
     } finally {
@@ -108,21 +108,9 @@
       <input type="checkbox" bind:checked={trim} />
       Leave Out the First and Last 200 m, to Keep Your Front Door Private
     </label>
-    <label>
-      <input type="checkbox" bind:checked={indoor} />
-      Export as an Indoor Ride, Without a Map
-    </label>
-    {#if path}<p class="path">Saved to {path}</p>{/if}
+    {#if done}<Exported {done} strava={!ride.simulated && !ride.demo} onError={report} />{/if}
   {/if}
   <div class="actions">
-    {#if path}
-      <button class="ghost" onclick={() => showExport().catch(report)}>Show the File</button>
-      {#if ride && !ride.simulated && !ride.demo}
-        <button class="ghost" onclick={() => openStrava().catch(report)}>
-          Open Strava's Upload Page
-        </button>
-      {/if}
-    {/if}
     <button
       class="ghost"
       onclick={() => onRace(file)}
@@ -131,7 +119,9 @@
     >
       {starting ? 'Loading…' : 'Race This Ride'}
     </button>
-    <button class="ghost" onclick={save} disabled={busy || !ride}>Export FIT</button>
+    <button class="ghost" onclick={save} disabled={busy || !ride}>
+      {busy ? 'Exporting…' : 'Export FIT'}
+    </button>
     <button onclick={onClose} disabled={starting}>Done</button>
   </div>
 </section>
@@ -182,9 +172,6 @@
   .time {
     text-align: right;
     font-variant-numeric: tabular-nums;
-  }
-  .path {
-    overflow-wrap: anywhere;
   }
   .actions {
     display: flex;

@@ -1,9 +1,10 @@
 <script lang="ts">
   // Who is riding with you, how far off they are, and what they have to say.
-  import { describeGap, jersey } from './company'
+  import { describeGap, describeShelter, jersey } from './company'
   import type { Companion } from './types'
 
-  let { company }: { company: Companion[] } = $props()
+  let { company, shelter = 0 }: { company: Companion[]; shelter?: number } = $props()
+  const drafting = $derived(describeShelter(shelter))
 </script>
 
 <ul data-testid="company">
@@ -15,6 +16,7 @@
       {#if rider.says}<q>{rider.says}</q>{/if}
     </li>
   {/each}
+  {#if drafting}<li class="drafting">{drafting}</li>{/if}
 </ul>
 
 <style>
@@ -44,6 +46,10 @@
     background: rgb(20 35 43 / 0.9);
     font-size: 1.1rem;
     font-variant-numeric: tabular-nums;
+  }
+  .drafting {
+    display: block;
+    font-weight: 600;
   }
   i {
     width: 0.8rem;

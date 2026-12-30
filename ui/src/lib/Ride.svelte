@@ -462,7 +462,7 @@
   {/if}
   {#if doing}<p class="doing" role="status" data-testid="doing"><i></i>{doing}</p>{/if}
   <Fps lower={!inWorld} />
-  {#if frame?.company.length}<Company company={frame.company} />{/if}
+  {#if frame?.company.length}<Company company={frame.company} shelter={frame.snap.shelter} />{/if}
   {#if displayOpen}
     <!-- Focus left in a menu would swallow the ride keys. -->
     <div

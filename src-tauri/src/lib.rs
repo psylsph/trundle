@@ -6,6 +6,7 @@
 //! [`RideCmd`] messages.
 
 mod migrate;
+mod naming;
 mod routes;
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -88,6 +89,8 @@ const GROW_RETRY: Duration = Duration::from_secs(60);
 const MIN_RIDE_M: f64 = 1.0;
 /// Left off each end of an export on request, to hide home (build plan §10).
 const TRIM_M: f64 = 200.0;
+/// The longest an export waits for the names of places nearby.
+const NAMING: Duration = Duration::from_secs(12);
 const STRAVA_UPLOAD: &str = "https://www.strava.com/upload/select";
 /// No address leads to the routes of whoever is signed in: `/user/me` is a
 /// person called Me.
@@ -1013,6 +1016,7 @@ async fn run_loop(state: AppState) {
             if !debug.paused {
                 s.elapsed_s += dt;
                 s.friends.step(dt, &s.engine, &snap);
+                s.engine.set_shelter(s.friends.shelter());
             }
             let mut company = s.friends.companions(&s.engine);
             if let (Some(ghost), Some(route)) = (&mut s.ghost, &snap.route) {
@@ -1573,45 +1577,109 @@ fn ride_detail(file: String, state: State<'_, AppState>) -> Result<routes::RideD
     Ok(routes::detail(summary, &ride))
 }
 
-/// The FIT file for a ride, less its first and last `trim_m`.
-fn fit_file(ride: &Ride, trim_m: f64, kind: fit::Kind) -> Result<Vec<u8>, String> {
-    let kept = fit::trimmed(&ride.samples, trim_m);
-    fit::activity(&ride.header, kept, kind, |[e, n]| bng_to_wgs84(e, n))
+/// The FIT file for a stretch of a ride.
+fn fit_file(ride: &Ride, kept: &[Sample], name: &str) -> Result<Vec<u8>, String> {
+    fit::activity(&ride.header, kept, name, |[e, n]| bng_to_wgs84(e, n))
         .map_err(|e| e.to_string())?
         .ok_or_else(|| "that ride is too short to trim: untick the 200 m option".into())
+}
+
+/// What to call a ride: its route's title, or one made up from where it went.
+/// `kept` is all that is exported, so a name gives away nothing left out.
+async fn ride_name(state: &AppState, header: &Header, kept: &[Sample]) -> String {
+    if let Some(route) = &header.route {
+        return routes::title(&state.routes_dir(), route, None);
+    }
+    if header.demo {
+        return "Demo Village".into();
+    }
+    let line: Vec<_> = kept.iter().map(|s| s.position).collect();
+    let tiles = line.iter().map(|p| TileId::from_bng(p[0], p[1])).collect();
+    let landmarks = async {
+        let cache = AreaCache::open(state.data_dir.join("areas"))?;
+        let asked = async {
+            let source = OverpassSource::new()?;
+            overlays::download_landmarks(&cache, &tiles, &source).await
+        };
+        // Without them the ride is named after its roads.
+        let _ = tokio::time::timeout(NAMING, asked).await;
+        overlays::saved_landmarks(&cache, &tiles)
+    };
+    let landmarks = landmarks.await.unwrap_or_default();
+    let towns: Vec<_> = landmarks
+        .into_iter()
+        .filter(|l| l.kind == "town" || l.kind == "village")
+        .filter_map(|l| {
+            let (e, n) = wgs84_to_bng(l.at[1], l.at[0]).ok()?;
+            Some(naming::Town {
+                name: l.name,
+                at: [e, n],
+            })
+        })
+        .collect();
+    naming::by_places(&line, &towns)
+        .or_else(|| {
+            let (area, _) = loader::load(&state.area_dir()).ok()?;
+            naming::by_roads(roads_ridden(&area, kept))
+        })
+        .unwrap_or_else(|| "Trundle Ride".into())
+}
+
+/// The name of the nearest road every few samples, and the metres done since
+/// the last. Not by its number, which is another road's once the map is rebuilt.
+fn roads_ridden<'a>(
+    area: &'a AreaPack,
+    kept: &'a [Sample],
+) -> impl Iterator<Item = (&'a str, f64)> {
+    const EVERY: usize = 5;
+    kept.windows(EVERY + 1).step_by(EVERY).filter_map(|w| {
+        let (from, to) = (&w[0], &w[EVERY]);
+        let (id, _, off) = area.graph.nearest(to.position)?;
+        let name = area.graph.segment(id)?.tags.name.as_deref();
+        Some((
+            name.filter(|_| off < SAME_PLACE_M)?,
+            to.distance_m - from.distance_m,
+        ))
+    })
+}
+
+#[derive(Serialize)]
+struct Exported {
+    path: String,
+    /// What the ride is called in it.
+    name: String,
 }
 
 /// Write a ride as a FIT file and return where. `label` is the ride's local
 /// date and time, for the file name.
 #[tauri::command]
-fn export_ride(
+async fn export_ride(
     file: String,
     label: String,
     trim: bool,
-    indoor: bool,
     state: State<'_, AppState>,
-) -> Result<String, String> {
+) -> Result<Exported, String> {
     let ride = rides::read_finished(&state.rides_dir(), &file).map_err(|e| e.to_string())?;
-    let (kind, plain) = if indoor {
-        (fit::Kind::Indoor, "-indoor")
-    } else {
-        (fit::Kind::Virtual, "")
-    };
-    let bytes = fit_file(&ride, if trim { TRIM_M } else { 0.0 }, kind)?;
+    let kept = fit::trimmed(&ride.samples, if trim { TRIM_M } else { 0.0 });
+    let name = ride_name(&state, &ride.header, kept).await;
+    let bytes = fit_file(&ride, kept, &name)?;
     let label: String = label
         .chars()
         .filter(|c| c.is_ascii_digit() || *c == '-')
         .collect();
+    let mut stem = format!("trundle-{label}");
+    let named = naming::for_file(&name);
+    if !named.is_empty() {
+        stem = format!("{stem}-{named}");
+    }
     let cut = if trim { "-trimmed" } else { "" };
-    let path = state
-        .export_dir
-        .join(format!("trundle-{label}{cut}{plain}.fit"));
+    let path = state.export_dir.join(format!("{stem}{cut}.fit"));
     std::fs::create_dir_all(&state.export_dir)
         .and_then(|()| std::fs::write(&path, bytes))
         .map_err(|e| format!("{}: {e}", path.display()))?;
     let shown = path.display().to_string();
     *state.last_export.lock().unwrap() = Some(path);
-    Ok(shown)
+    Ok(Exported { path: shown, name })
 }
 
 /// Show the last export in the file manager.
@@ -1678,6 +1746,12 @@ fn full_screen(on: Option<bool>, window: tauri::WebviewWindow) -> Result<bool, S
     };
     window.set_fullscreen(on).map_err(|e| e.to_string())?;
     Ok(on)
+}
+
+/// Close the app: full screen has no button for it.
+#[tauri::command]
+fn quit(app: tauri::AppHandle) {
+    app.exit(0);
 }
 
 fn blocks_of(coverage: &Coverage, cache: &AreaCache) -> routes::Blocks {
@@ -1776,6 +1850,8 @@ async fn download_osm(
 ) -> Result<(), DataError> {
     let source = OverpassSource::new()?;
     overlays::download_rail_bridges(cache, tiles, &source, refresh).await?;
+    // To name rides after; the map does without.
+    let _ = overlays::download_landmarks(cache, tiles, &source).await;
     let one_file = map_dir.join("overlays_v2");
     if one_file.exists() && !refresh {
         return Ok(());
@@ -2627,6 +2703,7 @@ pub fn run() {
             delete_area,
             open_area,
             full_screen,
+            quit,
             prepare_area,
             snap_road,
             save_setup,
@@ -2895,15 +2972,38 @@ mod tests {
         recorder.push(sample(&demo_area().unwrap(), 1, 60.0));
         let saved = save_ride(recorder).unwrap().unwrap();
         let ride = rides::read_finished(dir.path(), &saved.file).unwrap();
-        assert_eq!(
-            &fit_file(&ride, 0.0, fit::Kind::Virtual).unwrap()[8..12],
-            b".FIT"
-        );
+        let whole = fit_file(&ride, &ride.samples, "Loop").unwrap();
+        assert_eq!(&whole[8..12], b".FIT");
+        let kept = fit::trimmed(&ride.samples, TRIM_M);
         assert!(
-            fit_file(&ride, TRIM_M, fit::Kind::Indoor)
+            fit_file(&ride, kept, "Loop")
                 .unwrap_err()
                 .contains("too short")
         );
+    }
+
+    #[test]
+    fn roads_are_named_by_where_the_ride_went() {
+        let area = demo_area().unwrap();
+        let named = |id: u32| area.graph.segment(id).and_then(|s| s.tags.name.clone());
+        let id = (0..).find(|&id| named(id).is_some()).unwrap();
+        let long = area.graph.segment(id).unwrap().length_m();
+        let ride: Vec<Sample> = (0..=20)
+            .map(|i| Sample {
+                position: area
+                    .graph
+                    .segment(id)
+                    .unwrap()
+                    .point_at(long * f64::from(i) / 20.0)
+                    .0,
+                distance_m: long * f64::from(i) / 20.0,
+                // As it was numbered on some older map.
+                segment: 9999,
+                ..sample(&area, id, 0.0)
+            })
+            .collect();
+        let road = naming::by_roads(roads_ridden(&area, &ride)).unwrap();
+        assert!(road.contains(&named(id).unwrap()), "{road}");
     }
 
     #[test]

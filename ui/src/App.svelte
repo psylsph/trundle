@@ -10,6 +10,7 @@
     fetchRouteMap,
     openRoute,
     makeRoutes,
+    quit,
     stopDownloads,
     rideMap,
     saveUnfinished,
@@ -447,6 +448,10 @@
       <button class="ghost" onclick={() => (showAreas = true)} disabled={busy}>
         Downloaded Maps
       </button>
+      {#if display.full}
+        <!-- The window's own close button is out of sight. -->
+        <button class="ghost" onclick={quit}>Quit Trundle</button>
+      {/if}
       </div>
       <div class="column kit">
       <h2>Before You Ride</h2>

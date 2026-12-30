@@ -28,6 +28,7 @@ pub mod gpx;
 pub mod graph;
 pub mod home;
 pub mod nav;
+pub mod pace;
 pub mod path;
 pub mod physics;
 pub mod surface;

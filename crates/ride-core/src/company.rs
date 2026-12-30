@@ -8,6 +8,7 @@ use crate::config::RiderParams;
 use crate::engine::{Engine, Snapshot};
 use crate::gpx::{Matched, Route};
 use crate::graph::Graph;
+use crate::pace;
 use crate::physics;
 use crate::surface::Surface;
 
@@ -26,27 +27,46 @@ pub struct Companion {
     pub lead_s: Option<f64>,
     /// Ghosts: the rider has finished, and `lead_s` is the result.
     pub finished: bool,
+    /// Riding in a close group on the road, each in their own place.
+    pub close: bool,
     /// What they are saying just now.
     pub says: Option<String>,
 }
 
-/// A friend further off than this eases up, or digs in, to stay together.
-const CLOSE_M: f64 = 20.0;
+/// A friend further off than this eases up, or digs in, to stay together: on
+/// the road, and off it, where everyone picks their own way.
+const CLOSE_M: [f64; 2] = [5.0, 20.0];
 /// By this far they are doing so for all they are worth.
-const FAR_M: f64 = 80.0;
+const FAR_M: [f64; 2] = [40.0, 80.0];
+/// This far off is worth a remark.
+const APART_M: [f64; 2] = [30.0, 80.0];
 /// They never let the gap grow beyond this.
 const TETHER_M: f64 = 150.0;
 /// Where each of a group matching the rider's pace rides: metres ahead. Most are
 /// in front, where they can be seen; no two are close enough to touch.
 const PLACES_M: [f64; 5] = [7.0, 10.5, -4.0, 14.0, -7.5];
+/// On the road they ride two abreast, wheel to wheel. The screens put the first
+/// and fourth in the rider's own line, and the others beside it.
+const ROAD_PLACES_M: [f64; 5] = [4.0, 4.3, -3.0, 7.0, 7.3];
 /// They drift this far about it, each in their own time, so they look alive.
-const DRIFT_M: f64 = 0.8;
+const DRIFT_M: [f64; 2] = [0.2, 0.8];
 const DRIFT_S: f64 = 23.0;
 /// How hard they close a gap (m/s for each metre), at most how much quicker or
 /// slower than the rider, and how sharply they can change speed (m/s²).
 const CLOSING: f64 = 0.25;
 const CLOSING_MAX: f64 = 2.5;
 const SURGE: f64 = 1.5;
+/// Brakes are quicker than legs, m/s².
+const BRAKES: f64 = 4.0;
+/// The most wind one rider keeps off another right behind them, how soon that
+/// fades with the gap (metres), and where it ends.
+const DRAFT: f64 = 0.35;
+const DRAFT_FADES_M: f64 = 6.0;
+const DRAFT_ENDS_M: f64 = 20.0;
+const BIKE_M: f64 = 1.75;
+/// What each further rider in front adds, and the most a group can do.
+const DRAFT_MORE: f64 = 0.25;
+const DRAFT_MOST: f64 = 0.4;
 /// How long a remark stays up, and the least time between two.
 const SAY_S: f64 = 6.0;
 const QUIET_S: f64 = 25.0;
@@ -101,7 +121,7 @@ impl Pace {
     /// Where the friend in place `i` lines up: metres ahead.
     fn lines_up_m(self, i: usize) -> f64 {
         match self {
-            Pace::Match => PLACES_M[i % PLACES_M.len()],
+            Pace::Match => ROAD_PLACES_M[i % PLACES_M.len()],
             _ => 4.0 + 3.0 * i as f64,
         }
     }
@@ -181,8 +201,9 @@ struct Friend {
 
 impl Friend {
     /// Watts just now: their own pace, bent to stay with the rider.
-    fn effort_w(&self, power_w: f64) -> f64 {
-        let apart = ((self.ahead_m.abs() - CLOSE_M) / (FAR_M - CLOSE_M)).clamp(0.0, 1.0);
+    fn effort_w(&self, power_w: f64, off_road: usize) -> f64 {
+        let (close, far) = (CLOSE_M[off_road], FAR_M[off_road]);
+        let apart = ((self.ahead_m.abs() - close) / (far - close)).clamp(0.0, 1.0);
         let effort = if self.ahead_m > 0.0 {
             1.0 - 0.8 * apart
         } else {
@@ -210,6 +231,7 @@ pub struct Friends {
     /// Distance of the next remark about distance.
     next_mark_m: f64,
     started: bool,
+    on_road: bool,
     /// Seconds ridden, for the drift within a group.
     ridden_s: f64,
 }
@@ -242,6 +264,7 @@ impl Friends {
             at_junction: false,
             next_mark_m: MARK_M,
             started: false,
+            on_road: true,
             ridden_s: 0.0,
         }
     }
@@ -251,9 +274,11 @@ impl Friends {
     pub fn step(&mut self, dt: f64, engine: &Engine, snap: &Snapshot) {
         self.remember(snap);
         self.ridden_s += dt;
+        let off_road = usize::from(!snap.surface.is_paved());
+        self.on_road = off_road == 0;
         for i in 0..self.friends.len() {
             let Some(power_w) = self.friends[i].pace.power_w() else {
-                self.keep_place(i, dt, snap.speed);
+                self.keep_place(i, dt, snap.speed, off_road);
                 continue;
             };
             let ahead_m = self.friends[i].ahead_m;
@@ -262,14 +287,17 @@ impl Friends {
                 None => (0.0, Surface::Paved),
             };
             let f = &mut self.friends[i];
-            f.v = physics::step(
+            let free = physics::step(
                 &self.rider.on(surface),
                 f.v,
                 dt,
                 grade_pct / 100.0,
-                f.effort_w(power_w),
+                f.effort_w(power_w, off_road),
                 0.0,
             );
+            // Behind, they brake where the rider does, near enough.
+            let safe = engine.safe_speed(ahead_m.max(0.0), free);
+            f.v = pace::brake(f.v, free, safe, surface, dt);
             // At the end of the tether they go at the rider's speed.
             if (f.ahead_m >= TETHER_M && f.v > snap.speed)
                 || (f.ahead_m <= -TETHER_M && f.v < snap.speed)
@@ -283,10 +311,11 @@ impl Friends {
 
     /// One of a group: the rider's speed, bent to hold their place in it. Going
     /// by speed, not watts, keeps the group whole on any hill at any effort.
-    fn keep_place(&mut self, i: usize, dt: f64, speed: f64) {
+    fn keep_place(&mut self, i: usize, dt: f64, speed: f64, off_road: usize) {
         let f = &mut self.friends[i];
         let swing = (self.ridden_s / DRIFT_S + i as f64 * 0.37) * std::f64::consts::TAU;
-        let place = f.pace.lines_up_m(i) + DRIFT_M * swing.sin();
+        let place = [ROAD_PLACES_M, PLACES_M][off_road][i % PLACES_M.len()]
+            + DRIFT_M[off_road] * swing.sin();
         let closing = ((place - f.ahead_m) * CLOSING).clamp(-CLOSING_MAX, CLOSING_MAX);
         // Nobody creeps about while the rider stands still.
         let want = if speed < 0.5 {
@@ -294,8 +323,17 @@ impl Friends {
         } else {
             (speed + closing).max(0.0)
         };
-        f.v += (want - f.v).clamp(-SURGE * dt, SURGE * dt);
+        f.v += (want - f.v).clamp(-BRAKES * dt, SURGE * dt);
         f.ahead_m += (f.v - speed) * dt;
+    }
+
+    /// The share of the wind that those just in front keep off the rider.
+    pub fn shelter(&self) -> f64 {
+        let each = self.friends.iter().map(|f| f.ahead_m - BIKE_M);
+        let near = each.filter(|gap| (-0.5..DRAFT_ENDS_M).contains(gap));
+        let shares = near.map(|gap| DRAFT * (-gap.max(0.0) / DRAFT_FADES_M).exp());
+        let (best, all) = shares.fold((0.0f64, 0.0), |(best, all), s| (best.max(s), all + s));
+        (best + DRAFT_MORE * (all - best)).min(DRAFT_MOST)
     }
 
     fn remember(&mut self, snap: &Snapshot) {
@@ -342,7 +380,8 @@ impl Friends {
         if mark {
             self.next_mark_m = (snap.distance / MARK_M).floor() * MARK_M + MARK_M;
         }
-        let far = |sign: f64| self.friends.iter().position(|f| f.ahead_m * sign > FAR_M);
+        let apart = APART_M[usize::from(!self.on_road)];
+        let far = |sign: f64| self.friends.iter().position(|f| f.ahead_m * sign > apart);
 
         // The most useful remark wins; the rest go unsaid.
         let cue = if !self.started && snap.speed > 1.0 {
@@ -410,6 +449,7 @@ impl Friends {
                 ahead_m: f.ahead_m,
                 lead_s: None,
                 finished: false,
+                close: f.pace == Pace::Match && self.on_road,
                 says,
             })
         });
@@ -488,6 +528,7 @@ impl Ghost {
             ahead_m: mix(a.1, b.1) - gone_m,
             lead_s: Some(self.result_s.unwrap_or(lead)),
             finished: done,
+            close: false,
             says: None,
         })
     }
@@ -596,7 +637,7 @@ mod tests {
     fn a_friend_at_the_same_pace_rides_alongside() {
         let (friends, engine, _) = ride(&[Pace::Steady], 170.0, 600);
         let c = &friends.companions(&engine)[0];
-        assert!(c.ahead_m.abs() < CLOSE_M, "{c:?}");
+        assert!(c.ahead_m.abs() < 2.0 * CLOSE_M[0], "{c:?}");
     }
 
     #[test]
@@ -609,7 +650,7 @@ mod tests {
             let all = group.companions(engine);
             assert_eq!(all.len(), 5);
             let x = engine.pose().0[0];
-            for (c, place) in all.iter().zip(PLACES_M) {
+            for (c, place) in all.iter().zip(ROAD_PLACES_M) {
                 assert!((c.ahead_m - place).abs() < within, "{place}: {c:?}");
                 // Drawn where they say they are, from before the start.
                 assert!((c.position[0] - x - c.ahead_m).abs() < 3.0, "{c:?}, {x}");
@@ -639,6 +680,24 @@ mod tests {
             }
         }
         assert!(spoke.len() > 1, "{spoke:?}");
+    }
+
+    #[test]
+    fn those_in_front_keep_the_wind_off() {
+        let (alone, ..) = ride(&[], 200.0, 60);
+        assert_eq!(alone.shelter(), 0.0);
+        let (one, with_one, _) = ride(&[Pace::Match], 200.0, 60);
+        let (five, ..) = ride(&[Pace::Match; 5], 200.0, 60);
+        assert!((0.2..0.3).contains(&one.shelter()), "{}", one.shelter());
+        assert!(five.shelter() > one.shelter() && five.shelter() <= DRAFT_MOST);
+
+        // The same watts go further out of the wind.
+        let mut engine = engine(road(20_000.0));
+        engine.set_shelter(one.shelter());
+        for _ in 0..60 * 20 {
+            engine.step(0.05, 200.0, RideAction::Camera);
+        }
+        assert!(engine.pose().0[0] > with_one.pose().0[0] + 10.0);
     }
 
     #[test]

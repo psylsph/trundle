@@ -31,7 +31,7 @@ export interface Style {
   pitch: number
   /** How far up the end wall goes before the roof leans in: 1 for a gable. */
   gable: number
-  /** To the eaves of two floors, metres. */
+  /** To the eaves, metres, which tells how many floors there are. */
   eaves: number
   /** Gutters and boards along the edge of the roof. */
   edge: Point
@@ -51,6 +51,9 @@ export const DOORS = [
   [0.25, 0.11, 0.04],
   [0.38, 0.44, 0.33],
 ]
+
+/** To the eaves of a house with only a ground floor. */
+export const ONE_FLOOR = 2.6
 
 type Rng = () => number
 const pick = <T>(from: readonly T[], r: Rng): T => from[Math.min(from.length - 1, Math.floor(r() * from.length))]
@@ -78,7 +81,7 @@ const thatched = (r: Rng): Kind => {
 const country = (r: Rng): Kind => {
   const roof = pick<Roof>(['clay', 'mossy', 'mossy', 'slate'], r)
   const old = { roof, pitch: 0.95, gable: r() < 0.25 ? 0.5 : 1, chimney: true }
-  switch (Math.floor(r() * 7)) {
+  switch (Math.floor(r() * 10)) {
     case 0:
     case 1:
       return { ...old, ground: 'old', upper: 'old' }
@@ -90,14 +93,34 @@ const country = (r: Rng): Kind => {
       return { ...old, ground: 'timber', upper: 'timber', roof: 'mossy' }
     case 5:
       return { ...old, ground: 'old', upper: 'boards' }
+    case 6: // Georgian: square, tall and plain.
+      return { ...old, ...(r() < 0.5 ? { ground: 'old', upper: 'old' } : { ground: 'render', upper: 'render' }), roof: 'slate', gable: 0, pitch: 0.6, eaves: 5.7 }
+    case 7:
+    case 8:
+      return bungalow(r)
     default:
       return { ...old, ground: 'render', upper: 'render' }
   }
 }
 
+/** All on one floor. */
+const bungalow = (r: Rng): Kind => {
+  const ground = pick<Wall>(['red', 'brown', 'buff', 'render', 'render'], r)
+  const hipped = r() < 0.55
+  return {
+    ground,
+    upper: ground,
+    roof: pick<Roof>(['clay', 'pantile', 'pantile', 'slate', 'mossy'], r),
+    gable: hipped ? pick([0, 0, 0.5], r) : 1,
+    pitch: 0.55 + r() * 0.2,
+    eaves: ONE_FLOOR,
+    chimney: r() < 0.5,
+  }
+}
+
 /** Streets put up in one go, so that neighbours match. */
 const street = (r: Rng): Kind => {
-  switch (Math.floor(r() * 7)) {
+  switch (Math.floor(r() * 13)) {
     case 0: // Victorian.
       return { ground: 'red', upper: 'red', roof: 'slate', chimney: true }
     case 1:
@@ -110,6 +133,18 @@ const street = (r: Rng): Kind => {
       return { ground: 'brown', upper: 'hung', roof: 'pantile', pitch: 0.6 }
     case 5: // New.
       return { ground: 'buff', upper: 'buff', roof: 'slate', pitch: 0.85 }
+    case 6:
+    case 7:
+    case 8:
+      return bungalow(r)
+    case 9: { // Town houses.
+      const upper = pick<Wall>(['red', 'buff', 'render'], r)
+      return { ground: upper === 'buff' ? 'buff' : 'red', upper, roof: 'slate', pitch: 0.7, eaves: 7.6 }
+    }
+    case 10: // Rendered all over, as councils built them.
+      return { ground: 'render', upper: 'render', roof: 'pantile', gable: r() < 0.5 ? 0 : 1, pitch: 0.7, chimney: true }
+    case 11: // New, with a boarded top in a quiet colour.
+      return { ground: 'red', upper: 'boards', upperTint: pick([[0.42, 0.48, 0.5], [0.5, 0.55, 0.46], WHITE], r), roof: 'slate', pitch: 0.85 }
     default:
       return { ground: 'red', upper: 'red', roof: 'pantile', pitch: 0.75, gable: r() < 0.4 ? 0 : 1 }
   }

@@ -15,6 +15,7 @@ use crate::gpx::{Matched, Route, RouteStatus};
 use crate::graph::{Dir, NodeId, SegmentId};
 use crate::home;
 use crate::nav::{self, Exit, LOCK_M, LOOKAHEAD_M};
+use crate::pace;
 use crate::physics;
 use crate::surface::Surface;
 
@@ -156,6 +157,8 @@ pub struct Snapshot {
     pub distance: f64,
     /// What the road is made of here.
     pub surface: Surface,
+    /// The share of the wind other riders are keeping off, 0 to 1.
+    pub shelter: f64,
     pub junction: Option<JunctionView>,
     pub trainer: TrainerStatus,
     /// Only on a GPX ride.
@@ -235,6 +238,10 @@ pub struct Engine {
     cadence: f64,
     paused: bool,
     braking: bool,
+    /// Braking by itself, for a bend or loose ground.
+    slowing: bool,
+    /// The share of the wind that others keep off.
+    shelter: f64,
     chosen: Option<usize>,
     /// Road to leave the current roundabout by, fixed on entry.
     ring_exit: Option<(SegmentId, Dir)>,
@@ -276,6 +283,7 @@ pub struct DebugInfo {
     pub segment: SegmentId,
     pub at_m: f64,
     pub paused: bool,
+    /// By the rider, or by itself for a bend or loose ground.
     pub braking: bool,
     /// Set from the debug panel's gradient override, if any.
     pub override_grade_pct: Option<f64>,
@@ -302,6 +310,8 @@ impl Engine {
             cadence: 0.0,
             paused: false,
             braking: false,
+            slowing: false,
+            shelter: 0.0,
             chosen: None,
             ring_exit: None,
             then: None,
@@ -440,7 +450,7 @@ impl Engine {
             sent_grade_pct: self.trainer.resistance_pct,
             override_grade_pct: self.override_grade_pct,
             forces: physics::forces(
-                &self.cfg.rider.on(self.surface_of(self.seg)),
+                &self.rider(),
                 self.v,
                 grade_pct / 100.0,
                 self.power,
@@ -449,7 +459,7 @@ impl Engine {
             segment: self.seg,
             at_m: self.at_m,
             paused: self.paused,
-            braking: self.braking,
+            braking: self.braking || self.slowing,
         }
     }
 
@@ -614,14 +624,17 @@ impl Engine {
         } else {
             0.0
         };
-        self.v = physics::step(
-            &self.cfg.rider.on(self.surface_of(self.seg)),
+        let free = physics::step(
+            &self.rider(),
             self.v,
             dt,
             grade_pct / 100.0,
             power_w,
             brake_n,
         );
+        let safe = self.safe_speed(0.0, free);
+        self.slowing = free > safe;
+        self.v = pace::brake(self.v, free, safe, self.surface_of(self.seg), dt);
         let d = self.v * dt;
         match self.dir {
             Dir::Forward => self.at_m += d,
@@ -795,6 +808,58 @@ impl Engine {
             grade_pct: self.area.grade_pct_along(at.segment, at.dir, at.at_m),
             surface: self.surface_of(at.segment),
         })
+    }
+
+    /// The fastest to be going `ahead_m` along that path, for the bends and the
+    /// ground from there on. `v_mps` is the speed to slow down from.
+    pub fn safe_speed(&self, ahead_m: f64, v_mps: f64) -> f64 {
+        let graph = &self.area.graph;
+        let mut ways = self.path_ahead(ahead_m + pace::look_m(v_mps), pace::STEP_M);
+        ways.drain(..((ahead_m / pace::STEP_M) as usize).min(ways.len()));
+        let road: Vec<_> = ways
+            .iter()
+            .filter_map(|(ahead_m, at)| {
+                Some(pace::Point {
+                    ahead_m: *ahead_m,
+                    at: graph.segment(at.segment)?.point_at(at.at_m).0,
+                    surface: self.surface_of(at.segment),
+                })
+            })
+            .collect();
+        let (Some((_, from)), [first, second, ..]) = (ways.first(), &road[..]) else {
+            return f64::INFINITY;
+        };
+        // Back along the same road, and straight on back from its end.
+        let mut step = [0, 1].map(|k| first.at[k] - second.at[k]);
+        let mut last = first.at;
+        let behind = std::array::from_fn(|i| {
+            let back = pace::STEP_M * (i + 1) as f64;
+            let at_m = match from.dir {
+                Dir::Forward => from.at_m - back,
+                Dir::Reverse => from.at_m + back,
+            };
+            let on = graph.segment(from.segment);
+            let next = match on.filter(|s| (0.0..=s.length_m()).contains(&at_m)) {
+                Some(road) => road.point_at(at_m).0,
+                None => [0, 1].map(|k| last[k] + step[k]),
+            };
+            step = [0, 1].map(|k| next[k] - last[k]);
+            last = next;
+            next
+        });
+        pace::safe_speed(&behind, &road)
+    }
+
+    /// Others keep this share of the wind off the rider, until told otherwise.
+    pub fn set_shelter(&mut self, share: f64) {
+        self.shelter = share.clamp(0.0, 1.0);
+    }
+
+    /// The rider, on this ground and in this company.
+    fn rider(&self) -> physics::RiderParams {
+        let mut rider = self.cfg.rider.on(self.surface_of(self.seg));
+        rider.cda_m2 *= 1.0 - self.shelter;
+        rider
     }
 
     fn surface_of(&self, segment: SegmentId) -> Surface {
@@ -1059,6 +1124,7 @@ impl Engine {
             gradient_ahead,
             distance: self.distance,
             surface: self.surface_of(self.seg),
+            shelter: self.shelter,
             junction,
             trainer: self.trainer.clone(),
             route: self.route_status(),
@@ -1174,7 +1240,10 @@ mod tests {
 
     #[test]
     fn flat_200w_converges_to_the_table_speed() {
-        let mut e = engine(flat(), 0, 0.0);
+        // Long enough never to slow for its end.
+        let ends = [[0.0, 0.0], [9000.0, 0.0]];
+        let road = vec![(0, 1, ends.to_vec(), named("Long Rd"))];
+        let mut e = engine(area(ends.to_vec(), road, |_| 0.0), 0, 0.0);
         for _ in 0..12_000 {
             e.step(0.05, 200.0, RideAction::Camera);
         }
@@ -1245,6 +1314,48 @@ mod tests {
         e.at_m = 50.0;
         e.step(0.05, 100.0, RideAction::SelectExit(0));
         assert_eq!(e.chosen, Some(0));
+    }
+
+    #[test]
+    fn slows_for_a_turn_by_itself_and_not_for_the_road_straight_on() {
+        // Into the north turn at 100 m, or out of a straight road.
+        let at_corner = |a: AreaPack| {
+            let mut e = engine(a, 0, 0.0);
+            e.v = 12.0;
+            let mut braked = false;
+            while e.at_m < 97.0 && e.seg == 0 {
+                e.step(0.05, 200.0, RideAction::Camera);
+                braked |= e.debug().braking;
+            }
+            (e.v * 3.6, braked)
+        };
+        let (turning, braked) = at_corner(t_area());
+        assert!(braked && (14.0..24.0).contains(&turning), "{turning}");
+        let (straight, braked) = at_corner(flat());
+        assert!(!braked && straight > 38.0, "{straight}");
+    }
+
+    #[test]
+    fn a_track_is_not_ridden_down_like_a_road() {
+        let hill = |surface: &str| {
+            let tags = SegmentTags {
+                surface: Some(surface.into()),
+                ..Default::default()
+            };
+            let ends = [[0.0, 0.0], [3000.0, 0.0]];
+            let down = |p: [f64; 2]| -0.1 * p[0];
+            let mut e = engine(
+                area(ends.to_vec(), vec![(0, 1, ends.to_vec(), tags)], down),
+                0,
+                0.0,
+            );
+            for _ in 0..60 * 20 {
+                e.step(0.05, 140.0, RideAction::Camera);
+            }
+            (e.v * 3.6).round()
+        };
+        assert_eq!(hill("asphalt"), 70.0);
+        assert_eq!(hill("gravel"), 38.0);
     }
 
     #[test]

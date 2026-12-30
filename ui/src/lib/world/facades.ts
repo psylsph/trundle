@@ -455,6 +455,109 @@ class Stack {
 /** How lit up windows are: `World.setHour` sets it. */
 export const WINDOWS = { lit: { value: 0 } }
 
+/** Rooms are drawn behind the panes as far as the first of these, metres, and
+ * are gone by the second, where a pane is only a few dots. */
+const ROOMS_M = [40, 90]
+
+/**
+ * What is behind a window. Nothing is built there: each point of a pane
+ * follows its line of sight to the walls of a box, one for each bay, and to a
+ * few flat things standing in it. `luck` makes every room its own.
+ */
+const ROOM = `
+  float luckOf(vec3 at, float n) {
+    vec3 p = fract((at + n * 7.31) * vec3(.1031, .1130, .0973));
+    p += dot(p, p.yzx + 33.33);
+    return fract((p.x + p.y) * p.z);
+  }
+  float within(vec2 p, vec2 low, vec2 high) {
+    vec2 on = step(low, p) * step(p, high);
+    return on.x * on.y;
+  }
+  vec3 hueOf(float luck) {
+    vec3 hue = .5 + .5 * cos(6.2832 * (luck + vec3(0., .36, .68)));
+    return mix(vec3(dot(hue, vec3(.33))), hue, .38) * (.22 + .4 * fract(luck * 13.));
+  }
+  // Most homes are cream, white or grey; a few are not.
+  vec3 paintOf(float luck) {
+    float tone = fract(luck * 17.);
+    vec3 plain = mix(vec3(.8, .72, .56), vec3(.66, .68, .68), tone) * (.75 + .25 * fract(luck * 29.));
+    return luck < .68 ? plain : mix(plain, hueOf(tone), .75);
+  }
+  // The room is 3.3 by 2.6 m; 'from' is where on the wall, 'way' the line of sight.
+  vec3 roomAt(vec2 from, vec3 way, vec3 at) {
+    float deep = 2.6 + 2.4 * luckOf(at, 1.);
+    vec3 size = vec3(3.3, 2.6, deep);
+    vec3 p = vec3(from * size.xy, 0.);
+    way.z = max(way.z, .02);
+    vec3 far = (step(0., way) * size - p) / (way + vec3(equal(way, vec3(0.))) * 1e-4);
+    float t = min(far.x, min(far.y, far.z));
+    vec3 q = p + way * t;
+    vec3 paint = paintOf(luckOf(at, 2.));
+    float dye = luckOf(at, 3.);
+    vec3 cloth = dye < .55 ? mix(vec3(.85, .8, .68), vec3(.5, .47, .42), dye * 2.) : hueOf(fract(dye * 9.));
+    vec3 wood = mix(vec3(.2, .1, .045), vec3(.42, .27, .14), luckOf(at, 4.));
+    float side = step(.5, luckOf(at, 5.));
+    vec3 c;
+    if (t == far.z) {
+      c = paint;
+      float x = mix(q.x, 3.3 - q.x, side);
+      float kind = luckOf(at, 6.);
+      if (kind < .3) {
+        // Shelves of books.
+        vec2 b = vec2(x - 1.1, q.y);
+        vec2 slot = vec2(floor(b.x / .055), floor(b.y / .34));
+        float up = fract(b.y / .34);
+        vec3 book = hueOf(luckOf(vec3(slot, at.z), 7.));
+        vec3 shelf = up < .1 || up > .72 + .2 * luckOf(vec3(slot, at.x), 8.) ? wood * .6 : book;
+        c = mix(c, shelf, within(b, vec2(0.), vec2(1.2, 2.05)));
+      } else {
+        // A picture or two, and perhaps a door.
+        vec2 wide = vec2(.22 + .3 * luckOf(at, 9.), .2 + .16 * luckOf(at, 10.));
+        vec2 mid = vec2(1.3 + .5 * kind, 1.55);
+        c = mix(c, wood * .5, within(vec2(x, q.y), mid - wide - .04, mid + wide + .04));
+        c = mix(c, mix(hueOf(luckOf(at, 11.)), vec3(.8), .2 + .5 * step(mid.y, q.y)), within(vec2(x, q.y), mid - wide, mid + wide));
+        if (kind > .6) c = mix(c, mix(vec3(.6), wood, luckOf(at, 12.)), within(vec2(x, q.y), vec2(2.4, 0.), vec2(3.1, 2.)));
+      }
+    } else if (t == far.y) c = way.y > 0. ? vec3(.8) : mix(wood, cloth * .5, step(.5, luckOf(at, 13.)));
+    else {
+      c = paint * .8;
+      // A wardrobe or a picture against the side wall.
+      float kind = luckOf(vec3(at.xy, at.z + step(0., way.x)), 19.);
+      if (kind < .4) c = mix(c, mix(wood, vec3(.6), step(.25, kind)) * (.7 + .3 * step(.02, abs(q.z - 1.6))), within(q.zy, vec2(1., 0.), vec2(2.2, 1.95)));
+      else if (kind < .8) {
+        c = mix(c, wood * .5, within(q.zy, vec2(1.05, 1.2), vec2(1.75, 1.8)));
+        c = mix(c, hueOf(kind * 2.), within(q.zy, vec2(1.1, 1.25), vec2(1.7, 1.75)));
+      }
+    }
+    // Darker away from the window, and in the corners.
+    vec3 gap = min(q, size - q);
+    vec2 near = t == far.z ? gap.xy : t == far.y ? gap.xz : gap.yz;
+    c *= mix(1., .32, q.z / 5.) * (.62 + .38 * smoothstep(0., .5, min(near.x, near.y)));
+    // A sofa, a table or a bed end, part of the way in.
+    vec3 f = p + way * (deep * .62 - p.z) / way.z;
+    float x = mix(f.x, 3.3 - f.x, side);
+    float high = .55 + .5 * luckOf(at, 14.);
+    if (within(vec2(x, f.y), vec2(.5, 0.), vec2(2.1, high)) > 0.) c = cloth * (.55 + .2 * step(high - .12, f.y));
+    // A lamp beside it.
+    if (luckOf(at, 15.) < .6) {
+      vec2 l = vec2(x - 2.45, f.y - 1.45);
+      if (abs(l.x) < .02 && l.y < 0.) c = vec3(.05);
+      if (abs(l.y) < .15 && abs(l.x) < .21 - .5 * l.y * .5) c = vec3(.95, .8, .5);
+    }
+    // Curtains, a blind or neither, just inside the glass.
+    vec2 g = from + way.xy / way.z * .1 / size.xy;
+    float drawn = luckOf(at, 16.);
+    float open = drawn < .08 ? 0. : mix(.1, .3, luckOf(at, 17.));
+    if (drawn < .7) {
+      if (abs(g.x - .5) > open) c = cloth * (1. + .25 * sin(g.x * 130. + 3. * sin(g.x * 37.)));
+    } else if (drawn < .85 && g.y > mix(.42, .8, luckOf(at, 18.)))
+      c = mix(vec3(.6, .57, .5), cloth, .3) * (.85 + .15 * step(.4, fract(g.y * 40.)));
+    // Net curtains.
+    if (luckOf(at, 20.) < .15) c = mix(c, vec3(.8), g.y < mix(.55, 1., step(.07, luckOf(at, 20.))) ? .6 + .08 * sin(g.x * 190.) : 0.);
+    return c;
+  }`
+
 /**
  * A stack of walls or roofs. Vertex colours paint each house its own shade,
  * but not its window frames, and light different windows in each.
@@ -481,7 +584,8 @@ function stacked([colour, about]: THREE.Texture[]): THREE.MeshStandardMaterial {
         '#include <common>',
         `#include <common>
         uniform float lit;
-        uniform mediump sampler2DArray colours, abouts;`,
+        uniform mediump sampler2DArray colours, abouts;
+        ${ROOM}`,
       )
       .replace(
         '#include <map_fragment>',
@@ -496,15 +600,26 @@ function stacked([colour, about]: THREE.Texture[]): THREE.MeshStandardMaterial {
         `vec3 facing = vec3(about.rg * 2. - 1., 0.);
         facing.z = sqrt(max(.01, 1. - dot(facing.xy, facing.xy)));
         facing.xy *= normalScale;
+        // Whole numbers, or the tiniest unevenness across a wall changes the luck.
+        vec3 whose = vec3(floor(vMapUv), floor(vColor.r * 997. + .5));
+        float seen = about.a * (1. - smoothstep(${ROOMS_M[0]}., ${ROOMS_M[1]}., length(vViewPosition)));
+        vec3 room = vec3(.5);
+        if (seen > 0.) {
+          vec3 up = (viewMatrix * vec4(0., 1., 0., 0.)).xyz;
+          vec3 along = normalize(cross(up, normal));
+          along *= dot(along, tbn[0]) < 0. ? -1. : 1.;
+          vec3 sight = -normalize(vViewPosition);
+          room = roomAt(fract(vMapUv), vec3(dot(sight, along), dot(sight, up), -dot(sight, normal)), whose);
+          diffuseColor.rgb = mix(diffuseColor.rgb, room * .7, seen);
+        }
         normal = normalize(tbn * facing);`,
       )
       .replace(
         '#include <emissivemap_fragment>',
         `if (lit > 0.) {
-          vec2 bay = floor(vMapUv);
-          float luck = fract(sin(dot(vec3(bay, vColor.r * 97.), vec3(12.9898, 78.233, 37.719))) * 43758.5453);
+          float luck = luckOf(whose, 0.);
           float on = step(1. - .6 * lit, luck);
-          totalEmissiveRadiance += about.a * on * mix(vec3(1., .52, .2), vec3(1., .74, .45), fract(luck * 31.)) * (.5 + lit * 1.6) * (.6 + .5 * fract(luck * 57.));
+          totalEmissiveRadiance += about.a * on * mix(vec3(1., .52, .2), vec3(1., .74, .45), fract(luck * 31.)) * (.5 + lit * 1.6) * (.6 + .5 * fract(luck * 57.)) * mix(vec3(1.), room * 2.2, seen);
         }`,
       )
   }

@@ -25,6 +25,15 @@ vi.mock('./lib/bridge', async (original) => ({
     throw new Error('no trainer in tests')
   },
   listRides: async () => [ride],
+  exportRide: async (file: string, _: string, trim: boolean) => {
+    if (!trim) throw new Error('not private')
+    return { path: `/tmp/${file}.fit`, name: 'Ashby Loop' }
+  },
+  openStrava: async () => {},
+  fullScreen: async (on: boolean) => on,
+  quit: async () => {
+    quits.push(1)
+  },
   rideDetail: async () => detail,
   listRoutes: async () =>
     saved.map((name) => ({
@@ -124,6 +133,7 @@ vi.stubGlobal(
 const home = vi.hoisted(() => ({ radius: 5 }))
 const turn = vi.hoisted(() => ({ come: () => {} }))
 const fetched = vi.hoisted((): (string | undefined)[] => [])
+const quits = vi.hoisted((): number[] => [])
 const asked = vi.hoisted((): RideOptions[] => [])
 const aways = vi.hoisted((): boolean[] => [])
 const maps = vi.hoisted((): (boolean | number)[] => [])
@@ -288,6 +298,31 @@ describe('ride summary', () => {
     expect(labels(screen.container).filter((l) => lowerCased(l).length)).toEqual([])
     await fireEvent.click(screen.getByText('Done'))
     expect(screen.getByText('View')).toBeTruthy()
+  })
+})
+
+describe('exporting a ride', () => {
+  it('has one way to do it, and says what the ride is called', async () => {
+    const screen = await start()
+    await fireEvent.click(screen.getByText('Past Rides'))
+    await fireEvent.click(await screen.findByText('Export FIT'))
+    expect((await screen.findByTestId('exported')).textContent).toContain('Ashby Loop')
+    expect(screen.queryByText(/Indoor/)).toBeNull()
+    await fireEvent.click(screen.getByText('View'))
+    await fireEvent.click(await screen.findByText('Export FIT'))
+    expect((await screen.findByTestId('exported')).textContent).toContain('Ashby Loop')
+  })
+})
+
+describe('full screen', () => {
+  it('has a button to close the app, which a window does not need', async () => {
+    const screen = await start()
+    expect(screen.queryByText('Quit Trundle')).toBeNull()
+    await fireEvent.change(screen.getByTestId('window'), { target: { value: 'full' } })
+    await fireEvent.click(await screen.findByText('Quit Trundle'))
+    expect(quits).toHaveLength(1)
+    await fireEvent.change(screen.getByTestId('window'), { target: { value: 'window' } })
+    await vi.waitFor(() => expect(screen.queryByText('Quit Trundle')).toBeNull())
   })
 })
 

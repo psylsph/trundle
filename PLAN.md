@@ -301,9 +301,20 @@ acceleration = (drive − gravity − rolling − air − brake) / (m + wheel in
 Steady-state unit tests (±0.2 km/h): 100 W/0 % → 25.3 km/h; 200 W/0 % →
 33.3; 300 W/0 % → 38.8; 200 W/5 % → 14.3; 200 W/10 % → 7.9; 0 W/−5 % → 49.8.
 
-Rules: the bike never rolls backwards (it stops and holds); optional descent
-limit 70 km/h; automatic slowing for sharp bends off at first; rough surfaces
-raise Crr by the surface tag (§7).
+Rules: the bike never rolls backwards (it stops and holds); descent limit
+70 km/h; rough surfaces raise Crr by the surface tag (§7).
+
+**Automatic braking** (`pace.rs`; the rider asked for it, 30 December 2026). The
+road ahead is looked at as far as it takes to stop. A bend may be taken at
+√(grip × radius), grip 3.5 m/s² on tarmac down to 1.8 on bare ground, and the
+bike brakes for it in time (2.5 to 1.5 m/s²). A turn-round or the end of a road
+is 9 km/h. Off road, however straight, it goes no faster than 45 km/h on fine
+gravel, 38 on gravel and 32 on ground. The screen says Braking; friends brake too.
+
+**Drafting** (`company.rs`). Behind another rider CdA is up to 35 % less, fading
+over about 6 m and gone by 20; more riders in front add a little, to 40 % at
+most. A Match My Pace group keeps within 4 to 7 m on tarmac, two by two, and
+strings out off road. The screen says how much less wind there is.
 
 ## 7. Map and elevation data
 
@@ -546,6 +557,11 @@ at 1920x1000:
   or thatched roofs (1 in 5 lone cottages, 1 in 25 in streets). Streets are
   alike within 130 m. The pictures are layers of one stack, so a square of
   houses is only a few draw calls. The map does not say what a house is made of.
+  Bungalows, three-floor town houses and square Georgian ones are among them; a
+  terrace is never on one floor.
+- **Rooms** (30 December 2026; `facades.ts`): behind each pane is a made-up room,
+  its own paint, furniture, pictures, curtains or blind. Nothing is built: the
+  shader follows the line of sight into a box. Gone by 90 m.
 - **Gardens** (30 December 2026; `gardens.ts`): the map has no plots, so each
   house gets the ground nearer to it than to its neighbours, as far as the
   road: a low wall, pickets, a clipped hedge or nothing in front (streets
@@ -577,8 +593,13 @@ at 1920x1000:
 
 - Append one checksummed record per ride per second to the app data dir;
   crash recovery offers resume or save (checked on Windows: <1 s lost).
-  Past-rides screen; FIT export to Downloads with optional first/last 200 m
-  trim.
+  Past-rides screen; FIT export to Downloads, always with the map, with
+  optional first/last 200 m trim.
+- An export is named after the route, or made up from the towns and villages
+  ridden through (fetched like landmarks if not here yet, for 12 s at most),
+  else the roads (`naming.rs`). The name is in the file's name
+  and, as FIT has no title, in its workout message. Strava does not say it reads
+  one, so the name is also copied when its upload page is opened.
 - Record time, position, elevation, distance, speed, power, cadence, gradient
   sent, trainer state; monotonic elapsed time, wall clock only for start;
   simulated time at test speeds. Heart rate saved in the log and FIT.

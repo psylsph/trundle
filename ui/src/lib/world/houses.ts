@@ -1,5 +1,5 @@
 // Houses, sheds and barns with proper roofs, from their outlines on the map.
-import { DOORS, layerU, NEAR_M, roofLayer, STREET, styleOf, wallLayer, type Roof, type Wall } from './styles'
+import { DOORS, layerU, NEAR_M, ONE_FLOOR, roofLayer, STREET, styleOf, wallLayer, type Roof, type Wall } from './styles'
 import { clamp, hash, Mesher, rng, type Point } from './util'
 
 /** Split an outline into upright boxes in its own frame, biggest first. */
@@ -123,6 +123,10 @@ export function stepped(box: Box, at: (x: number, y: number) => number): Box[] {
 
 /** Homes no deeper than this may stand in a row; anything deeper is a hall. */
 const DEEP = 12.5
+/** From one floor to the next, metres, give or take. */
+const FLOOR = 2.55
+/** No bungalow is less wide than this. */
+const NARROWEST = 7.5
 /** The front of each home in a row, metres. */
 const FRONT = 6.2
 const TERRACOTTA = [0.45, 0.17, 0.08]
@@ -237,6 +241,8 @@ export function buildHouses(
     if (oldBarn)
       Object.assign(style, { ground: 'boards', tint: [0.05, 0.05, 0.05], roof: r() < 0.7 ? 'mossy' : 'slate', pitch: 0.95, gable: r() < 0.5 ? 0.5 : 1 })
     if (hall) Object.assign(style, { gable: 0, pitch: 0.4, chimney: false })
+    // A terrace, a school and a house with a narrow front are never on one floor.
+    if (style.eaves === ONE_FLOOR && (row || hall || wide < NARROWEST)) style.eaves = 5.1
     if (sheet) Object.assign(style, { gable: 1, pitch: 0.32 })
     const thatch = style.roof === 'thatch'
 
@@ -274,7 +280,7 @@ export function buildHouses(
       // A sliver would be all roof, sticking out through the one beside it.
       if (n && thin < SLIVER) return []
       const low = n > 0 && (r() < 0.5 || thin < NARROW)
-      const eaves = sheet ? 4.6 : oldBarn ? 3.4 : shed ? 2.1 : low ? 2.7 : style.eaves
+      const eaves = sheet ? 4.6 : oldBarn ? 3.4 : shed ? 2.1 : low ? Math.min(2.7, style.eaves) : style.eaves
       const steps = stepped(box, land)
       return steps.map((b, k) => ({ box: b, n, eaves, first: k === 0, last: k === steps.length - 1 }))
     })
@@ -287,7 +293,7 @@ export function buildHouses(
       const rise = (span / 2) * style.pitch
       const lo = low - 0.4
       const hi = floor + eaves
-      const floors = eaves > 3.5 && windows ? 2 : 1
+      const floors = windows ? Math.max(1, Math.round(eaves / FLOOR)) : 1
       const storey = eaves / floors
       const homes = row ? Math.max(1, Math.round(Math.max(x1 - x0, y1 - y0) / FRONT)) : 1
 
@@ -333,7 +339,8 @@ export function buildHouses(
           return
         }
         if (!open || hall || bays < 2 * each) return
-        const porches = !row && r() < 0.55
+        // A bungalow's eaves are too low for one.
+        const porches = !row && floors > 1 && r() < 0.55
         const swing = r()
         for (let k = 0; k < each; k++) {
           const per = bays / each

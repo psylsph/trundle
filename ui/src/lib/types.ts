@@ -47,7 +47,16 @@ export interface Snapshot {
   home?: RouteStatus
   /** Seconds of the cool-down left, 0 once it is over. */
   cooldown_left_s?: number
+  /** How much of the wind the riders in front take, 0 to 1. */
+  shelter: number
   trainer: { connected: boolean; simulated: boolean }
+}
+
+/** A ride written as a FIT file. */
+export interface Exported {
+  path: string
+  /** What the ride is called in it. */
+  name: string
 }
 
 export interface ForceBreakdown {
@@ -102,6 +111,8 @@ export interface Companion {
   lead_s: number | null
   /** Ghosts: the race is over and `lead_s` is the result. */
   finished: boolean
+  /** In the rider's own group, close together on a road. */
+  close: boolean
   says: string | null
 }
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { describeGap, jersey, pacesOf, place, sizeFromSaddle } from './company'
+import { describeGap, describeShelter, jersey, pacesOf, place, sizeFromSaddle } from './company'
 import type { Companion } from './types'
 
 const friend: Companion = {
@@ -10,11 +10,17 @@ const friend: Companion = {
   ahead_m: 12.4,
   lead_s: null,
   finished: false,
+  close: false,
   says: null,
 }
 const ghost = { ...friend, name: 'Ghost', ghost: true, lead_s: 75.2 }
 
 describe('company', () => {
+  it('says when those in front keep the wind off', () => {
+    expect(describeShelter(0.02)).toBeNull()
+    expect(describeShelter(0.243)).toBe('Drafting, 24% Less Wind')
+  })
+
   it('says how far apart you are, by time in a race', () => {
     expect(describeGap(friend)).toBe('12 m ahead')
     expect(describeGap({ ...friend, ahead_m: -40 })).toBe('40 m behind')
