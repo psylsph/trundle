@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Privacy Policy — Trundle</title>
+<meta name="description" content="What the Trundle cycling app stores on your computer, and what it sends to map services.">
+<link rel="stylesheet" href="styles.css">
+<link rel="icon" href="img/icon.png" type="image/png">
+<style>
+  .policy { max-width: 76ch; padding-top: 48px; }
+  .policy h1 { font-size: 2.6rem; margin-bottom: 14px; }
+  .policy h2 { font-size: 1.4rem; margin: 34px 0 10px; }
+  .policy li { margin-bottom: 8px; }
+  .nav a.brand { color: var(--text); }
+  .policy a { color: var(--gold); }
+</style>
+</head>
+<body>
+
+<header class="top">
+  <div class="wrap nav">
+    <a class="brand" href="./">Trundle</a>
+    <nav><a href="https://github.com/psylsph/trundle">GitHub</a></nav>
+  </div>
+</header>
+
+<main class="wrap policy">
+  <h1>Privacy Policy</h1>
+  <p class="fine">Last updated 30 December 2026. Applies to the Trundle desktop app, published by psylsph.</p>
+
+  <p>Trundle has no accounts, no advertising and no analytics, and its developer
+  runs no server for it. Your settings and rides are kept on your computer and are
+  never sent to the developer. To build a map, the app asks public map services for
+  the area you want to ride, as described below.</p>
+
+  <h2>What Is Kept on Your Computer</h2>
+  <ul>
+    <li>Your settings, including your weight and your home location.</li>
+    <li>Your rides: time, position on the map, distance, speed, power, cadence and,
+    if you connect a heart rate strap, heart rate.</li>
+    <li>Routes you load or make, downloaded maps, and places you have searched for.</li>
+  </ul>
+  <p>Position is where you are on the virtual ride. Trundle does not read your
+  computer&rsquo;s location.</p>
+
+  <h2>Bluetooth</h2>
+  <p>Bluetooth is used only to find and connect to your trainer and heart rate strap,
+  read their measurements and set the trainer&rsquo;s resistance.</p>
+
+  <h2>What Is Sent Over the Internet</h2>
+  <p>These requests go straight from your computer to the services named. Each
+  service sees your IP address, the name and version of the app, and what was asked for:</p>
+  <ul>
+    <li><strong>Place search</strong> &mdash; the postcode or place you type goes to
+    OpenStreetMap&rsquo;s Nominatim service
+    (<a href="https://osmfoundation.org/wiki/Privacy_Policy">privacy policy</a>).</li>
+    <li><strong>Roads and buildings</strong> &mdash; the bounds of the map area go to
+    <a href="https://overpass-api.de/">overpass-api.de</a> or, if that cannot be reached,
+    <a href="https://overpass.private.coffee/">overpass.private.coffee</a>.</li>
+    <li><strong>Ground heights</strong> &mdash; the bounds of the map area go to the
+    <a href="https://environment.data.gov.uk/">Environment Agency</a>.</li>
+    <li><strong>More buildings</strong> &mdash; the 100&nbsp;km map square goes to
+    <a href="https://www.ordnancesurvey.co.uk/">Ordnance Survey</a>.</li>
+  </ul>
+  <p>A map area can show roughly where you live or ride. Maps are downloaded when you
+  set up an area or load a route outside it, and the app may fetch missing or further
+  map when it starts or while you ride. Your rides, weight, power and heart rate are
+  never part of these requests.</p>
+  <p>On Windows the app&rsquo;s window is drawn by Microsoft Edge WebView2, a Microsoft
+  component covered by the
+  <a href="https://privacy.microsoft.com/privacystatement">Microsoft Privacy Statement</a>.</p>
+
+  <h2>Strava, komoot and Exported Rides</h2>
+  <p>Trundle does not sign in to Strava or komoot, or send them anything. Its buttons
+  open their websites in your browser, where their own policies apply. After you open
+  komoot from the app, Trundle watches your Downloads folder for new GPX files so it can
+  offer to load them; those files are read only on your computer.</p>
+  <p>An exported ride is a file saved on your computer. It contains your ride&rsquo;s
+  positions and any heart rate, so take care who you give it to. You can choose to leave
+  off the first and last 200 metres to help hide your home.</p>
+
+  <h2>Keeping and Deleting Your Data</h2>
+  <p>Your data stays until you delete it. To remove everything, delete Trundle&rsquo;s app
+  data folder, and any exported rides in your Downloads folder. The developer holds no
+  copy, so has nothing to show you, correct or delete. For anything a map service may
+  have logged, contact that service.</p>
+
+  <h2>Changes and Contact</h2>
+  <p>Changes to this policy will be posted on this page with a new date. For questions,
+  open an issue on <a href="https://github.com/psylsph/trundle/issues">GitHub</a>. Issues
+  are public, so please leave out personal details.</p>
+</main>
+
+<footer>
+  <div class="wrap foot"><p><a href="./">Back to Trundle</a></p></div>
+</footer>
+
+</body>
+</html>
