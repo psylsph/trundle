@@ -151,9 +151,13 @@ fn lonlat([e, n]: [f64; 2]) -> Option<[f64; 2]> {
 pub fn track(xml: &str) -> Result<Vec<[f64; 2]>, String> {
     gpx::parse(xml)?
         .into_iter()
-        .map(|[lat, lon]| wgs84_to_bng(lat, lon).map(|(e, n)| [e, n]))
-        .collect::<Result<_, _>>()
-        .map_err(|e| e.to_string())
+        .map(|[lat, lon]| {
+            let place = wgs84_to_bng(lat, lon).map(|(e, n)| [e, n]);
+            place.map_err(|_| {
+                format!("this route goes outside Britain, to {lat:.2}, {lon:.2}. Trundle has maps of England only")
+            })
+        })
+        .collect()
 }
 
 /// The points of a saved route.
@@ -336,6 +340,21 @@ pub fn detail(summary: Summary, ride: &Ride) -> RideDetail {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_route_abroad_says_so() {
+        let gpx = |lat: f64, lon: f64| {
+            format!(
+                r#"<gpx><trkpt lat="{lat}" lon="{lon}"/><trkpt lat="{lat}" lon="{lon}"/></gpx>"#
+            )
+        };
+        assert_eq!(track(&gpx(51.5, -1.1)).unwrap().len(), 2);
+        let problem = track(&gpx(47.4, 8.796846)).unwrap_err();
+        assert!(
+            problem.contains("outside Britain, to 47.40, 8.80"),
+            "{problem}"
+        );
+    }
 
     #[test]
     fn routes_are_kept_by_name_and_never_overwritten() {
