@@ -18,12 +18,16 @@
 
   let { previous, draft, opened = null, onDone, onCancel }: Props = $props()
 
+  /** The map grows by itself, and a much bigger one is slow to draw. Earlier
+   * versions offered up to 25. */
+  const MOST_KM = 10
+
   // The form starts from the saved values and is the rider's from then on. An
   // unfinished try at another area must not look like what is saved.
   // svelte-ignore state_referenced_locally
   let mass = $state(previous?.mass_kg ?? draft?.mass_kg ?? 85)
   // svelte-ignore state_referenced_locally
-  let radius = $state(previous?.radius_km ?? draft?.radius_km ?? 10)
+  let radius = $state(Math.min(MOST_KM, previous?.radius_km ?? draft?.radius_km ?? MOST_KM))
   // The place to offer again: the one under way, else the saved home.
   // svelte-ignore state_referenced_locally
   let known = $state<Place | null>(
@@ -150,7 +154,7 @@
       </label>
       <label>
         Area Radius: {radius} km
-        <input type="range" min="5" max="25" bind:value={radius} disabled={busy} />
+        <input type="range" min="5" max={MOST_KM} bind:value={radius} disabled={busy} />
       </label>
       <p class="muted small">
         {areaDownload(radius, blocks, refresh)} The map also grows by itself as you ride, so a small

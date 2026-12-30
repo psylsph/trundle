@@ -316,7 +316,7 @@ draft before downloading so a failed download loses nothing.
 
 ### Loading an area
 
-Default 10 km radius, 5–25 km changeable. ~5 km tiles; within 2 km of the
+Default 10 km radius, 5–10 km changeable (maps saved at up to 25 km still open). ~5 km tiles; within 2 km of the
 edge the next tile prefetches in the background. If unavailable, clear
 end-of-map marker and a U-turn offer. Whole tiles requested, never a radius
 centred exactly on home (privacy).

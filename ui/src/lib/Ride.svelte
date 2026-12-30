@@ -19,6 +19,7 @@
   import { gradeColour, gradeInk } from './elevation'
   import ElevationStrip from './ElevationStrip.svelte'
   import { describeHeart, formatDistance, formatDuration, ZONE_COLOURS } from './format'
+  import Fps from './Fps.svelte'
   import JunctionPanel from './JunctionPanel.svelte'
   import { keyCmd } from './keys'
   import MapView from './MapView.svelte'
@@ -440,6 +441,7 @@
       }}
     />
   {/if}
+  <Fps lower={!inWorld} />
   {#if frame?.company.length}<Company company={frame.company} />{/if}
   {#if displayOpen}
     <!-- Focus left in a menu would swallow the ride keys. -->

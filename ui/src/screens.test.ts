@@ -9,7 +9,7 @@ import type { RouteWish } from './lib/types'
 vi.mock('./lib/bridge', async (original) => ({
   ...(await original<typeof import('./lib/bridge')>()),
   appInfo: async () => ({
-    setup: { mass_kg: 95, radius_km: 10, home: { lat: 51, lon: -1, bearing_deg: 0 } },
+    setup: { mass_kg: 95, radius_km: home.radius, home: { lat: 51, lon: -1, bearing_deg: 0 } },
     // An unfinished try at a bigger area.
     draft: { name: 'Bigger', lat: 51, lon: -1, mass_kg: 90, radius_km: 25 },
     has_area: true,
@@ -18,7 +18,7 @@ vi.mock('./lib/bridge', async (original) => ({
   }),
   areaBlocks: async (_lat: number, _lon: number, km: number) => ({
     total: 66,
-    missing: km > 10 ? 40 : 0,
+    missing: km > 5 ? 40 : 0,
   }),
   connect: async (options: RideOptions) => {
     asked.push(options)
@@ -48,6 +48,7 @@ vi.mock('./lib/bridge', async (original) => ({
   },
 }))
 
+const home = vi.hoisted(() => ({ radius: 5 }))
 const asked = vi.hoisted((): RideOptions[] => [])
 const wishes = vi.hoisted((): RouteWish[] => [])
 const ride = vi.hoisted(() => ({
@@ -160,10 +161,22 @@ describe('setup screen', () => {
 
   it('shows the saved area, and what a bigger one would download', async () => {
     const { getByText, findByText, getByRole } = await setup()
-    expect(getByText(/Area Radius: 10 km/)).toBeTruthy()
+    expect(getByText(/Area Radius: 5 km/)).toBeTruthy()
     await findByText(/nothing to download/)
-    await fireEvent.input(getByRole('slider'), { target: { value: '25' } })
+    await fireEvent.input(getByRole('slider'), { target: { value: '10' } })
     await findByText(/About 1.0 GB still to download; 0.7 GB is already here/)
+  })
+
+  it('offers no more than 10 km, even where more was saved before', async () => {
+    home.radius = 25
+    try {
+      const { getByText, getByRole, getByTestId } = await setup()
+      expect(getByText(/Area Radius: 10 km/)).toBeTruthy()
+      expect(getByRole('slider').getAttribute('max')).toBe('10')
+      expect(getByTestId('save-changes').textContent?.trim()).toBe('Save and Download the Map')
+    } finally {
+      home.radius = 5
+    }
   })
 
   it('says when saving will download the map', async () => {
