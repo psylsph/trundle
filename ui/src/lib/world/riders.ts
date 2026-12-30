@@ -1,6 +1,7 @@
 // The other riders on the road: friends, and the ghost of an earlier ride.
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
+import { faceOf, lumps } from './face'
 import { fleeting } from './shade'
 import { clamp, lerp } from './util'
 
@@ -59,7 +60,7 @@ export function knee(hip: [number, number], foot: [number, number]): [number, nu
   return [hip[0] + ux * along - uy * out, hip[1] + uy * along + ux * out]
 }
 
-function painted(g: THREE.BufferGeometry, colour: string): THREE.BufferGeometry {
+export function painted(g: THREE.BufferGeometry, colour: string): THREE.BufferGeometry {
   const c = new THREE.Color(colour)
   const count = g.getAttribute('position').count
   const colours = new Float32Array(count * 3)
@@ -250,6 +251,13 @@ function bodyOf(colour: string) {
       ...barOf(on),
     ]
   }
+  // Lower than the middle of the head, to look out from under the helmet.
+  const { flesh, mouth, glasses } = faceOf([0.385, 1.545, 0], [0.1, 0.12, 0.08])
+  const face = [
+    ...lumps(flesh).map((g) => painted(g, SKIN)),
+    ...lumps(mouth).map((g) => painted(g, '#8e4a40')),
+    ...lumps(glasses).map((g) => painted(g, '#0d1013')),
+  ]
   return mergeGeometries([
     // The bike.
     rod(hub, head, 0.024, DARK),
@@ -297,6 +305,7 @@ function bodyOf(colour: string) {
       10,
     ),
     ball([0.385, 1.565, 0], [0.1, 0.12, 0.08], SKIN),
+    ...face,
     ball([0.36, 1.625, 0], [0.155, 0.095, 0.105], '#e9edef'),
   ])
 }

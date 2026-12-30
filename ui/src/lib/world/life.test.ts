@@ -2,6 +2,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Frame } from '../types'
 import { birdAt, flockOver } from './birds'
+import { faceOf, type Lump } from './face'
 import { CAR, CARS, PAINTS, parkAlong, walksAlong, type Street } from './parking'
 import { readWalks, walkersOn, whereAt } from './people'
 import { Traffic } from './traffic'
@@ -24,7 +25,7 @@ const many = Array.from({ length: 40 }, (_, i) => rows(parkAlong(street(), groun
 
 describe('parked cars', () => {
   it('leave a rider room, and junctions and drives clear', () => {
-    expect(many.length).toBeGreaterThan(100)
+    expect(many.length).toBeGreaterThan(60)
     for (const [x, y] of many) {
       // Half a car is 0.96 m with a van.
       expect(Math.abs(y) - 0.96).toBeGreaterThan(1.9)
@@ -91,6 +92,22 @@ describe('people on foot', () => {
     expect(coats(0).length).toBeGreaterThan(0)
     const mean = (all: number[]) => all.reduce((a, b) => a + b) / all.length
     expect(mean(coats(1))).toBeLessThan(mean(coats(0)))
+  })
+})
+
+describe('faces', () => {
+  it('are on the front of the head, the same on both sides', () => {
+    const [at, size]: [number, number, number][] = [[0.02, 1.6, 0], [0.1, 0.12, 0.08]]
+    const { whites, pupils, brows, mouth, flesh } = faceOf(at, size)
+    for (const [l, r] of [whites, pupils, brows]) {
+      expect(l.at).toEqual([r.at[0], r.at[1], -r.at[2]])
+      expect(l.at[0]).toBeGreaterThan(0.08)
+    }
+    // The pupil shows in front of the white of the eye.
+    const front = ({ at: p, size: s }: Lump) => p[0] + s[0]
+    expect(front(pupils[0])).toBeGreaterThan(front(whites[0]))
+    expect(brows[0].at[1]).toBeGreaterThan(whites[0].at[1])
+    expect(mouth[0].at[1]).toBeLessThan(flesh[0].at[1])
   })
 })
 

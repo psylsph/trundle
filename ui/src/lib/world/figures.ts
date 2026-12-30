@@ -2,7 +2,8 @@
 // graphics card: every one of a kind is the same mesh in other clothes.
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
-import { ball, rod, skin, type Spot } from './riders'
+import { faceOf, lumps, type Lump } from './face'
+import { ball, painted, rod, skin, type Spot } from './riders'
 import { fleeting } from './shade'
 import type { Point } from './util'
 
@@ -33,6 +34,17 @@ function worn(pick: Pick, parts: THREE.BufferGeometry[], limb?: Limb): THREE.Buf
 }
 const WHITE = '#ffffff'
 
+/** `brows`: unless a hat hides them. */
+function faced(at: Spot, size: Spot, brows = true) {
+  const face = faceOf(at, size)
+  const of = (all: Lump[], colour = WHITE) => lumps(all).map((g) => painted(g, colour))
+  return [
+    worn('skin', of(face.flesh)),
+    worn('fixed', [...of(face.whites, '#e9e6e0'), ...of(face.pupils, '#1d1714'), ...of(face.mouth, '#8a5044')]),
+    ...(brows ? [worn('hair', of(face.brows))] : []),
+  ]
+}
+
 /** Metres walked in one whole stride of two steps. */
 const STRIDE = { person: 1.45, horse: 1.75, dog: 0.62 }
 export type Kind = 'man' | 'woman' | 'dog' | 'horse'
@@ -53,7 +65,7 @@ function person(woman: boolean) {
     return [
       worn('legs', [skin([[on(0, 0.95, 0.08), 0.085, 0.08], [on(0.01, 0.72, 0.085), 0.078, 0.072], [on(0.012, 0.5, 0.085), 0.058, 0.056], [on(-0.005, 0.3, 0.085), 0.056, 0.052], [on(-0.01, 0.09, 0.085), 0.05, 0.046]], WHITE, 9, 2)], leg),
       worn('fixed', [skin([[on(-0.075, 0.05, 0.085), 0.03, 0.036], [on(0, 0.055, 0.085), 0.05, 0.044], [on(0.09, 0.035, 0.09), 0.033, 0.044], [on(0.17, 0.025, 0.09), 0.018, 0.028]], woman ? '#d8d4cc' : '#2c2622', 8, 2)], leg),
-      worn('coat', [skin([[on(0, 1.36, 0.11), 0.045, 0.05], [on(-0.005, 1.375, 0.178 * slim), 0.062, 0.054], [on(-0.02, 1.24, 0.22 * slim), 0.052, 0.046], [on(-0.02, 1.13, 0.23 * slim), 0.045, 0.041], [on(0.06, 0.92, 0.23 * slim), 0.036, 0.034]], WHITE, 9, 2)], arm),
+      worn('coat', [ball(on(-0.004, 1.372, 0.158 * slim), [0.066, 0.064, 0.066], WHITE), skin([[on(-0.004, 1.37, 0.17 * slim), 0.058, 0.05], [on(-0.02, 1.24, 0.22 * slim), 0.052, 0.046], [on(-0.02, 1.13, 0.23 * slim), 0.045, 0.041], [on(0.06, 0.92, 0.23 * slim), 0.036, 0.034]], WHITE, 9, 2)], arm),
       worn('skin', [ball(on(0.085, 0.86, 0.225 * slim), [0.035, 0.055, 0.025], WHITE)], arm),
     ]
   }
@@ -65,7 +77,8 @@ function person(woman: boolean) {
     worn('coat', [
       skin([[[0, woman ? 0.8 : 0.9, 0], 0.125, 0.175], [[0, 0.98, 0], 0.122, 0.168], [[0.005, 1.12, 0], 0.112, 0.152 * slim], [[0.01, 1.28, 0], 0.122, 0.178 * slim], [[0, 1.41, 0], 0.09, 0.175 * slim], [[0, 1.475, 0], 0.056, 0.075]], WHITE, 14, 3),
     ]),
-    worn('skin', [rod([0, 1.45, 0], [0.012, 1.56, 0], 0.048, WHITE, 8), ball(head, [0.095, 0.118, 0.076], WHITE), ball([0.12, 1.625, 0], [0.018, 0.024, 0.014], WHITE)]),
+    worn('skin', [rod([0, 1.45, 0], [0.012, 1.56, 0], 0.048, WHITE, 8), ball(head, [0.095, 0.118, 0.076], WHITE)]),
+    ...faced(head, [0.095, 0.118, 0.076]),
     worn('hair', woman
       ? [ball([0.002, 1.675, 0], [0.1, 0.1, 0.088], WHITE), skin([[[-0.06, 1.7, 0], 0.05, 0.07], [[-0.085, 1.6, 0], 0.045, 0.078], [[-0.085, 1.47, 0], 0.032, 0.066], [[-0.07, 1.4, 0], 0.014, 0.04]], WHITE, 9, 2)]
       : [ball([0.001, 1.685, 0], [0.1, 0.088, 0.085], WHITE)]),
@@ -115,7 +128,8 @@ function horse() {
         skin([[on(-0.06, 1.72, 0.08), 0.09, 0.08], [on(0.14, 1.66, 0.24), 0.08, 0.07], [on(0.29, 1.47, 0.3), 0.06, 0.055]], '#cfc4a8', 9, 3),
         skin([[on(0.29, 1.49, 0.3), 0.056, 0.05], [on(0.22, 1.25, 0.31), 0.05, 0.046], [on(0.16, 1.02, 0.31), 0.04, 0.038]], '#15120f', 9, 2),
         skin([[on(0.1, 0.99, 0.31), 0.03, 0.035], [on(0.2, 0.99, 0.31), 0.036, 0.04], [on(0.31, 0.97, 0.31), 0.02, 0.03]], '#15120f', 7, 2),
-        skin([[on(-0.05, 2.2, 0.15), 0.055, 0.05], [on(-0.03, 2.05, 0.23), 0.05, 0.045], [on(0.04, 1.94, 0.23), 0.044, 0.04], [on(0.29, 1.92, 0.09), 0.032, 0.03]], '#d9f21a', 9, 3),
+        ball(on(-0.05, 2.17, 0.155), [0.064, 0.064, 0.066], '#d9f21a'),
+        skin([[on(-0.05, 2.165, 0.17), 0.056, 0.05], [on(-0.03, 2.05, 0.23), 0.05, 0.045], [on(0.04, 1.94, 0.23), 0.044, 0.04], [on(0.29, 1.92, 0.09), 0.032, 0.03]], '#d9f21a', 9, 3),
         ball(on(0.32, 1.92, 0.07), [0.045, 0.035, 0.03], '#1a1613'),
         // The reins.
         rod(on(0.33, 1.92, 0.06), on(1.42, 1.7, 0.07), 0.008, '#1d1612', 4),
@@ -147,6 +161,7 @@ function horse() {
       ball([-0.01, 2.53, 0], [0.13, 0.095, 0.105], '#14161a'),
     ]),
     worn('skin', [rod([-0.04, 2.27, 0], [-0.02, 2.4, 0], 0.045, WHITE, 8), ball([0, 2.45, 0], [0.09, 0.115, 0.076], WHITE)]),
+    ...faced([0, 2.435, 0], [0.09, 0.115, 0.076], false),
     ...riderSide(0),
     ...riderSide(1),
   ])

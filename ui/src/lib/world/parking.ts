@@ -69,7 +69,7 @@ export function parkAlong({ pts, half, lift, pavement }: Street, g: Ground): num
   const [ox, oy] = g.corner
   // Some streets are full of them, and most on one side.
   const luck = (salt: number) => hash(pts[0][0] + ox, pts[0][1] + oy, salt)
-  const full = 0.12 + 0.5 * luck(93) ** 1.5
+  const full = 0.07 + 0.31 * luck(93) ** 1.5
   const busy = luck(94) < 0.5 ? 0 : 1
   for (let i = 0; i < count; i++)
     for (const k of [0, 1]) {

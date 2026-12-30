@@ -277,7 +277,7 @@ export function buildGarden(p: Plot, doors: Door[], g: Garden) {
       strip(g.part('path'), start, end, 2.7, stone)
       g.drive?.(end[0], end[1])
       const long = Math.hypot(end[0] - start[0], end[1] - start[1])
-      if (long > 5.6 && luck(87) < 0.62) {
+      if (long > 5.6 && luck(87) < 0.55) {
         const [ux, uy] = [(end[0] - start[0]) / long, (end[1] - start[1]) / long]
         const d = Math.min(long - 2.6, 2.7 + 1.5 * luck(88))
         // Driven in forwards, more often than not.
