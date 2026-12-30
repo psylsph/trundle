@@ -4,7 +4,7 @@ What to do next, in priority order, plus live status. The stable spec — what
 the app is, the decisions behind it, and how it is built — is in
 [PLAN.md](PLAN.md).
 
-Status as of 29 December 2026, version 0.1.4.
+Status as of 30 December 2026, version 0.1.4.
 
 ## Where we are
 
@@ -89,6 +89,26 @@ Decided out of version 1: ERG mode and structured workouts, multiplayer and
 accounts, free steering, traffic, mobile. Rejected: ESP32 handlebar buttons
 (rider's decision, 2026-12-29).
 
+## Recently done (29–30 December)
+
+- Stage C step 2, finished: friends and the ghost ride in the round on the
+  left of the road, the ghost seen through; railway bridges carry their real
+  heights into the scenery — brick walls, iron deck and parapets; corners
+  are turned in a curve, the eyes aimed into them the faster the ride; other
+  riders get a proper body and shirt
+- The look checklist built into Stage C (PLAN.md §9): light by time of day
+  (a display setting), tarmac with real grain and relief, brick and render
+  relief, windows and street lamps that light up at dusk, a bike light, leaves
+  near trees, glow round the lights (medium and up), softer corner shade
+  (high only); measured against the fps targets
+- Pavements from OSM's tags or the houses along a street; they meet a side
+  road along its edge, and no grass shows through where roads join
+- GPX routes: parts with no road near them ride on the file's own line as a
+  track (white in the preview); a route starting away from home offers to
+  ride there first or start there, and a ride cut short on the way carries on
+- Downloaded Maps: see, delete and move home to kept areas, so a kept area
+  opens for picking a home with no internet; 1920x1000 window
+
 ## Recently done (2026-12-29)
 
 - Detailed scenery (Stage C step 2, begun): the route painted on the road in
@@ -135,7 +155,7 @@ accounts, free steering, traffic, mobile. Rejected: ESP32 handlebar buttons
 | 8 | First run, loader, offline relaunch, 2D ride UI, junction panel, live area extension | ✅ (cached-area viewer open) |
 | 9 | Real trainer: `FtmsTrainer` + `BtleLink`, reconnect/fade/auto-pause, feel slider | ✅ (Stage 3 gate met: 56-minute ride) |
 | 10 | v1: recorder + crash recovery, past rides + FIT, heart rate, summary, GPX, take me home, generated routes, friends/ghost | ✅ |
-| 11 | Stage B pitched map live; Stage C step 1 built, step 2 under way | ✅ / ⏳ |
+| 11 | Stage B pitched map live; Stage C steps 1–2 built, step 3 remains | ✅ / ⏳ |
 | 12 | Packaging: rename, data-dir migration, release installers | ✅ (v0.1.4) |
 
 ## Validation record (Stage 0 spikes and real rides)
