@@ -30,17 +30,14 @@ These need the rider and the trainer, not code. Until they pass, the app is
    3D work. First signs are good — on the 24 km long ride the steepest 200 m
    was 7.0 % against 7.2 % in the route's own GPX heights, and the climbing
    240 m against 231 m.
-2. **Wahoo app power check** (the one open Spike A item): trainer power within
-   ~5 % of the Wahoo app on the same hill (validation record below).
-3. **Strava ride name:** see if Strava takes the name from an exported FIT, or
-   still says Afternoon Ride and needs it pasted.
 
 ### P1 — close the small gaps
 
 - **Stage C, in steps** (PLAN.md §9; the rider said yes on 2026-12-29): step 1,
   the live world, is built and waits for a real ride. Step 2 is built
   too: the route line on the road, turning at junctions, friends and ghost, and
-  railway bridges. Left is step 3: the check on Windows.
+  railway bridges. Step 3, the check on Windows, passed on 2026-12-30: on the
+  high setting it held 60 fps almost constantly with a GTX 1650 Super.
 
 ### P2 — backlog, in order
 
@@ -194,7 +191,7 @@ routes directly (partners only, and its terms allow only its own export).
 | 8 | First run, loader, offline relaunch, 2D ride UI, junction panel, live area extension | ✅ (cached-area viewer open) |
 | 9 | Real trainer: `FtmsTrainer` + `BtleLink`, reconnect/fade/auto-pause, feel slider | ✅ (Stage 3 gate met: 56-minute ride) |
 | 10 | v1: recorder + crash recovery, past rides + FIT, heart rate, summary, GPX, take me home, generated routes, friends/ghost | ✅ |
-| 11 | Stage B pitched map live; Stage C steps 1–2 built, step 3 remains | ✅ / ⏳ |
+| 11 | Stage B pitched map live; Stage C built and checked on Windows | ✅ |
 | 12 | Packaging: rename, data-dir migration, release installers | ✅ (v0.1.10) |
 
 ## Validation record (Stage 0 spikes and real rides)
@@ -207,8 +204,8 @@ run 2026-12-29 (Windows 11, Realtek BT 5.3): scan ~4 s; connect + subscribe
 ~5 s; all Control responses Success; first sim write ~121 ms, rest 66–79 ms;
 Bike Data ~1 Hz. Power rose with gradient (90 W at −5 % → 371 W at +10 % at
 ~60–75 rpm) — load real. 4 s holds are too short for settled power. Clean
-disconnect: pass. Resistance changes: pass. Power within ~5 % of the Wahoo
-app: **not tested (open)**.
+disconnect: pass. Resistance changes: pass. Power against the
+Wahoo app: compared by the rider on 2026-12-30 and good (no figures noted).
 
 **First ride through the app** 2026-12-29: 50 % feel, ~4 min; sent gradient
 ramped correctly over crest and dip; trainer unplugged → power 0 W, banner
@@ -230,6 +227,10 @@ jumps >15 pp in output. Profile in `fixtures/dtm/hardknott-profile.svg`. The
 **Spike C — Tauri + WebGL on Windows:** never formally run; the app has since
 run on Windows daily (rides, crash checks), which is de-facto evidence the
 shell works there.
+
+**Strava ride name** 2026-12-30: an exported FIT with its name in the workout
+message came out as "Evening Ride". Strava's upload docs list no name among
+the FIT fields it uses; only its API takes one. So the name is pasted by hand.
 
 **Heart rate:** matched the rider's watch on a 1:20 KICKR ride on
 2026-12-29, with no trainer drop-outs. The one gap (0:16–0:44) is explained:

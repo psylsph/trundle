@@ -598,8 +598,8 @@ at 1920x1000:
 - An export is named after the route, or made up from the towns and villages
   ridden through (fetched like landmarks if not here yet, for 12 s at most),
   else the roads (`naming.rs`). The name is in the file's name
-  and, as FIT has no title, in its workout message. Strava does not say it reads
-  one, so the name is also copied when its upload page is opened.
+  and, as FIT has no title, in its workout message. Strava reads neither
+  (tried 2026-12-30), so the name is also copied when its upload page is opened.
 - Record time, position, elevation, distance, speed, power, cadence, gradient
   sent, trainer state; monotonic elapsed time, wall clock only for start;
   simulated time at test speeds. Heart rate saved in the log and FIT.

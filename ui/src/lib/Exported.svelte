@@ -1,6 +1,6 @@
 <script lang="ts">
   // A ride just written as a FIT file: where it is, what it is called, and on
-  // to Strava. Strava may not read the name out of the file, so it is copied
+  // to Strava. Strava does not read the name out of a FIT file, so it is copied
   // ready to paste.
   import { openStrava, showExport } from './bridge'
   import { copy } from './clipboard'
@@ -29,7 +29,7 @@
     <button class="ghost" onclick={upload}>Copy Name and Open Strava's Upload Page</button>
   {/if}
   {#if copied}
-    <p class="copied">The name is copied: if Strava calls it something else, paste it as the title.</p>
+    <p class="copied">The name is copied. Strava picks a name of its own, like Evening Ride: paste yours over it.</p>
   {/if}
 </div>
 
