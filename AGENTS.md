@@ -123,6 +123,8 @@ incomplete checks.
 - Heights for the far hills are kept beside each raster (`*.far`, `scene::far_block`).
 - Read height rasters in blocks as big as their own chunks (`dtm::CACHE_PX`, 512) and keep
   few open: smaller ones read a map many times over, which hammers the disk.
+- Ground tiles go through `ground.ts`, not MapLibre's own loader: its worker canvas makes
+  WebKitGTK now and then swap two tiles' pictures, which drew cliffs beside the road.
 - MapLibre 6 needs `setWorkerUrl` (see `MapView.svelte`) or the map is blank.
 - MapLibre 6 filter shapes bite at `addLayer` time: `['in', expr, ['literal', [...]]]`
   for the haystack, but `!in` is legacy-only (`['!in', 'prop', 'v1', ...]`, string

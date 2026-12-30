@@ -13,6 +13,7 @@
     type View,
   } from './camera'
   import { createScenery, type SourceFeature } from './scenery'
+  import { groundTiles, serveGround } from './ground'
   import { roadLayers } from './mapLayers'
   import MiniMap from './MiniMap.svelte'
   import { createTrail, TRAIL } from './trail'
@@ -26,6 +27,7 @@
   import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url'
 
   setWorkerUrl(workerUrl)
+  serveGround()
 
   const UPRIGHT = ['hedge', 'tree']
 
@@ -410,7 +412,7 @@
     for (const id of ['dem', 'shade']) {
       map.addSource(id, {
         type: 'raster-dem',
-        tiles: [`${dem.url}/{z}/{x}/{y}.png`],
+        tiles: [groundTiles(dem.url)],
         encoding: 'terrarium',
         tileSize: 256,
         maxzoom: dem.maxZoom,
