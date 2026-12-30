@@ -6,9 +6,15 @@
 </script>
 
 <p data-testid="progress">
-  Downloading {progress.stage}{progress.total > 1 ? `: ${progress.done + 1} of ${progress.total}` : '…'}
+  {#if progress.stage === 'waiting'}
+    Finishing other work on your maps first. This can take a minute.
+  {:else}
+    Downloading {progress.stage}: {progress.done + 1} of {progress.total}
+  {/if}
 </p>
-<progress max={progress.total} value={progress.done}></progress>
+<!-- With no value it moves by itself. -->
+<progress max={progress.total} value={progress.stage === 'waiting' ? undefined : progress.done}
+></progress>
 
 <style>
   p {

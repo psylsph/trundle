@@ -332,7 +332,7 @@ export interface Place {
 }
 
 export interface Progress {
-  stage: 'roads' | 'elevation' | 'buildings'
+  stage: 'roads' | 'elevation' | 'waiting'
   done: number
   total: number
 }

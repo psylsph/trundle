@@ -34,6 +34,10 @@ vi.mock('./lib/bridge', async (original) => ({
     return { name, preview, map: name === 'Edge' ? { total: 9, missing: 0 } : null }
   },
   fetchRouteMap: async (route: OpenRoute, onProgress: (p: Progress) => void) => {
+    if (fetched.length) {
+      onProgress({ stage: 'waiting', done: 0, total: 1 })
+      await new Promise<void>((done) => (turn.come = done))
+    }
     onProgress({ stage: 'elevation', done: 2, total: 9 })
     fetched.push(route.gpx)
     if (fetched.length === 1) throw new Error('no internet')
@@ -57,6 +61,7 @@ vi.mock('./lib/bridge', async (original) => ({
 }))
 
 const home = vi.hoisted(() => ({ radius: 5 }))
+const turn = vi.hoisted(() => ({ come: () => {} }))
 const fetched = vi.hoisted((): (string | undefined)[] => [])
 const asked = vi.hoisted((): RideOptions[] => [])
 const wishes = vi.hoisted((): RouteWish[] => [])
@@ -336,6 +341,8 @@ describe('routes', () => {
     await fireEvent.click(screen.getByText('Download Its Map'))
     expect((await screen.findByTestId('route-map-error')).textContent).toContain('no internet')
     await fireEvent.click(screen.getByText('Download Its Map'))
+    expect((await screen.findByTestId('progress')).textContent).toContain('Finishing other work')
+    turn.come()
     await screen.findByText('Ride This Route')
     expect(fetched).toEqual(['<gpx/>', '<gpx/>'])
     expect(saved).toEqual(['Far'])

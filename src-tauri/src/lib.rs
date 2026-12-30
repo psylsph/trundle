@@ -16,7 +16,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 use tauri::ipc::{Channel, Response};
 use tauri::{Manager, State};
-use tokio::sync::Mutex as AsyncMutex;
+use tokio::sync::{Mutex as AsyncMutex, MutexGuard};
 
 use ride_core::area::AreaPack;
 use ride_core::company::{Companion, Friends, Ghost, Pace};
@@ -655,7 +655,7 @@ fn area_named(state: &AppState, id: &str) -> Result<areas::SavedArea, String> {
 /// without home there is no map, and setup starts over.
 #[tauri::command]
 async fn delete_area(id: String, state: State<'_, AppState>) -> Result<(), String> {
-    let _one_at_a_time = state.preparing.try_lock().map_err(|_| MAP_BUSY)?;
+    let _one_at_a_time = state.preparing.lock().await;
     if state.session.lock().await.is_some() {
         return Err("finish the ride first".into());
     }
@@ -702,7 +702,7 @@ async fn delete_area(id: String, state: State<'_, AppState>) -> Result<(), Strin
 /// The map of an area already kept, for the rider to pick a new home on.
 #[tauri::command]
 async fn open_area(id: String, state: State<'_, AppState>) -> Result<OpenArea, String> {
-    let _one_at_a_time = state.preparing.try_lock().map_err(|_| MAP_BUSY)?;
+    let _one_at_a_time = state.preparing.lock().await;
     let area = area_named(&state, &id)?;
     let (pack, coverage, _) = rebuild(&state, area.ground.clone(), None).await?;
     let roads = geojson_of(&pack);
@@ -727,8 +727,6 @@ struct OpenArea {
 
 /// Beside a saved map: which folder of `dem` holds its 3D ground.
 const DEM_KEY: &str = "dem";
-
-const MAP_BUSY: &str = "still working on the map: try again in a moment";
 
 /// Shared shell state; cheap to clone (all `Arc`s), so the ride loop and the
 /// commands share one instance. Nothing awaits inside a std-mutex section.
@@ -773,6 +771,19 @@ impl AppState {
             export_dir,
             last_export: Arc::default(),
         })
+    }
+
+    /// The map is worked on by one task at a time; say so while another has it.
+    async fn wait_for_map(&self, progress: &Channel<Progress>) -> MutexGuard<'_, ()> {
+        if let Ok(ours) = self.preparing.try_lock() {
+            return ours;
+        }
+        let _ = progress.send(Progress {
+            stage: "waiting",
+            done: 0,
+            total: 1,
+        });
+        self.preparing.lock().await
     }
 
     fn area_dir(&self) -> PathBuf {
@@ -1258,7 +1269,7 @@ async fn fetch_route_map(
     progress: Channel<Progress>,
     state: State<'_, AppState>,
 ) -> Result<routes::OpenRoute, String> {
-    let _one_at_a_time = state.preparing.try_lock().map_err(|_| MAP_BUSY)?;
+    let _one_at_a_time = state.wait_for_map(&progress).await;
     if state.session.lock().await.is_some() {
         return Err("finish the ride first".into());
     }
@@ -1506,7 +1517,7 @@ async fn prepare_area(
     progress: Channel<Progress>,
     state: State<'_, AppState>,
 ) -> Result<serde_json::Value, String> {
-    let _one_at_a_time = state.preparing.try_lock().map_err(|_| MAP_BUSY)?;
+    let _one_at_a_time = state.wait_for_map(&progress).await;
     let coverage = coverage_of(place.lat, place.lon, place.radius_km)?;
     // Before the download, which can fail or be cut short.
     state.store.save_draft(&place).map_err(|e| e.to_string())?;
@@ -1535,14 +1546,13 @@ async fn download_map(
             .await
             .map_err(|e| e.to_string())?
             .map_err(|e| e.to_string())?;
-    // Buildings and woodland for the 3D map (§8 Stage B). Best effort: what is
-    // missing is fetched at the next ride.
-    let _ = progress.send(Progress {
-        stage: "buildings",
-        done: 0,
-        total: 1,
+    // Buildings and woodland for the 3D map (§8 Stage B) can take minutes when
+    // the service is busy, and nobody has to wait for them: what is missing by
+    // the next ride is fetched then.
+    let (state, wanted) = (state.clone(), coverage.clone());
+    tauri::async_runtime::spawn(async move {
+        let _ = download_overlays(&state, &state.area_dir(), &wanted, refresh).await;
     });
-    let _ = download_overlays(state, &state.area_dir(), &coverage, refresh).await;
     Ok((pack, coverage))
 }
 
@@ -1647,6 +1657,7 @@ fn saved_overlays(
     let unasked = openmap::fill_gaps(&mut geojson, cache, tiles)?;
     let (lines, no_bridges) = overlays::saved_rail_bridges(cache, tiles)?;
     if let Some(all) = geojson["features"].as_array_mut() {
+        overlays::clear_of_roads(all, area);
         all.extend(ride_data::bridges::features(cache, &lines, area)?);
     }
     Ok((geojson, missing + unasked + no_bridges))

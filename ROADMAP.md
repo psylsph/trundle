@@ -91,6 +91,9 @@ accounts, free steering, traffic, mobile. Rejected: ESP32 handlebar buttons
 
 ## Recently done (29–30 December)
 
+- A route's own path keeps to the file's line until it meets a road, and a
+  building that a road runs right through is not drawn: no more riding through
+  houses. A second map job waits its turn, and buildings load in the background
 - The ride says what the map is still doing (loading, drawing the hills,
   downloading buildings), and settings are shared by every copy of the app
 - A route off the map is offered a map of its own: the strip along it, kept

@@ -2,15 +2,16 @@
 //! per 5 km tile beside the roads. A download that stops part way keeps what
 //! it has, and the next one carries on from there.
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
+use ride_core::area::AreaPack;
 use serde_json::{Value, json};
 
 use crate::cache::AreaCache;
 use crate::coords::wgs84_to_bng;
 use crate::overpass::OverpassSource;
 use crate::source::DataError;
-use crate::tiles::TileId;
+use crate::tiles::{Bbox, TileId};
 
 type Line = Vec<[f64; 2]>;
 
@@ -113,9 +114,146 @@ pub fn saved(cache: &AreaCache, tiles: &BTreeSet<TileId>) -> Result<(Value, usiz
     Ok((all, missing))
 }
 
+/// Leave out buildings that a road runs right through, in one side and out of
+/// another: an archway, a covered yard or an outline drawn too big. They are
+/// drawn solid, so the ride would go through a wall. One a road only ends in
+/// stays.
+pub fn clear_of_roads(features: &mut Vec<Value>, area: &AreaPack) {
+    const CELL_M: f64 = 100.0;
+    let cell = |v: f64| (v / CELL_M).floor() as i64;
+    let mut rings: Vec<(usize, Line)> = Vec::new();
+    let mut cells: HashMap<(i64, i64), Vec<usize>> = HashMap::new();
+    for (i, f) in features.iter().enumerate() {
+        if f["properties"]["kind"] != "building" {
+            continue;
+        }
+        let Some(ring) = f["geometry"]["coordinates"][0].as_array() else {
+            continue;
+        };
+        let ring: Line = ring
+            .iter()
+            .filter_map(|c| {
+                let (e, n) = wgs84_to_bng(c[1].as_f64()?, c[0].as_f64()?).ok()?;
+                Some([e, n])
+            })
+            .collect();
+        let Some(whole) = ring
+            .iter()
+            .map(|p| Bbox::new(p[0], p[1], p[0], p[1]))
+            .reduce(|a, b| a.union(&b))
+        else {
+            continue;
+        };
+        for x in cell(whole.min_e)..=cell(whole.max_e) {
+            for y in cell(whole.min_n)..=cell(whole.max_n) {
+                cells.entry((x, y)).or_default().push(rings.len());
+            }
+        }
+        rings.push((i, ring));
+    }
+
+    let mut hit = HashSet::new();
+    for id in 0..area.graph.segment_count() as u32 {
+        let Some(road) = area.graph.segment(id).filter(|s| !s.tags.tunnel) else {
+            continue;
+        };
+        // How often the road crosses each outline.
+        let mut walls: HashMap<usize, usize> = HashMap::new();
+        for step in road.points.windows(2) {
+            let (a, b) = (step[0], step[1]);
+            let mut near = HashSet::new();
+            for x in cell(a[0].min(b[0]))..=cell(a[0].max(b[0])) {
+                for y in cell(a[1].min(b[1]))..=cell(a[1].max(b[1])) {
+                    near.extend(cells.get(&(x, y)).into_iter().flatten().copied());
+                }
+            }
+            for r in near {
+                let ring = &rings[r].1;
+                let crossed = ring.windows(2).filter(|w| cross(a, b, w[0], w[1])).count();
+                if crossed > 0 {
+                    *walls.entry(r).or_default() += crossed;
+                }
+            }
+        }
+        hit.extend(
+            walls
+                .iter()
+                .filter(|(_, n)| **n >= 2)
+                .map(|(r, _)| rings[*r].0),
+        );
+    }
+    let mut i = 0;
+    features.retain(|_| {
+        i += 1;
+        !hit.contains(&(i - 1))
+    });
+}
+
+/// Whether the lines `a`–`b` and `c`–`d` cross.
+fn cross(a: [f64; 2], b: [f64; 2], c: [f64; 2], d: [f64; 2]) -> bool {
+    let left = |p: [f64; 2], q: [f64; 2], r: [f64; 2]| {
+        (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]) > 0.0
+    };
+    left(a, b, c) != left(a, b, d) && left(c, d, a) != left(c, d, b)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::coords::bng_to_wgs84;
+    use ride_core::graph::{Graph, Segment, SegmentTags};
+
+    #[test]
+    fn a_building_a_road_goes_through_is_left_out() {
+        let mut graph = Graph::new();
+        let points = vec![
+            [400_000.0, 200_000.0],
+            [400_040.0, 200_000.0],
+            [400_100.0, 200_000.0],
+        ];
+        let (from, to) = (graph.add_node(points[0]), graph.add_node(points[2]));
+        graph.add_segment(Segment {
+            id: 0,
+            from,
+            to,
+            points,
+            tags: SegmentTags::default(),
+        });
+        graph.finish();
+        let area = AreaPack {
+            graph,
+            profiles: Vec::new(),
+            home: None,
+        };
+        let shape = |kind: &str, e: f64, n: f64| {
+            let ring: Vec<_> = [
+                [0.0, 0.0],
+                [10.0, 0.0],
+                [10.0, 10.0],
+                [0.0, 10.0],
+                [0.0, 0.0],
+            ]
+            .iter()
+            .map(|[x, y]| {
+                let (lat, lon) = bng_to_wgs84(e + x, n + y).unwrap();
+                [lon, lat]
+            })
+            .collect();
+            json!({ "properties": { "kind": kind, "at": [e, n] },
+                    "geometry": { "type": "Polygon", "coordinates": [ring] } })
+        };
+        let mut all = vec![
+            // Across it, over the bend in the line.
+            shape("building", 400_035.0, 199_995.0),
+            // Beside it, at its end, and not a building.
+            shape("building", 400_035.0, 200_002.0),
+            shape("building", 400_095.0, 199_995.0),
+            shape("wood", 400_035.0, 199_995.0),
+        ];
+        let left = all[1..].to_vec();
+        clear_of_roads(&mut all, &area);
+        assert_eq!(all, left);
+    }
 
     #[test]
     fn a_rail_bridge_across_two_tiles_comes_back_once() {

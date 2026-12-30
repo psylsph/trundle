@@ -14,6 +14,12 @@ const JUNCTION_M: f64 = 5.0;
 /// The climb to the road's own height at each end is spread over this much.
 const EASE_M: f64 = 30.0;
 
+/// A path goes on along the track until a road is this close, or else to where
+/// it comes closest within `REACH` samples. Leaving the track any sooner cuts a
+/// corner, through whatever stands there.
+const CLOSE_M: f64 = 10.0;
+const REACH: usize = 8;
+
 const NAME: &str = "Your Route's Own Path";
 
 /// Whether a road is one of these.
@@ -35,6 +41,8 @@ pub fn add(
     let points = resample(track);
     let mut added = Vec::new();
     let mut i = 0;
+    // Where the last path ended: the next does not go back past it.
+    let mut done = 0;
     while i < points.len() {
         let off = |p: &[f64; 2]| area.graph.within(*p, NEAR_M).is_empty();
         let run = points[i..].iter().take_while(|p| off(p)).count();
@@ -44,13 +52,41 @@ pub fn add(
                 .all(|p| ground.sample(p[0], p[1]).is_some())
         {
             // Where the track was last near a road, and where it is again.
-            let before = i.checked_sub(1).map(|k| points[k]);
-            let after = points.get(i + run).copied();
-            added.extend(path(area, before, &points[i..i + run], after, ground));
+            let end = i + run;
+            let before = meeting(area, &points, (done..i).rev());
+            let after = meeting(area, &points, end..points.len());
+            let from = before.map_or(i, |k| k + 1);
+            let to = after.unwrap_or(end);
+            let ends = [before, after].map(|k| k.map(|k| points[k]));
+            added.extend(path(area, ends[0], &points[from..to], ends[1], ground));
+            done = to;
         }
         i += run.max(1);
     }
     added
+}
+
+/// Which of these samples, the nearest to the path first, it joins a road at.
+fn meeting(
+    area: &AreaPack,
+    points: &[[f64; 2]],
+    samples: impl Iterator<Item = usize>,
+) -> Option<usize> {
+    let mut best: Option<(usize, f64)> = None;
+    for k in samples.take(REACH) {
+        // Off the roads again: that is another path's.
+        let off = area.graph.nearest(points[k]).map(|(_, _, m)| m);
+        let Some(off) = off.filter(|&m| m <= NEAR_M) else {
+            break;
+        };
+        if best.is_none_or(|(_, m)| off < m) {
+            best = Some((k, off));
+        }
+        if off <= CLOSE_M {
+            break;
+        }
+    }
+    best.map(|(k, _)| k)
 }
 
 fn path(
@@ -235,6 +271,20 @@ mod tests {
         let wander = [[100.0, 0.0], [130.0, 40.0], [160.0, 0.0]];
         assert!(add(&mut area, &wander, &mut Slope).is_empty());
         assert_eq!(area.graph.segment_count(), 2);
+    }
+
+    #[test]
+    fn a_path_keeps_to_the_track_until_it_meets_the_road() {
+        let mut area = area();
+        // It leaves the road at a slant, so it is near it for a while yet.
+        let track = [[300.0, 0.0], [500.0, 0.0], [600.0, 100.0], [600.0, 300.0]];
+        let added = add(&mut area, &track, &mut Slope);
+        assert_eq!(added.len(), 1);
+        for p in &area.graph.segment(added[0]).unwrap().points {
+            let slant = (p[0] - p[1] - 500.0).abs() / 2f64.sqrt();
+            let off = slant.min((p[0] - 600.0).abs());
+            assert!(off < 8.0, "{p:?} is {off:.0} m off the track");
+        }
     }
 
     #[test]

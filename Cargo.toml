@@ -42,3 +42,12 @@ ride-core = { path = "crates/ride-core" }
 ride-trainer = { path = "crates/ride-trainer" }
 ride-data = { path = "crates/ride-data" }
 ride-record = { path = "crates/ride-record" }
+
+# Building a map or drawing its hills takes minutes unoptimised, and
+# `cargo tauri dev` is how the app is tried out.
+[profile.dev.package."*"]
+opt-level = 2
+[profile.dev.package.ride-core]
+opt-level = 2
+[profile.dev.package.ride-data]
+opt-level = 2
