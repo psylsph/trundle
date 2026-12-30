@@ -7,6 +7,7 @@
 // meshes, as in Three.js, y is up and z is south.
 import { buildBridge, type BridgePart } from './bridges'
 import { buildGarden, lawnOf, plotsOf, type Door, type Place, type Plot } from './gardens'
+import { offRoad, SOLID, sweep } from './clear'
 import { buildHouses } from './houses'
 import { along, headings } from './join'
 import { buildLamps } from './lamps'
@@ -83,6 +84,8 @@ const SIDE = SQUARE / STEP + 1 + 2 * PAD
 /** Ground looked at beyond the edges, so that neighbours agree. */
 const MARGIN = 24
 const PIXELS = 512
+/** Houses are kept this far from the edge of a road, metres. */
+const CLEAR = 0.7
 
 const HALF: Record<string, number> = {
   motorway: 5.5,
@@ -702,8 +705,6 @@ export function buildSquare(source: Source, ox: number, oy: number): Built {
     const all = ring.map((p) => p[k])
     return (Math.min(...all) + Math.max(...all)) / 2
   }
-  for (const { ring, part: which, z } of bridges)
-    if (which && z && isIn(middle(ring, 0), middle(ring, 1))) buildBridge({ ring, part: which, z }, part)
   const houses = shapes.filter(
     (s) => s.kind === 'building' && isIn(middle(s.ring, 0), middle(s.ring, 1)),
   )
@@ -711,6 +712,7 @@ export function buildSquare(source: Source, ox: number, oy: number): Built {
   const fenced = new Set<string>()
   const paved = new Set<string>()
   const metre = (x: number, y: number) => `${Math.round(x)},${Math.round(y)}`
+  const tooNear = stencil(null, CLEAR)
   buildHouses(
     houses.map((s) => s.ring),
     [ox, oy],
@@ -718,6 +720,7 @@ export function buildSquare(source: Source, ox: number, oy: number): Built {
     part,
     (x, y) => nearestOf(roads, x, y),
     (which, at, out) => doors.set(houses[which].ring, [...(doors.get(houses[which].ring) ?? []), { at, out }]),
+    tooNear,
   )
   for (const p of plots)
     if (isIn(middle(p.house, 0), middle(p.house, 1)))
@@ -733,6 +736,12 @@ export function buildSquare(source: Source, ox: number, oy: number): Built {
         shrub: (x, y, scale, turn) => cellOf(x, y).shrubs.push(x, y, height(x, y) - 0.05, scale, turn, 0),
         tree: (x, y, kind, scale, turn) => cellOf(x, y).trees.push(x, y, height(x, y) - 0.15, scale, turn, kind),
       })
+  // Whatever was built above, none of it stands in a rider's way.
+  for (const name of SOLID) if (parts[name]) sweep(parts[name], onRoad, height)
+  // A railway bridge does, over its head.
+  for (const { ring, part: which, z } of bridges)
+    if (which && z && isIn(middle(ring, 0), middle(ring, 1))) buildBridge({ ring, part: which, z }, part)
+  const clear = (list: number[], size: number) => new Float32Array(offRoad(list, size, tooNear))
   const bare = (list: number[]) => {
     const kept: number[] = []
     for (let i = 0; i < list.length; i += TUFT)
@@ -750,13 +759,13 @@ export function buildSquare(source: Source, ox: number, oy: number): Built {
     cells: lists.map((c, n) => ({
       x: ((n % CELLS) + 0.5) * CELL,
       y: (Math.floor(n / CELLS) + 0.5) * CELL,
-      trees: new Float32Array(c.trees),
-      hedge: new Float32Array(c.hedge),
+      trees: clear(c.trees, TREE),
+      hedge: clear(c.hedge, HEDGE),
       grass: bare(c.grass),
       parsley: bare(c.parsley),
       flowers: new Float32Array(c.flowers),
-      clipped: new Float32Array(c.clipped),
-      shrubs: new Float32Array(c.shrubs),
+      clipped: clear(c.clipped, HEDGE),
+      shrubs: clear(c.shrubs, TUFT),
     })),
   }
 }

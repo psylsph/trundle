@@ -8,7 +8,7 @@
   import MiniMap from '../MiniMap.svelte'
   import { display } from '../display.svelte'
   import type { Frame } from '../types'
-  import { eyeOf, fromView, nextLevel, toView } from './eye'
+  import { eyeOf, fromView, keepLeft, nextLevel, toView } from './eye'
   import { hourAt, type Hour } from './hour'
   import { Line } from './line'
   import { LEVELS, World, type Level } from './world'
@@ -92,6 +92,7 @@
     let last = performance.now()
     let shown: View | null = null
     const line = new Line()
+    let out: number | null = null
     let drawn = 0
     let since = last
     let running = requestAnimationFrame(function tick(now: number) {
@@ -100,8 +101,9 @@
       last = now
       if (!frame) return
       shown = glide(shown, toView(eyeOf(frame, line)), dt, SWING.street)
+      out = keepLeft(out, frame.snap.surface, dt)
       try {
-        made.draw(fromView(shown), dt, left, line.company(frame))
+        made.draw(fromView(shown, out), dt, left, line.company(frame))
       } catch (e) {
         cancelAnimationFrame(running)
         onProblem(String(e))

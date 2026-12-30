@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import * as THREE from 'three'
 import { buildBridge, corners } from './bridges'
-import { boxes, buildHouses, joined, stepped } from './houses'
-import { fromView, heightAhead, nextLevel, toView } from './eye'
+import { HEADROOM, offRoad, sweep } from './clear'
+import { boxes, buildHouses, clearOf, joined, stepped } from './houses'
+import { fromView, heightAhead, keepLeft, nextLevel, toView } from './eye'
 import { patch } from './hills'
 import { hourAt, sunAt } from './hour'
 import { along, headings } from './join'
@@ -14,7 +15,7 @@ import type { Companion, Frame } from '../types'
 import { buildLamps, lampsAlong } from './lamps'
 import { levelled, parse, skinOf, type Road } from './square'
 import { LAYER_U, styleOf } from './styles'
-import { hash, Mesher } from './util'
+import { clamp, hash, Mesher, rng } from './util'
 import { distanceTo, squaresNear } from './near'
 import { buildPavement } from './pavement'
 import { buildRibbon, stretch } from './ribbon'
@@ -303,13 +304,26 @@ describe('the route on the road', () => {
 describe('the eye', () => {
   it('survives the smoothing, and sits on the left', () => {
     const v = toView({ e: 490_000, n: 210_000, up: 80, heading: Math.PI / 2, pitch: 0.05 })
-    const eye = fromView(v)
+    const eye = fromView(v, keepLeft(null, 'paved', 0))
     // Riding north, left is west.
     expect(eye.e).toBeCloseTo(490_000 - 1.15, 3)
     expect(eye.n).toBeCloseTo(210_000, 3)
     expect(eye.up).toBeCloseTo(81.62)
     expect(eye.pitch).toBeCloseTo(0.05)
     expect(Math.cos(eye.heading)).toBeCloseTo(0)
+  })
+
+  it('drifts to the middle off road, and back on tarmac', () => {
+    let left = keepLeft(null, 'paved', 0)
+    let last = left
+    for (let t = 0; t < 4; t += 0.05) {
+      left = keepLeft(left, 'gravel', 0.05)
+      expect(last - left).toBeLessThan(0.06)
+      last = left
+    }
+    expect(left).toBeLessThan(0.05)
+    expect(keepLeft(left, 'paved', 9)).toBeCloseTo(1.15, 2)
+    expect(keepLeft(null, 'ground', 0)).toBe(0)
   })
 
   it('reads heights between the points ahead', () => {
@@ -416,7 +430,7 @@ describe('other riders', () => {
       return d < 20 ? [d, 0, d / 10] : [20, d - 20, d / 10]
     })
     const who = [friend({ ahead_m: 8 }), friend({ name: 'Jo', ahead_m: 40 })]
-    const snap = { position: [0, 0], heading: 0, speed: 7 }
+    const snap = { position: [0, 0], heading: 0, speed: 7, surface: 'paved' }
     const frame = { snap, road, company: who } as unknown as Frame
     const [alex, jo] = new Line().company(frame)
     expect(alex.e).toBeCloseTo(8, 1)
@@ -431,13 +445,22 @@ describe('other riders', () => {
   it('are left out once behind or out of sight', () => {
     const road = [[0, 0, 0], [30, 0, 0]]
     const company = [-10, 25, 500].map((ahead_m) => friend({ ahead_m }))
-    const snap = { position: [0, 0], heading: 0, speed: 7 }
+    const snap = { position: [0, 0], heading: 0, speed: 7, surface: 'paved' }
     expect(new Line().company({ snap, road, company } as unknown as Frame)).toHaveLength(1)
   })
 
   it('pull out before they pass', () => {
     expect(leftOf(friend({ ahead_m: 20 }), 1)).toBeCloseTo(1.4)
     expect(leftOf(friend({ ahead_m: 1 }), 1)).toBeCloseTo(0.2)
+  })
+
+  it('leave the middle of a track to the rider, and stay out of the hedge', () => {
+    for (let i = 0; i < 5; i++)
+      for (const ahead_m of [0, 3, 20]) {
+        const out = Math.abs(leftOf(friend({ ahead_m }), i, true))
+        expect(out).toBeGreaterThan(0.5)
+        expect(out).toBeLessThan(1)
+      }
   })
 
   it('bend their knees forwards, never further than a leg is long', () => {
@@ -503,6 +526,98 @@ describe('the light', () => {
     expect(once).toContain('irradiance *= 1. +')
     teachShadows()
     expect(THREE.ShaderChunk.lights_fragment_begin).toBe(once)
+  })
+})
+
+describe('houses by the road', () => {
+  it('are drawn in where they would stand on it', () => {
+    // A road that cuts across a corner, and one that is well clear.
+    const across = (x: number, y: number) => x + y > 14 && x + y < 20
+    const b = clearOf([0, 0, 10, 8], across)
+    expect(b).not.toBeNull()
+    const [x0, y0, x1, y1] = b!
+    for (let t = 0; t <= 1; t += 0.1)
+      for (const [x, y] of [[x1, y0 + (y1 - y0) * t], [x0 + (x1 - x0) * t, y1]]) expect(across(x, y)).toBe(false)
+    expect((x1 - x0) * (y1 - y0)).toBeGreaterThan(30)
+    expect(clearOf([0, 0, 10, 8], (x) => x > 40)).toEqual([0, 0, 10, 8])
+    expect(clearOf([0, 0, 10, 8], () => true)).toBeNull()
+  })
+
+  /** Anything a rider's height above a road, which is at zero. */
+  const met = (parts: Record<string, Mesher>, on: (x: number, y: number) => boolean) => {
+    let count = 0
+    for (const { p, i } of Object.values(parts))
+      for (let t = 0; t < i.length; t += 3)
+        for (const [u, v] of [[0, 0], [1, 0], [0, 1], [0.5, 0.5], [0.5, 0], [0, 0.5], [0.33, 0.33], [0.1, 0.2], [0.7, 0.1]]) {
+          const at = (n: number) => p[i[t] * 3 + n] * (1 - u - v) + p[i[t + 1] * 3 + n] * u + p[i[t + 2] * 3 + n] * v
+          if (at(1) > 0.15 && at(1) < HEADROOM && on(at(0), -at(2))) count++
+        }
+    return count
+  }
+
+  it('leave every road open, however house and road lie', () => {
+    let [drawn, moved, swept, all] = [0, 0, 0, 0]
+    for (let seed = 0; seed < 400; seed++) {
+      const r = rng(seed * 7919)
+      // A slanting house, sometimes with a wing or a slanting wall.
+      const [w, d, turn] = [6 + r() * 22, 5 + r() * 9, r() * 6.28]
+      const [cut, lean] = [r() < 0.4 ? d * 0.5 : 0, r() < 0.4 ? r() * 4 : 0]
+      const shape = cut
+        ? [[0, 0], [w, 0], [w, cut], [w * 0.5, cut], [w * 0.5, d + 4], [0, d]]
+        : [[0, 0], [w, 0], [w - lean, d], [lean * 0.4, d]]
+      const ring = shape.map(([x, y]) => [
+        (x - w / 2) * Math.cos(turn) - (y - d / 2) * Math.sin(turn),
+        (x - w / 2) * Math.sin(turn) + (y - d / 2) * Math.cos(turn),
+      ])
+      // A road with a bend in it, going anywhere at all: often right through.
+      const [half, way, off, bend] = [1.5 + r() * 2.5, r() * 6.28, r() * 14, r() * 2 - 1]
+      const line = [-60, 0, 60].map((l) => {
+        const a = way + (l > 0 ? bend : 0)
+        return [Math.cos(a) * l - Math.sin(way) * off, Math.sin(a) * l + Math.cos(way) * off]
+      })
+      const far = (x: number, y: number) =>
+        Math.min(
+          ...[0, 1].map((k) => {
+            const [a, b] = [line[k], line[k + 1]]
+            const [dx, dy] = [b[0] - a[0], b[1] - a[1]]
+            const t = clamp(((x - a[0]) * dx + (y - a[1]) * dy) / (dx * dx + dy * dy), 0, 1)
+            return Math.hypot(x - a[0] - dx * t, y - a[1] - dy * t)
+          }),
+        )
+      const build = (tooNear: (x: number, y: number) => boolean) => {
+        const parts: Record<string, Mesher> = {}
+        buildHouses([ring], [430_000 + seed * 31, 102_000], () => 0, (n) => (parts[n] ??= new Mesher()), () => line[1], undefined, tooNear)
+        return parts
+      }
+      const on = (x: number, y: number) => far(x, y) < half
+      if (met(build(() => false), on)) moved++
+      const parts = build((x, y) => far(x, y) < half + 0.7)
+      if (!Object.keys(parts).length) continue
+      drawn++
+      all += Object.values(parts).reduce((sum, m) => sum + m.i.length / 3, 0)
+      for (const m of Object.values(parts)) swept += sweep(m, on, () => 0)
+      expect(met(parts, on), `house ${seed}`).toBe(0)
+    }
+    // The test is worth something: many stood in the road to begin with, and
+    // they made room by themselves, with next to nothing cut away.
+    expect(moved).toBeGreaterThan(100)
+    expect(drawn).toBeGreaterThan(250)
+    expect(swept / all).toBeLessThan(0.001)
+  })
+
+  it('and nor does anything else stand there', () => {
+    const wall = new Mesher()
+    for (let x = -10; x < 10; x++)
+      wall.quad(...([[x, 0], [x + 1, 0], [x + 1, 1.5], [x, 1.5]].map(([e, z]) => wall.vert([e, z, 0], [0, 0, 1])) as [number, number, number, number]))
+    // One long piece, whose corners are all clear of the road.
+    wall.quad(...([[-10, 0], [10, 0], [10, 1], [-10, 1]].map(([e, z]) => wall.vert([e, z, -4], [0, 0, 1])) as [number, number, number, number]))
+    // Overhead, and flat on the ground.
+    for (const z of [5, 0.02]) wall.quad(...([[-3, 0], [3, 0], [3, 3], [-3, 3]].map(([e, n]) => wall.vert([e, z, -n], [0, 1, 0])) as [number, number, number, number]))
+    const on = (x: number) => Math.abs(x) < 2.5
+    sweep(wall, on, () => 0)
+    expect(met({ wall }, on)).toBe(0)
+    expect(wall.i.length / 6).toBe(14 + 2)
+    expect(offRoad([0, 0, 9, 5, 0, 9], 3, on)).toEqual([5, 0, 9])
   })
 })
 

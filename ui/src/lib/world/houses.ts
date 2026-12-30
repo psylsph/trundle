@@ -56,6 +56,31 @@ export function boxes(ring: Point[]) {
 export const SMALLEST = 34
 
 type Box = [number, number, number, number]
+/** Draw a box's sides in until it is clear of the road. A box squares off an
+ * outline's slanting walls, and may reach further than they do. Null if there
+ * is nothing much left. */
+export function clearOf(box: Box, onRoad: (x: number, y: number) => boolean): Box | null {
+  const b: Box = [...box]
+  for (;;) {
+    const [w, d] = [b[2] - b[0], b[3] - b[1]]
+    if (w < 1.2 || d < 1.2) return null
+    // The road may cut across a corner, and so meet two sides: it is the side
+    // with more of it that gives way.
+    const met = [0, 1, 2, 3].map((k) => {
+      const count = Math.ceil((k % 2 ? w : d) / 0.5)
+      let hits = 0
+      for (let i = 0; i <= count; i++) {
+        const t = i / count
+        if (k % 2 ? onRoad(b[0] + w * t, b[k]) : onRoad(b[k], b[1] + d * t)) hits++
+      }
+      return hits / (count + 1)
+    })
+    const most = Math.max(...met)
+    if (!most) return b
+    b[met.indexOf(most)] += met.indexOf(most) < 2 ? 0.25 : -0.25
+  }
+}
+
 /** A long building on a slope steps down it, at every drop of this, metres. */
 const DROP = 0.9
 /** Parts thinner than this are left off, and than this are one floor high. */
@@ -166,11 +191,20 @@ export function buildHouses(
   road: (x: number, y: number) => Point | null = () => null,
   /** Told of every front door: whose, where, and the way out of it. */
   onDoor: (ring: number, at: Point, out: Point) => void = () => {},
+  /** What is too near a road to build on. */
+  onRoad: (x: number, y: number) => boolean = () => false,
 ) {
   const centres = rings.map(centre)
   const together = joined(rings)
   rings.forEach((ring, which) => {
-    const { found, out } = boxes(ring)
+    const { found: drawn, out } = boxes(ring)
+    const clear = drawn.map((b) =>
+      clearOf(b, (x, y) => {
+        const [e, no] = out(x, y)
+        return onRoad(e, no)
+      }),
+    )
+    const found = clear.filter((b) => b !== null)
     if (!found.length) return
     const r = rng(hash(ring[0][0] + corner[0], ring[0][1] + corner[1], 77) * 1e9)
     const [cx, cy] = centres[which]
@@ -299,7 +333,7 @@ export function buildHouses(
           return
         }
         if (!open || hall || bays < 2 * each) return
-        const porch = !row && r() < 0.55
+        const porches = !row && r() < 0.55
         const swing = r()
         for (let k = 0; k < each; k++) {
           const per = bays / each
@@ -314,9 +348,13 @@ export function buildHouses(
           // A step.
           face(paint([0.35, 0.34, 0.32]), [W(s - 0.6, floor + 0.02), W(s + 0.6, floor + 0.02), W(s + 0.6, floor + 0.02, 0.45), W(s - 0.6, floor + 0.02, 0.45)], [0, 1, 0], [])
           patch(paint([0.3, 0.29, 0.27]), s - 0.6, s + 0.6, lo, floor + 0.02, 0.45)
-          if (!porch) continue
-          // A little roof on posts.
+          // A little roof on posts, where there is room for one.
           const [w, by] = [0.95, 1.05]
+          const room = [-w, 0, w].every((o) => {
+            const p = W(s + o, floor, by)
+            return !onRoad(p[0], -p[2])
+          })
+          if (!porches || !room) continue
           const [z0, z1] = [top + 0.12, top + 0.62]
           const tilt = Math.hypot(by, z1 - z0)
           const up = [(f[0] * (z1 - z0)) / tilt, by / tilt, (f[2] * (z1 - z0)) / tilt]

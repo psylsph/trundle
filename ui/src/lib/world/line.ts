@@ -21,14 +21,19 @@ const LEFT_M = [0.2, 1.4, 0.5, 0.4, 1.4]
 /** Nearer than this they have pulled out to pass. */
 const PASSING_M = [2, 6]
 const PASS_LEFT_M = 0.2
+/** Off road the rider has the middle, and a track is narrow: they keep this far
+ * to one side of it, and move over to pass. */
+const TRACK_M = 0.6
+const TRACK_PASS_M = 0.95
 /** Those further back than this are out of sight. */
 const BEHIND_M = -2
 /** The road's own surface lies about this far above its height. */
 const SURFACE_M = 0.07
 
-export function leftOf(who: Companion, i: number): number {
-  if (who.ghost) return PASS_LEFT_M
+export function leftOf(who: Companion, i: number, offRoad = false): number {
+  if (who.ghost) return offRoad ? TRACK_PASS_M : PASS_LEFT_M
   const t = clamp((who.ahead_m - PASSING_M[0]) / (PASSING_M[1] - PASSING_M[0]), 0, 1)
+  if (offRoad) return (i % 2 ? 1 : -1) * lerp(TRACK_PASS_M, TRACK_M, t)
   return lerp(PASS_LEFT_M, LEFT_M[i % LEFT_M.length], t)
 }
 
@@ -57,7 +62,8 @@ export class Line {
   private take(frame: Frame) {
     if (frame === this.last) return
     this.last = frame
-    const { position, heading, speed } = frame.snap
+    const { position, heading, speed, surface } = frame.snap
+    const offRoad = surface !== 'paved'
     const road = frame.road.length ? frame.road : [[...position, 0]]
     this.remember(road[0])
     this.way = [...this.behind, ...road]
@@ -72,7 +78,7 @@ export class Line {
       const d = who.ahead_m
       if (d < BEHIND_M || d > end + 1) return []
       const { e, n, heading: way } = this.pose(d, 3, heading)
-      const left = leftOf(who, i)
+      const left = leftOf(who, i, offRoad)
       return {
         name: who.name,
         colour: jersey(who),

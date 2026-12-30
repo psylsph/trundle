@@ -1,6 +1,6 @@
 // Trees too far off to build: pictures that turn to face the rider.
 import * as THREE from 'three'
-import { THROUGH } from './draw'
+import { COVER, SAMPLES, THROUGH } from './draw'
 import { NEAR } from './materials'
 import type { createPlants } from './plants'
 import { CLOUDS, isWide, SUNWARD } from './shade'
@@ -12,35 +12,45 @@ import { hash } from './util'
 export function treeMaterial(plants: ReturnType<typeof createPlants>, beyond: boolean) {
   return new THREE.ShaderMaterial({
     side: THREE.DoubleSide,
-    uniforms: { ...LIT, shots: { value: plants.shots }, fade: plants.FADE, near: NEAR },
+    alphaToCoverage: true,
+    uniforms: { ...LIT, samples: SAMPLES, shots: { value: plants.shots }, fade: plants.FADE, near: NEAR },
     vertexShader: `
-      attribute vec4 at; attribute vec3 look; uniform vec3 near; varying vec2 vUv, vAt; varying vec3 vRight, vToward; varying float vDepth, vFar, vTint; varying vec2 vRoot;
+      attribute vec4 at; attribute vec3 look; uniform vec3 near; uniform vec2 fade; varying vec2 vUv, vAt; varying vec3 vRight, vToward; varying float vDepth, vTint; varying vec2 vRoot; flat varying vec2 vCell;
       void main(){
         vec3 root = (modelMatrix * vec4(at.xyz, 1.)).xyz; vRoot = root.xz;
         vec3 to = cameraPosition - root; to.y = 0.; vToward = normalize(to);
         vRight = vec3(vToward.z, 0., -vToward.x);
-        vec3 p = root + vRight * position.x * at.w + vec3(0., position.y * at.w - .4, 0.);
+        // It starts inside the crown of the whole tree, and is all there before
+        // that loses its leaves.
+        float t = ${beyond ? '1.' : '(length(to) - fade.x) / (fade.y - fade.x)'};
+        float size = at.w * mix(.75, 1., clamp(t * 2., 0., 1.));
+        vec3 p = root + vRight * position.x * size + vec3(0., position.y * size - .4, 0.);
+        if (t <= 0.) p.y -= 1e5;
         vAt = vec2(position.x, position.y - 1.);
         vUv = vec2((look.x + position.x * .5 + .5) / ${plants.kinds.length}., (look.y + position.y * .5) / 2.);
-        vFar = length(to); vTint = look.z;
+        vCell = look.xy; vTint = look.z;
         ${beyond ? 'if (distance(root.xz, near.xy) < near.z - 90.) p.y -= 1e5;' : ''}
         vec4 mv = viewMatrix * vec4(p, 1.); vDepth = -mv.z; gl_Position = projectionMatrix * mv;
       }`,
     fragmentShader: `
-      uniform sampler2D shots; uniform vec3 sunDir, sunCol, skyCol, soilCol, fogCol; uniform float haze; uniform vec2 fade; uniform vec3 drift; varying vec2 vRoot;
+      uniform sampler2D shots; uniform vec3 sunDir, sunCol, skyCol, soilCol, fogCol; uniform float haze; uniform vec3 drift; varying vec2 vRoot;
       ${CLOUDS}
-      varying vec2 vUv, vAt; varying vec3 vRight, vToward; varying float vDepth, vFar, vTint;
+      ${COVER}
+      flat varying vec2 vCell; varying vec2 vUv, vAt; varying vec3 vRight, vToward; varying float vDepth, vTint;
       void main(){
-        float d = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(.06711056, .00583715))));
-        ${beyond ? '' : 'if (d >= (vFar - fade.x) / (fade.y - fade.x)) discard;'}
-        vec4 t = texture2D(shots, vUv);
-        if (t.a < .42) discard;
+        // Within its own picture: smaller copies run into the ones beside it.
+        vec2 size = vec2(textureSize(shots, 0)), cells = vec2(${plants.kinds.length}., 2.);
+        vec2 rim = min(vec2(.5), .5 * exp2(ceil(lodOf(vUv, size))) * cells / size);
+        vec2 own = (vCell + clamp(vUv * cells - vCell, rim, 1. - rim)) / cells;
+        vec4 t = textureGrad(shots, own, dFdx(vUv), dFdy(vUv));
+        float a = cover(t.a, vUv, size, .42);
+        if (a < mix(.5, .1, samples)) discard;
         vec3 albedo = t.rgb / max(t.a, .001) * vTint;
         vec3 n = normalize(vRight * vAt.x + vec3(0., vAt.y * .9 + .3, 0.) + vToward * sqrt(max(.05, 1. - dot(vAt, vAt))));
         vec3 light = sunCol * underCloud(vRoot, drift) * (max(dot(n, sunDir), 0.) + ${THROUGH}) + mix(soilCol, skyCol, n.y * .5 + .5) * (1. + ${SUNWARD} * dot(n, sunDir));
         vec3 c = albedo * light / 3.14159265;
         float f = haze * vDepth; c = mix(c, fogCol, 1. - exp(-f * f));
-        gl_FragColor = vec4(c, 1.);
+        gl_FragColor = vec4(c, a);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }`,

@@ -4,9 +4,12 @@ import type { Frame } from '../types'
 import type { Line } from './line'
 import type { Eye, Level } from './world'
 
-/** Height of a rider's eyes above the road, and how far out from its middle. */
+/** Height of a rider's eyes above the road, and how far left of its middle they
+ * are on tarmac. Off road there is no side to keep to. */
 const EYE_M = 1.62
 const LEFT_M = 1.15
+/** Seconds it takes to cross from one to the other, or most of the way. */
+const DRIFT_S = 1.2
 /** The eyes rest on the road this far ahead. */
 const LOOK_M = 16
 
@@ -44,12 +47,18 @@ export function toView(eye: Eye): View {
   }
 }
 
-/** The smoothed view as eyes on the left of the road. */
-export function fromView(v: View): Eye {
+/** How far left to ride, `dt` seconds after riding `left` metres out. */
+export function keepLeft(left: number | null, surface: Frame['snap']['surface'], dt: number): number {
+  const wanted = surface === 'paved' ? LEFT_M : 0
+  return left === null ? wanted : left + (wanted - left) * (1 - Math.exp(-dt / DRIFT_S))
+}
+
+/** The smoothed view as eyes `left` metres out from the middle of the road. */
+export function fromView(v: View, left: number): Eye {
   const heading = (90 - v.bearing) / DEG
   return {
-    e: v.lon * EAST - Math.sin(heading) * LEFT_M,
-    n: v.lat * NORTH + Math.cos(heading) * LEFT_M,
+    e: v.lon * EAST - Math.sin(heading) * left,
+    n: v.lat * NORTH + Math.cos(heading) * left,
     up: v.ground + EYE_M,
     heading,
     pitch: v.pitch / DEG,

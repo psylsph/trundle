@@ -94,6 +94,8 @@ routes directly (partners only, and its terms allow only its own export).
   shadows of clouds, darker shade (PLAN.md §9)
 - Gardens: walls, fences, hedges, paths, drives, lawns and flowers, and blades
   of grass close to the road
+- Nothing solid stands on a road, by one rule for everything drawn; leaves no
+  longer shimmer; the middle of the track is ridden off road.
 - **My Komoot Routes** opens komoot in the browser, and a GPX file downloaded
   there is picked up by itself. Saved routes have readable names, can be
   renamed, and are shown on a map of where they are

@@ -540,6 +540,18 @@ at 1920x1000:
   mostly alike), tall fences behind, a path to each front door, a drive where
   there is room, lawn, beds, bushes and small trees. Grass shows its blades
   within 32 m. About 2 ms a frame on a street full of houses.
+- **Nothing solid on a road** (30 December 2026; `clear.ts`): houses draw their
+  own walls in and leave out a porch with no room (`clearOf`); then, last of
+  all, `sweep` takes any wall, step, fence or hedge still in a rider's way out
+  of the finished meshes, whatever made it. Railway bridges are built after it.
+  Tested on 400 random houses and roads.
+- **No shimmer** (same day; `draw.ts`): medium and high draw four samples to a
+  pixel and leaves are cut out by how much of one they cover. Nothing fades dot
+  by dot, which showed black specks: grass sinks, hedge leaves tuck into their
+  middle, trees drop whole leaves over their picture. Costs some speed; still
+  to be measured with the graphics card otherwise idle.
+- **Off road** the rider keeps to the middle of the track, and friends to one
+  side of it.
 - **Daylight** (30 December 2026; the rider found the day flat, and dusk
   better): the sky fills the shade with about a fifth of the sun's strength;
   far shadows come from a second map drawn only every 40 m (`shade.ts`, which

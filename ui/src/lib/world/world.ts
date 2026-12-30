@@ -3,7 +3,7 @@
 import * as THREE from 'three'
 import type { Done, Job } from './build.worker'
 import BuildWorker from './build.worker?worker'
-import { geometry, picture, wind } from './draw'
+import { geometry, picture, SAMPLES, wind } from './draw'
 import { farTrees, treeMaterial, treeShade } from './far-trees'
 import { LIGHTS, type Hour } from './hour'
 import { createLeaves } from './leaves'
@@ -25,7 +25,7 @@ import { hash, SQUARE } from './util'
  * `pixels`: the most drawn at once, however big the window. */
 export const LEVELS = {
   low: { glow: false, corners: false, soft: 1, ratio: 0.8, pixels: 1.1e6, shadow: 1024, radius: 30, far: 150, tree: [28, 42], hedge: [22, 34], grass: [12, 22] },
-  medium: { glow: true, corners: false, soft: 1, ratio: 1, pixels: 2.2e6, shadow: 2048, radius: 48, far: 240, tree: [44, 64], hedge: [36, 54], grass: [24, 40] },
+  medium: { glow: true, corners: false, soft: 1, ratio: 1, pixels: 2.2e6, shadow: 2048, radius: 48, far: 240, tree: [36, 54], hedge: [34, 50], grass: [24, 40] },
   high: { glow: true, corners: true, soft: 2.5, ratio: 2, pixels: Infinity, shadow: 4096, radius: 95, far: 300, tree: [95, 125], hedge: [80, 110], grass: [38, 62] },
 }
 export type Level = keyof typeof LEVELS
@@ -157,7 +157,7 @@ export class World {
     hour: Hour,
   ) {
     this.renderer = new THREE.WebGLRenderer({
-      antialias: level === 'high',
+      antialias: level !== 'low',
       powerPreference: 'high-performance',
     })
     this.renderer.shadowMap.enabled = true
@@ -178,13 +178,15 @@ export class World {
   private polish() {
     const { glow, corners } = LEVELS[this.level]
     const wanted = corners || (glow && this.glow > 0)
+    const smooth = wanted ? this.level !== 'low' : this.renderer.getContextAttributes().antialias
+    SAMPLES.value = smooth ? 1 : 0
     if (!wanted) {
       this.post?.dispose()
       this.post = null
       return
     }
     if (!this.post) {
-      this.post = createPost(this.renderer, this.scene, this.camera, this.level === 'high')
+      this.post = createPost(this.renderer, this.scene, this.camera, this.level !== 'low')
       this.post.resize(...this.size, this.renderer.getPixelRatio())
     }
     this.post.set({ corners, glow: this.glow })

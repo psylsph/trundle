@@ -47,19 +47,48 @@ export function picture(c: HTMLCanvasElement, { repeat = false, srgb = true } = 
   return t
 }
 
-/** Shared by every plant: wind, soft normals, and a dithered hand-over by distance. */
+/** Shared by every plant: wind, soft normals, and a hand-over by distance. */
 export const wind = { value: 0 }
+/** 1 where the picture is drawn with four samples to a pixel, or else 0. */
+export const SAMPLES = { value: 0 }
+/** Cuts leaves out by how much of a pixel they cover, so that they do not
+ * twinkle as they move. Smaller pictures of leaves are fainter: `lod` makes up
+ * for that, or trees would thin out with distance. */
+export const COVER = `
+  uniform float samples;
+  float lodOf(vec2 uv, vec2 size){
+    vec2 dx = dFdx(uv) * size, dy = dFdy(uv) * size;
+    return max(0., .5 * log2(max(max(dot(dx, dx), dot(dy, dy)), 1e-6)));
+  }
+  float cover(float a, vec2 uv, vec2 size, float cut){
+    a *= 1. + lodOf(uv, size) * .25;
+    return clamp((a - cut) / max(fwidth(a), .0001) + .5, 0., 1.);
+  }`
 /** The share of the sun that comes through leaves, however deep in shade. */
 export const THROUGH = '.16'
+/** How a plant goes with distance, `gone` running from 0 to 1. Never dot by dot:
+ * what is behind would show through as specks. */
+const GOING = {
+  /** Branches, before the leaves that hide them. */
+  thin: 'transformed.xz *= max(0., 1. - gone * 2.);',
+  /** Down into the ground. */
+  sink: 'transformed *= 1. - gone;',
+  /** Leaf by leaf, four corners to each. */
+  leaves: 'if (fract(float(gl_VertexID / 4) * .618034 + .01) < gone) transformed = vec3(0., -2., 0.);',
+  /** Into the solid middle of a hedge. */
+  tuck: `if (fract(float(gl_VertexID / 4) * .618034 + .01) < gone * 2. - 1.) transformed = vec3(0., .3, 0.);
+        transformed.yz *= mix(vec2(1.), vec2(.7, .4), gone);`,
+}
 export function plant(
   material: THREE.MeshLambertMaterial,
-  { sway, fade }: { sway: number; fade: { value: THREE.Vector2 } },
+  { sway, fade, going, pictured = false }: { sway: number; going: keyof typeof GOING; fade: { value: THREE.Vector2 }; /** A picture is there by half way, for it to fade out over. */ pictured?: boolean },
 ): THREE.MeshLambertMaterial {
   material.onBeforeCompile = (s) => {
     s.uniforms.uTime = wind
     s.uniforms.fade = fade
+    s.uniforms.samples = SAMPLES
     s.vertexShader = s.vertexShader
-      .replace('#include <common>', '#include <common>\nuniform float uTime; varying float vFar;')
+      .replace('#include <common>', '#include <common>\nuniform float uTime; uniform vec2 fade;')
       .replace(
         '#include <begin_vertex>',
         `#include <begin_vertex>
@@ -67,17 +96,20 @@ export function plant(
         #ifdef USE_INSTANCING
           root = (modelMatrix * instanceMatrix * vec4(0., 0., 0., 1.)).xyz;
         #endif
-        vFar = distance(root.xz, cameraPosition.xz);
+        float far = distance(root.xz, cameraPosition.xz);
+        float gone = clamp((far - fade.x) / (fade.y - fade.x)${pictured ? ' * 2. - 1.' : ''}, 0., 1.);
+        ${GOING[going]}
         float gust = sin(uTime * 1.3 + root.x * .13 + root.z * .09) * .6 + sin(uTime * 2.7 + root.x * .5 + position.x * 2.) * .4;
         transformed.xz += vec2(.8, .5) * gust * ${sway.toFixed(3)} * position.y;`,
       )
     s.fragmentShader = s.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying float vFar; uniform vec2 fade;')
+      .replace('#include <common>', `#include <common>\n${COVER}`)
       .replace(
-        '#include <clipping_planes_fragment>',
-        `#include <clipping_planes_fragment>
-        { float d = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(.06711056, .00583715))));
-          if (d < (vFar - fade.x) / (fade.y - fade.x)) discard; }`,
+        '#include <alphatest_fragment>',
+        `#ifdef USE_ALPHATEST
+          diffuseColor.a = cover(diffuseColor.a, vMapUv, vec2(textureSize(map, 0)), alphaTest);
+          if (diffuseColor.a < mix(.5, .1, samples)) discard;
+        #endif`,
       )
       // Lit by where the leaf sits on the plant, not by which way it faces.
       .replace('#include <normal_fragment_begin>', 'float faceDirection = 1.; vec3 normal = normalize(vNormal); vec3 nonPerturbedNormal = normal;')
@@ -90,6 +122,25 @@ export function plant(
         #endif`,
       )
   }
-  material.customProgramCacheKey = () => `plant${sway}`
+  material.alphaToCoverage = material.alphaTest > 0
+  material.customProgramCacheKey = () => `plant${sway}${going}${pictured}`
+  return material
+}
+
+/** The solid middle of a hedge. Close by it is the dark behind the leaves; from
+ * afar it is all there is, and has to look like them. */
+export function middle(material: THREE.MeshLambertMaterial): THREE.MeshLambertMaterial {
+  material.onBeforeCompile = (s) => {
+    s.fragmentShader = s.fragmentShader.replace(
+      '#include <lights_fragment_end>',
+      `#include <lights_fragment_end>
+      float leafy = smoothstep(12., 32., length(vViewPosition));
+      #if NUM_DIR_LIGHTS > 0
+        reflectedLight.directDiffuse += directionalLights[0].color * ${THROUGH} * mix(.5, 1.6, leafy) * vec3(.9, 1.05, .6) * BRDF_Lambert(diffuseColor.rgb);
+      #endif
+      reflectedLight.indirectDiffuse *= mix(1., 1.35, leafy);`,
+    )
+  }
+  material.customProgramCacheKey = () => 'middle'
   return material
 }

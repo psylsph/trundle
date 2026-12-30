@@ -183,9 +183,9 @@ export function createPlants(renderer: THREE.WebGLRenderer) {
   const FADE = { value: new THREE.Vector2(95, 125) }
   const HEDGE = { value: new THREE.Vector2(80, 110) }
   const GRASS = { value: new THREE.Vector2(38, 62) }
-  const wood = plant(new THREE.MeshLambertMaterial({ map: barks }), { sway: 0.004, fade: FADE })
+  const wood = plant(new THREE.MeshLambertMaterial({ map: barks }), { sway: 0.004, going: 'thin', fade: FADE })
   const foliage = (map: THREE.Texture) =>
-    plant(new THREE.MeshLambertMaterial({ map, alphaTest: 0.38, side: THREE.DoubleSide, vertexColors: true }), { sway: 0.008, fade: FADE })
+    plant(new THREE.MeshLambertMaterial({ map, alphaTest: 0.38, side: THREE.DoubleSide, vertexColors: true }), { sway: 0.008, going: 'leaves', fade: FADE, pictured: true })
   const leafy: Record<Leaf, THREE.Material> = { oak: foliage(maps.oak), ash: foliage(maps.ash), thorn: foliage(maps.thorn) }
 
   // Each kind photographed from the side, for the ones far away.
@@ -263,7 +263,7 @@ export function createPlants(renderer: THREE.WebGLRenderer) {
     }
     return geometry(m.build())
   })()
-  const hedgeLeaf = plant(new THREE.MeshLambertMaterial({ map: maps.thorn, alphaTest: 0.38, side: THREE.DoubleSide, vertexColors: true }), { sway: 0.006, fade: HEDGE })
+  const hedgeLeaf = plant(new THREE.MeshLambertMaterial({ map: maps.thorn, alphaTest: 0.38, side: THREE.DoubleSide, vertexColors: true }), { sway: 0.006, going: 'tuck', fade: HEDGE })
 
   // Grass: three crossed cards of blades.
   const blades = (seed: number, flowers: boolean) => {
@@ -317,7 +317,7 @@ export function createPlants(renderer: THREE.WebGLRenderer) {
     }
     return geometry(m.build())
   }
-  const grassy = (map: THREE.Texture) => plant(new THREE.MeshLambertMaterial({ map, alphaTest: 0.32, side: THREE.DoubleSide, vertexColors: true }), { sway: 0.11, fade: GRASS })
+  const grassy = (map: THREE.Texture) => plant(new THREE.MeshLambertMaterial({ map, alphaTest: 0.32, side: THREE.DoubleSide, vertexColors: true }), { sway: 0.11, going: 'sink', fade: GRASS })
   return {
     /** In the order of the kinds in `square.ts`. */
     kinds,
@@ -333,6 +333,6 @@ export function createPlants(renderer: THREE.WebGLRenderer) {
     shrub: { geometry: shrub, material: hedgeLeaf },
     grass: { geometry: tuft(0.95, 0.42), material: grassy(blades(41, false)) },
     parsley: { geometry: tuft(1.0, 0.85), material: grassy(blades(42, true)) },
-    flowers: { geometry: tuft(0.95, 0.75), material: plant(new THREE.MeshLambertMaterial({ map: border(), alphaTest: 0.32, side: THREE.DoubleSide, vertexColors: true }), { sway: 0.05, fade: HEDGE }) },
+    flowers: { geometry: tuft(0.95, 0.75), material: plant(new THREE.MeshLambertMaterial({ map: border(), alphaTest: 0.32, side: THREE.DoubleSide, vertexColors: true }), { sway: 0.05, going: 'sink', fade: HEDGE }) },
   }
 }

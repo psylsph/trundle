@@ -1,6 +1,6 @@
 // What the ground, roads and houses are made of: every picture is painted here.
 import * as THREE from 'three'
-import { canvas, picture } from './draw'
+import { canvas, middle, picture } from './draw'
 import { facades } from './facades'
 import { paving, slabs } from './paving'
 import { tarmac } from './road'
@@ -238,8 +238,8 @@ export function createMaterials() {
       polygonOffsetUnits: -1,
     }),
     verge: cloth(vergePicture(), { vertexColors: true }),
-    hedge: new THREE.MeshLambertMaterial({ vertexColors: true, ...both }),
-    clipped: new THREE.MeshLambertMaterial({ map: leafPicture(), vertexColors: true, ...both }),
+    hedge: middle(new THREE.MeshLambertMaterial({ vertexColors: true, ...both })),
+    clipped: middle(new THREE.MeshLambertMaterial({ map: leafPicture(), vertexColors: true, ...both })),
     trim: new THREE.MeshLambertMaterial({ vertexColors: true, ...both }),
     // Their light is set by the hour.
     lamp: new THREE.MeshBasicMaterial(both),
