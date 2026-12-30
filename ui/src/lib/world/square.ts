@@ -277,6 +277,18 @@ function stencils({ roads, shapes }: Source, heading: Heading) {
   }
 }
 
+/** The nearest place on a road, for front doors to look towards. */
+function nearestOf(roads: Road[], x: number, y: number): Point | null {
+  let best: Point | null = null
+  let least = Infinity
+  for (const { pts } of roads)
+    for (const p of pts) {
+      const d = (p[0] - x) ** 2 + (p[1] - y) ** 2
+      if (d < least) [least, best] = [d, p]
+    }
+  return best
+}
+
 const area = (ring: Point[]) =>
   Math.abs(
     ring.reduce((sum, p, i) => {
@@ -347,6 +359,14 @@ function paint({ roads, shapes }: Source, [ox, oy]: Point): ImageBitmap {
     trace(g, s.ring)
     g.stroke()
   }
+  // Less of the sky reaches the ground at the foot of a wall.
+  g.strokeStyle = 'rgba(14,18,10,.17)'
+  for (const width of [0.8, 1.8, 3.2, 5])
+    for (const s of of('building')) {
+      g.lineWidth = width
+      trace(g, s.ring)
+      g.stroke()
+    }
   return canvas.transferToImageBitmap()
 }
 
@@ -657,6 +677,7 @@ export function buildSquare(source: Source, ox: number, oy: number): Built {
     [ox, oy],
     height,
     part,
+    (x, y) => nearestOf(roads, x, y),
   )
   return {
     ground: landMesh(H),

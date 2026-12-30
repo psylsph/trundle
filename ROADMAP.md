@@ -88,6 +88,10 @@ routes directly (partners only, and its terms allow only its own export).
 
 ## Recently done (29–30 December)
 
+- Houses of many kinds in the detailed scenery: brick of four colours, flint,
+  render, timber, tiles and boards, five roofs with thatch among them, doors,
+  porches and chimneys. Stronger daylight: shadows as far as 300 m or more,
+  shadows of clouds, darker shade (PLAN.md §9)
 - **My Komoot Routes** opens komoot in the browser, and a GPX file downloaded
   there is picked up by itself. Saved routes have readable names, can be
   renamed, and are shown on a map of where they are
@@ -102,7 +106,7 @@ routes directly (partners only, and its terms allow only its own export).
   shown in the corner of the ride
 - Ride sounds: wind and tyre noise that grow with speed, loose stones off road,
   and freewheel clicks when coasting, all made in `ui/src/lib/sound.ts`; on at
-  normal level unless changed under Display (Ride Sounds)
+  the quiet level unless changed under Display (Ride Sounds)
 - Drawing the 3D ground takes a quarter of the memory and a third of the disk
   reading; a leafy lane draws in a fifth less time
 - Stage C step 2, finished: friends and the ghost ride in the round on the

@@ -1,16 +1,19 @@
 import { describe, expect, it } from 'vitest'
+import * as THREE from 'three'
 import { buildBridge, corners } from './bridges'
-import { boxes, buildHouses, stepped } from './houses'
+import { boxes, buildHouses, joined, stepped } from './houses'
 import { fromView, heightAhead, nextLevel, toView } from './eye'
 import { patch } from './hills'
 import { hourAt, sunAt } from './hour'
 import { along, headings } from './join'
 import { leftOf, Line } from './line'
 import { knee } from './riders'
+import { teachShadows } from './shade'
 import type { Companion, Frame } from '../types'
 import { buildLamps, lampsAlong } from './lamps'
 import { levelled, parse, skinOf, type Road } from './square'
-import { Mesher } from './util'
+import { LAYER_U, styleOf } from './styles'
+import { hash, Mesher } from './util'
 import { distanceTo, squaresNear } from './near'
 import { buildPavement } from './pavement'
 import { buildRibbon, stretch } from './ribbon'
@@ -122,10 +125,9 @@ describe('what is on it', () => {
     expect(boxes(ring).found).toHaveLength(2)
     const parts: Record<string, Mesher> = {}
     buildHouses([ring], [0, 0], () => 100, (name) => (parts[name] ??= new Mesher()))
-    const roof = Object.entries(parts).find(([name]) => name.startsWith('roof'))
-    const heights = roof![1].p.filter((_, i) => i % 3 === 1)
+    const heights = parts.roofs.p.filter((_, i) => i % 3 === 1)
     expect(Math.min(...heights)).toBeGreaterThan(102)
-    expect(Math.max(...heights)).toBeLessThan(110)
+    expect(Math.max(...heights)).toBeLessThan(112)
   })
 
   it('houses on a hill have no window below the ground, and step down it', () => {
@@ -138,16 +140,74 @@ describe('what is on it', () => {
     ]
     const parts: Record<string, Mesher> = {}
     buildHouses([terrace], [0, 0], slope, (name) => (parts[name] ??= new Mesher()))
-    const wall = Object.entries(parts).find(([name]) => name.startsWith('wall'))![1]
-    for (let i = 0; i < wall.p.length; i += 3)
+    const wall = parts.walls
+    // Pictures with a window in them are the even ones.
+    const open = (i: number) => Math.floor(wall.u[(i / 3) * 2] / LAYER_U) % 2 === 0
+    const windows = wall.p.flatMap((_, i) => (i % 3 === 0 && open(i) ? [i] : []))
+    expect(windows.length).toBeGreaterThan(0)
+    for (const i of windows)
       expect(wall.p[i + 1]).toBeGreaterThanOrEqual(slope(wall.p[i]) - 1e-6)
     // Plain wall fills the rest, into the ground.
-    const end = Object.entries(parts).find(([name]) => name.startsWith('end'))![1]
-    expect(Math.min(...end.p.filter((_, i) => i % 3 === 1))).toBeCloseTo(99.6)
+    expect(Math.min(...wall.p.filter((_, i) => i % 3 === 1))).toBeCloseTo(99.6)
 
     expect(stepped([0, 0, 40, 8], slope)).toHaveLength(4)
     expect(stepped([0, 0, 8, 40], slope)).toHaveLength(1)
     expect(stepped([0, 0, 40, 8], () => 7)).toHaveLength(1)
+  })
+
+  const box = (x: number, y: number, w: number, d: number) => [[x, y], [x + w, y], [x + w, y + d], [x, y + d]]
+  const built = (rings: number[][][], corner = [0, 0]) => {
+    const parts: Record<string, Mesher> = {}
+    buildHouses(rings, corner, () => 0, (name) => (parts[name] ??= new Mesher()), () => [0, -50])
+    return parts
+  }
+
+  it('every kind of house has roofs that shed water and walls below them', () => {
+    const seen = new Set<string>()
+    for (let i = 0; i < 400; i++) {
+      const at = [480_000 + i * 97, 110_000 + i * 53]
+      const { roofs, walls } = built([box(0, 0, 11, 6)], at)
+      const style = styleOf(hash(at[0], at[1], 77) * 1e9, at, 0, true)
+      seen.add(`${style.roof} ${style.gable === 1}`).add(style.ground)
+      for (const m of [roofs, walls]) expect(m.p.every(Number.isFinite) && m.n.every(Number.isFinite)).toBe(true)
+      // Tiles face up, and nothing of the wall shows above the ridge but a chimney.
+      const top = Math.max(...roofs.p.filter((_, k) => k % 3 === 1))
+      expect(top).toBeGreaterThan(5)
+      const over = walls.p.flatMap((_, k) => (k % 3 === 1 && walls.p[k] > top ? [Math.hypot(walls.p[k - 1] - 5.5, walls.p[k + 1] + 3)] : []))
+      expect(Math.max(0, ...over)).toBeLessThan(6)
+      // Faces are the right way round for their light.
+      for (let k = 0; k < roofs.i.length; k += 3) {
+        const [a, b, c] = [0, 1, 2].map((n) => roofs.p.slice(roofs.i[k + n] * 3, roofs.i[k + n] * 3 + 3))
+        const [p, q] = [b, c].map((v) => v.map((x, n) => x - a[n]))
+        const cross = [p[1] * q[2] - p[2] * q[1], p[2] * q[0] - p[0] * q[2], p[0] * q[1] - p[1] * q[0]]
+        const n = roofs.n.slice(roofs.i[k] * 3, roofs.i[k] * 3 + 3)
+        expect(cross.reduce((s, v, j) => s + v * n[j], 0)).toBeGreaterThan(-1e-9)
+      }
+    }
+    for (const kind of ['thatch true', 'thatch false', 'mossy true', 'timber', 'flint', 'old']) expect(seen).toContain(kind)
+  })
+
+  it('a street is built alike, and a terrace all of a piece', () => {
+    const at = (x: number, y: number) => styleOf(hash(x, y, 77) * 1e9, [x, y], 12, false)
+    const street = Array.from({ length: 12 }, (_, i) => at(481_000 + i * 4, 110_500))
+    const roofs = street.map((s) => `${s.roof} ${s.ground}`)
+    const most = Math.max(...roofs.map((a) => roofs.filter((b) => a === b).length))
+    expect(most).toBeGreaterThan(6)
+    expect(new Set(street.map((s) => s.tint.join())).size).toBeGreaterThan(6)
+    const [a, b, alone] = joined([box(0, 0, 6, 8), box(6, 0, 6, 8), box(20, 0, 6, 8)])
+    expect(a).toEqual(b)
+    expect(alone).not.toEqual(a)
+  })
+
+  it('a long building among homes is a terrace with a door each, but a barn on its own', () => {
+    const terrace = box(0, 0, 50, 8)
+    const homes = [0, 12, 24, 36].flatMap((x) => [box(x, 20, 9, 8), box(x, 34, 9, 8)])
+    const doors = (parts: Record<string, Mesher>) => parts.trim?.p.length ?? 0
+    const [together, alone] = [built([terrace, ...homes]), built([terrace])]
+    expect(together.barn).toBeUndefined()
+    expect(doors(together) - doors(built(homes))).toBeGreaterThan(8 * 4 * 3 * 3)
+    expect(alone.barn ?? alone.walls).toBeDefined()
+    expect(doors(alone)).toBeLessThan(200)
   })
 
   it('made-up fields stay where they are', () => {
@@ -430,5 +490,17 @@ describe('street lamps', () => {
       expect(pool.p[i]).toBeLessThan(13.3)
     }
     expect(Math.min(...lamp.p.filter((_, i) => i % 3 === 1))).toBeGreaterThan(15)
+  })
+})
+
+describe('the light', () => {
+  it('still finds its place in what Three.js lights things with', () => {
+    teachShadows()
+    const once = THREE.ShaderChunk.lights_fragment_begin
+    expect(once).toContain('farShade')
+    expect(once).toContain('underCloud(')
+    expect(once).toContain('irradiance *= 1. +')
+    teachShadows()
+    expect(THREE.ShaderChunk.lights_fragment_begin).toBe(once)
   })
 })

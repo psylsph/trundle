@@ -49,6 +49,8 @@ export function picture(c: HTMLCanvasElement, { repeat = false, srgb = true } = 
 
 /** Shared by every plant: wind, soft normals, and a dithered hand-over by distance. */
 export const wind = { value: 0 }
+/** The share of the sun that comes through leaves, however deep in shade. */
+export const THROUGH = '.16'
 export function plant(
   material: THREE.MeshLambertMaterial,
   { sway, fade }: { sway: number; fade: { value: THREE.Vector2 } },
@@ -79,6 +81,14 @@ export function plant(
       )
       // Lit by where the leaf sits on the plant, not by which way it faces.
       .replace('#include <normal_fragment_begin>', 'float faceDirection = 1.; vec3 normal = normalize(vNormal); vec3 nonPerturbedNormal = normal;')
+    if (material.side === THREE.DoubleSide)
+      s.fragmentShader = s.fragmentShader.replace(
+        '#include <lights_fragment_end>',
+        `#include <lights_fragment_end>
+        #if NUM_DIR_LIGHTS > 0
+          reflectedLight.directDiffuse += directionalLights[0].color * ${THROUGH} * vec3(.9, 1.05, .6) * BRDF_Lambert(diffuseColor.rgb);
+        #endif`,
+      )
   }
   material.customProgramCacheKey = () => `plant${sway}`
   return material

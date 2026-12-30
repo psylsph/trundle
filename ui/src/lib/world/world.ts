@@ -4,13 +4,15 @@ import * as THREE from 'three'
 import type { Done, Job } from './build.worker'
 import BuildWorker from './build.worker?worker'
 import { geometry, picture, wind } from './draw'
-import { farTrees, treeMaterial } from './far-trees'
+import { farTrees, treeMaterial, treeShade } from './far-trees'
 import { LIGHTS, type Hour } from './hour'
 import { createLeaves } from './leaves'
-import { createMaterials, ground, NEAR, WINDOWS } from './materials'
+import { WINDOWS } from './facades'
+import { createMaterials, ground, NEAR } from './materials'
 import { distanceTo, squaresNear } from './near'
 import { createPlants } from './plants'
 import { createRiders, type Seen } from './riders'
+import { isWide } from './shade'
 import { createSky } from './sky'
 import { CELL, HEDGE, TREE, TUFT, type Built, type Cell } from './square'
 import { TRAIL } from '../trail'
@@ -22,9 +24,9 @@ import { hash, SQUARE } from './util'
  * shade in them. `soft`: how blurred the edges of shadows are.
  * `pixels`: the most drawn at once, however big the window. */
 export const LEVELS = {
-  low: { glow: false, corners: false, soft: 1, ratio: 0.8, pixels: 1.1e6, shadow: 1024, radius: 30, tree: [28, 42], hedge: [22, 34], grass: [12, 22] },
-  medium: { glow: true, corners: false, soft: 1, ratio: 1, pixels: 2.2e6, shadow: 2048, radius: 48, tree: [44, 64], hedge: [36, 54], grass: [24, 40] },
-  high: { glow: true, corners: true, soft: 2.5, ratio: 2, pixels: Infinity, shadow: 4096, radius: 95, tree: [95, 125], hedge: [80, 110], grass: [38, 62] },
+  low: { glow: false, corners: false, soft: 1, ratio: 0.8, pixels: 1.1e6, shadow: 1024, radius: 30, far: 150, tree: [28, 42], hedge: [22, 34], grass: [12, 22] },
+  medium: { glow: true, corners: false, soft: 1, ratio: 1, pixels: 2.2e6, shadow: 2048, radius: 48, far: 240, tree: [44, 64], hedge: [36, 54], grass: [24, 40] },
+  high: { glow: true, corners: true, soft: 2.5, ratio: 2, pixels: Infinity, shadow: 4096, radius: 95, far: 300, tree: [95, 125], hedge: [80, 110], grass: [38, 62] },
 }
 export type Level = keyof typeof LEVELS
 
@@ -123,6 +125,7 @@ export class World {
   private materials = createMaterials()
   private behind: THREE.Material
   private beyond: THREE.Material
+  private treeShade: THREE.ShaderMaterial
   private leaves = createLeaves()
   private riders = createRiders(this.scene)
   private squares = new Builder()
@@ -166,6 +169,7 @@ export class World {
     this.plants = createPlants(this.renderer)
     this.behind = treeMaterial(this.plants, false)
     this.beyond = treeMaterial(this.plants, true)
+    this.treeShade = treeShade(this.plants)
     this.setHour(hour)
     this.setLevel(level)
   }
@@ -191,7 +195,7 @@ export class World {
     const { lamps, exposure } = LIGHTS[hour]
     const sky = this.sky.setHour(hour)
     for (const [name, m] of Object.entries(this.materials.parts))
-      if (name.startsWith('wall') && m instanceof THREE.MeshStandardMaterial) m.envMap = sky
+      if (name === 'walls' && m instanceof THREE.MeshStandardMaterial) m.envMap = sky
     WINDOWS.lit.value = lamps
     const { lamp, pool } = this.materials.parts as Record<string, THREE.MeshBasicMaterial>
     lamp.color.setRGB(1, 0.62, 0.3).multiplyScalar(lamps > 0 ? 1 + lamps * 7 : 0.75)
@@ -210,7 +214,7 @@ export class World {
     this.plants.FADE.value.fromArray(q.tree)
     this.plants.HEDGE.value.fromArray(q.hedge)
     this.plants.GRASS.value.fromArray(q.grass)
-    this.sky.shadows(q.shadow, q.radius, q.soft)
+    this.sky.shadows(q.shadow, q.radius, q.soft, q.far)
     // Its smoothing is fixed when it is made.
     this.post?.dispose()
     this.post = null
@@ -413,9 +417,10 @@ export class World {
       trees.set(c.trees, from)
       from += c.trees.length
     }
-    const behind = farTrees(trees, [ox, oy], this.plants, this.behind)
+    const behind = farTrees(trees, [ox, oy], this.plants, this.behind, this.treeShade)
     if (behind) group.add(behind)
     this.scene.add(group)
+    this.sky.changed()
     this.plots.set(key, { x, y, group, cells: built.cells.map((c) => ({ ...c, planted: null })) })
   }
 
@@ -496,10 +501,17 @@ export class World {
         if (tint) mesh.setColorAt(i, colour.setRGB(...tint(o)))
       })
       mesh.castShadow = cast > 0
-      if (cast > 0 && cast < 1) {
+      if (cast > 0) {
         const some = Math.floor(((shape.index?.count ?? 0) * cast) / 6) * 6
-        mesh.onBeforeShadow = () => shape.setDrawRange(0, some)
-        mesh.onAfterShadow = () => shape.setDrawRange(0, Infinity)
+        // Their pictures cast the far shadows, which outlast the plants.
+        mesh.onBeforeShadow = (_, __, ___, sun) => {
+          if (isWide(sun)) mesh.count = 0
+          else if (cast < 1) shape.setDrawRange(0, some)
+        }
+        mesh.onAfterShadow = () => {
+          mesh.count = list.length
+          shape.setDrawRange(0, Infinity)
+        }
       }
       mesh.receiveShadow = true
       mesh.computeBoundingSphere()

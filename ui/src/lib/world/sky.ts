@@ -2,6 +2,7 @@
 import * as THREE from 'three'
 import { wind } from './draw'
 import { LIGHTS, type Hour } from './hour'
+import { teachShadows } from './shade'
 
 export const SUN_DIR = new THREE.Vector3(0, 1, 0)
 
@@ -13,6 +14,8 @@ export const LIT = {
   skyCol: { value: new THREE.Color() },
   soilCol: { value: new THREE.Color() },
   fogCol: { value: new THREE.Color() },
+  /** As `underCloud` wants it, in `shade.ts`. */
+  drift: { value: new THREE.Vector3() },
   haze: { value: 0 },
 }
 const DOME = {
@@ -67,18 +70,35 @@ function dome(): THREE.Mesh {
 
 const UP = new THREE.Vector3(0, 1, 0)
 
+/** The far shadows are drawn again once the rider is this far from their
+ * middle, or this many frames after there is something new to cast one. */
+const REDRAW_M = 40
+const REDRAW_FRAMES = 30
+
 export function createSky(scene: THREE.Scene, renderer: THREE.WebGLRenderer) {
+  teachShadows()
   const sun = new THREE.DirectionalLight()
   sun.castShadow = true
   sun.shadow.bias = -0.0004
   sun.shadow.normalBias = 0.06
+  // Gives no light of its own: see `shade.ts`.
+  const wide = new THREE.DirectionalLight(0, 1)
+  wide.castShadow = true
+  wide.shadow.autoUpdate = false
+  wide.shadow.bias = -0.0006
+  wide.shadow.normalBias = 0.3
+  wide.shadow.camera.userData.wide = true
   const all = new THREE.HemisphereLight()
   const fog = new THREE.FogExp2(0)
-  scene.add(sun, sun.target, all)
+  scene.add(sun, sun.target, wide, wide.target, all)
   scene.fog = fog
   const sky = dome()
   scene.add(sky)
   let reach = 0
+  let wideReach = 0
+  /** Frames since the far shadows were drawn, and whether they are out of date. */
+  let age = 0
+  let old = true
   let mirror: THREE.WebGLRenderTarget | null = null
   const [right, top] = [new THREE.Vector3(), new THREE.Vector3()]
 
@@ -119,10 +139,14 @@ export function createSky(scene: THREE.Scene, renderer: THREE.WebGLRenderer) {
       DOME.sunCol.value.copy(sun.color)
       DOME.night.value = hour === 'dusk' ? 1 : 0
       renderer.toneMappingExposure = l.exposure
+      LIT.drift.value.z = l.clouds
+      old = true
+      age = REDRAW_FRAMES
       return reflect()
     },
-    /** Shadows this sharp, this far round the rider. */
-    shadows(pixels: number, metres: number, soft: number) {
+    /** Shadows this sharp, this far round the rider; `far` metres for those
+     * that are drawn once and kept. */
+    shadows(pixels: number, metres: number, soft: number, far: number) {
       sun.shadow.radius = soft
       reach = metres
       sun.shadow.mapSize.set(pixels, pixels)
@@ -131,10 +155,27 @@ export function createSky(scene: THREE.Scene, renderer: THREE.WebGLRenderer) {
       const box = { left: -reach, right: reach, top: reach, bottom: -reach, near: 1, far: 700 }
       Object.assign(sun.shadow.camera, box)
       sun.shadow.camera.updateProjectionMatrix()
+      wideReach = far
+      const side = Math.min(pixels, 2048)
+      wide.shadow.mapSize.set(side, side)
+      wide.shadow.map?.dispose()
+      wide.shadow.map = null
+      Object.assign(wide.shadow.camera, { left: -far, right: far, top: far, bottom: -far, near: 1, far: 1000 })
+      wide.shadow.camera.updateProjectionMatrix()
+      old = true
+      age = REDRAW_FRAMES
+    },
+    /** There is something new to cast a shadow. */
+    changed() {
+      old = true
     },
     /** `ahead`: where the rider looks, a unit vector. */
     follow(eye: THREE.Vector3, ahead: THREE.Vector3) {
       sky.position.copy(eye)
+      const { value: drift } = LIT.drift
+      drift.x = wind.value * -5
+      drift.y = wind.value * -3
+      wide.color.setRGB(drift.x, drift.y, drift.z)
       const spot = eye.clone().addScaledVector(ahead, reach * 0.6)
       // Steps of whole shadow pixels, or the edges crawl.
       const cell = (reach * 2) / sun.shadow.mapSize.x
@@ -146,6 +187,16 @@ export function createSky(scene: THREE.Scene, renderer: THREE.WebGLRenderer) {
         .addScaledVector(SUN_DIR, Math.round(spot.dot(SUN_DIR)))
       sun.position.copy(sun.target.position).addScaledVector(SUN_DIR, 350)
       sun.target.updateMatrixWorld()
+
+      const middle = eye.clone().addScaledVector(ahead, wideReach * 0.6)
+      age++
+      if (!(old && age >= REDRAW_FRAMES) && middle.distanceTo(wide.target.position) < REDRAW_M) return
+      wide.target.position.copy(middle)
+      wide.position.copy(middle).addScaledVector(SUN_DIR, 500)
+      wide.target.updateMatrixWorld()
+      wide.shadow.needsUpdate = true
+      old = false
+      age = 0
     },
     dispose() {
       mirror?.dispose()

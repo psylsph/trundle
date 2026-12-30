@@ -44,7 +44,7 @@ export const display = $state({
   scenery: localStorage.getItem('scenery') === 'detailed' ? 'detailed' : 'simple',
   detail: DETAILS.find(([d]) => d === detail)?.[0] ?? 'auto',
   time: TIMES.find(([t]) => t === time)?.[0] ?? 'day',
-  sounds: SOUNDS.find(([s]) => s === sounds)?.[0] ?? 'normal',
+  sounds: SOUNDS.find(([s]) => s === sounds)?.[0] ?? 'quiet',
   full: localStorage.getItem('fullScreen') === 'true',
 })
 

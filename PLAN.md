@@ -482,7 +482,7 @@ Visual stages:
   are already built). It is a choice, "Rider's View", and the simple view
   stays for slower graphics and whenever the detailed one cannot draw.
   - Ride sounds (`sound.ts`) are made with Web Audio, not recordings, and follow
-    speed, surface and coasting (under 5 W). On at normal level by default; if they cannot be
+    speed, surface and coasting (under 5 W). On, at the quiet level, by default; if they cannot be
     played the ride is silent and nothing else changes.
   - Display settings (window, power shown, rider's view, scenery detail) can be
     changed during a ride: Display button or D. F11 fills the screen. Automatic
@@ -519,8 +519,8 @@ at 1920x1000:
 
 - **Every level:** light by time of day (`world/hour.ts`; a display setting,
   afternoon by default, or as the sun is outside); tarmac with real grain and
-  relief (`road.ts`, Poly Haven Asphalt 02, CC0); brick, render and tile relief
-  and glass that reflects the sky (`materials.ts`); windows and street lamps
+  relief (`road.ts`, Poly Haven Asphalt 02, CC0); wall and roof pictures with
+  relief, and glass that reflects the sky (`facades.ts`); windows and street lamps
   (`lamps.ts`, where the map says town, or a pavement passes houses) that light
   up in the evening, and a bike light at dusk.
 - **Medium and up:** glow round lights once lamps are lit (`post.ts`), and a
@@ -528,6 +528,18 @@ at 1920x1000:
   with none of this; 48-62 in a window on the rider's own desktop.
 - **High only:** softer shadows and shade in corners (made from the depth
   picture; Three.js no longer ships a pass for it). 36 fps, 40 before.
+- **Houses** (30 December 2026): `styles.ts` picks what each is built of from
+  where it stands, so it is the same every ride: red, old, buff or brown brick,
+  flint, render, timber frame, hung tiles, boards; clay, mossy, slate, pantile
+  or thatched roofs (1 in 5 lone cottages, 1 in 25 in streets). Streets are
+  alike within 130 m. The pictures are layers of one stack, so a square of
+  houses is only a few draw calls. The map does not say what a house is made of.
+- **Daylight** (30 December 2026; the rider found the day flat, and dusk
+  better): the sky fills the shade with about a fifth of the sun's strength;
+  far shadows come from a second map drawn only every 40 m (`shade.ts`, which
+  edits Three.js's own light code, so check it when Three.js is updated); cloud
+  shadows, darker ground at the foot of walls, light through leaves. 1-2 ms a
+  frame more on medium.
 - **Left out:** sunbeams through trees (costly), wet roads and water
   reflections; rain and snow wait for the weather backlog item.
 

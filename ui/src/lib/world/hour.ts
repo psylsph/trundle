@@ -17,6 +17,8 @@ export interface Light {
   ambient: number
   haze: number
   exposure: number
+  /** How dark the shadows of clouds are, 0 to 1. */
+  clouds: number
   /** How lit up windows and street lamps are, 0 to 1. */
   lamps: number
 }
@@ -24,24 +26,24 @@ export interface Light {
 export const LIGHTS: Record<Hour, Light> = {
   morning: {
     azimuth: 105, elevation: 17,
-    sun: [1, 0.8, 0.56], power: 3.9,
+    sun: [1, 0.78, 0.52], power: 5.2,
     zenith: [0.13, 0.3, 0.64], rim: [0.76, 0.77, 0.78],
-    sky: [0.72, 0.8, 0.98], soil: [0.34, 0.3, 0.2], ambient: 2.1,
-    haze: 0.00034, exposure: 1.2, lamps: 0,
+    sky: [0.62, 0.76, 1], soil: [0.32, 0.28, 0.18], ambient: 1.15,
+    haze: 0.0006, exposure: 1.1, clouds: 0.5, lamps: 0,
   },
   day: {
-    azimuth: 235, elevation: 34,
-    sun: [1, 0.9, 0.74], power: 4.2,
+    azimuth: 235, elevation: 30,
+    sun: [1, 0.88, 0.68], power: 5.8,
     zenith: [0.1, 0.27, 0.68], rim: [0.66, 0.76, 0.86],
-    sky: [0.76, 0.82, 0.96], soil: [0.36, 0.32, 0.2], ambient: 2.5,
-    haze: 0.00016, exposure: 1.25, lamps: 0,
+    sky: [0.62, 0.76, 1], soil: [0.36, 0.31, 0.18], ambient: 1.25,
+    haze: 0.0004, exposure: 1, clouds: 0.62, lamps: 0,
   },
   evening: {
     azimuth: 282, elevation: 11,
-    sun: [1, 0.6, 0.3], power: 4,
+    sun: [1, 0.6, 0.3], power: 4.8,
     zenith: [0.11, 0.21, 0.48], rim: [0.86, 0.6, 0.42],
-    sky: [0.68, 0.68, 0.9], soil: [0.36, 0.27, 0.17], ambient: 1.7,
-    haze: 0.0002, exposure: 1.25, lamps: 0.25,
+    sky: [0.6, 0.66, 1], soil: [0.34, 0.25, 0.15], ambient: 1.05,
+    haze: 0.0004, exposure: 1.15, clouds: 0.4, lamps: 0.25,
   },
   dusk: {
     // The last of the light, from where the sun went down.
@@ -49,7 +51,7 @@ export const LIGHTS: Record<Hour, Light> = {
     sun: [0.9, 0.5, 0.42], power: 0.28,
     zenith: [0.018, 0.038, 0.11], rim: [0.2, 0.15, 0.19],
     sky: [0.45, 0.55, 1], soil: [0.2, 0.18, 0.2], ambient: 0.62,
-    haze: 0.00022, exposure: 1.5, lamps: 1,
+    haze: 0.00022, exposure: 1.5, clouds: 0, lamps: 1,
   },
 }
 
