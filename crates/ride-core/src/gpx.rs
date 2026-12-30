@@ -459,6 +459,17 @@ impl Route {
             })
     }
 
+    /// Where the route turns back on `leg`, looking no nearer than its
+    /// `from`th: which that is, and how far along the road.
+    pub fn turn_on(&self, leg: Leg, from: usize) -> Option<(usize, f64)> {
+        if self.done || !self.on {
+            return None;
+        }
+        let from = from.max(self.at);
+        let i = from + self.path.legs.get(from..)?.iter().position(|&l| l == leg)?;
+        self.path.turns.iter().find(|t| t.0 == i).copied()
+    }
+
     /// Index of `arriving` ahead, unless the route turns back before its end.
     fn ahead_of(&self, arriving: Leg) -> Option<usize> {
         let i = self.at

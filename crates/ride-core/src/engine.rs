@@ -807,6 +807,8 @@ impl Engine {
         let (mut seg, mut dir, mut at) = (self.seg, self.dir, self.at_m);
         let mut chosen = self.chosen;
         let mut then = self.then;
+        // The leg of the route to look for its next turning back from.
+        let mut leg = 0;
         let mut d = 0.0;
         while d <= horizon_m {
             out.push((
@@ -821,6 +823,18 @@ impl Engine {
             let mut move_m = step_m;
             for _ in 0..64 {
                 let left = nav::distance_to_node(&self.area.graph, seg, dir, at);
+                if let Some((i, turn)) = self.guide().and_then(|r| r.turn_on((seg, dir), leg)) {
+                    let to = match dir {
+                        Dir::Forward => turn - at,
+                        Dir::Reverse => at - turn,
+                    };
+                    if (0.0..=left).contains(&to) && move_m > to {
+                        move_m -= to;
+                        (at, dir, leg) = (turn, dir.flipped(), i + 1);
+                        (chosen, then) = (None, None);
+                        continue;
+                    }
+                }
                 if move_m <= left {
                     break;
                 }
@@ -951,7 +965,37 @@ impl Engine {
         if self.area.graph.segment(self.seg)?.tags.roundabout {
             return None;
         }
-        nav::next_decision(&self.area.graph, self.seg, self.dir, self.at_m, LOOKAHEAD_M)
+        let next =
+            nav::next_decision(&self.area.graph, self.seg, self.dir, self.at_m, LOOKAHEAD_M)?;
+        // Nor beyond where the route turns back in the road.
+        let turning = self.turn_ahead(next.distance_m);
+        (!turning).then_some(next)
+    }
+
+    /// Whether the route turns back in the road before the next choice,
+    /// `within_m` ahead.
+    fn turn_ahead(&self, within_m: f64) -> bool {
+        let Some(route) = self.guide() else {
+            return false;
+        };
+        let graph = &self.area.graph;
+        let (mut seg, mut dir) = (self.seg, self.dir);
+        let mut gone = nav::distance_to_node(graph, seg, dir, self.at_m);
+        for _ in 0..256 {
+            if route.turn_on((seg, dir), 0).is_some() {
+                return true;
+            }
+            if gone >= within_m {
+                return false;
+            }
+            let ranked = nav::exits(graph, seg, dir, 0.0);
+            let Some(on) = ranked.iter().find(|e| !e.uturn) else {
+                return false;
+            };
+            (seg, dir) = (on.segment, on.dir);
+            gone += graph.segment(seg).map_or(0.0, |s| s.length_m());
+        }
+        false
     }
 
     fn junction_view(&self) -> Option<JunctionView> {
@@ -1269,6 +1313,37 @@ mod tests {
             turns: Vec::new(),
         };
         Route::new(&path, &area.graph)
+    }
+
+    #[test]
+    fn a_route_that_turns_back_in_the_road_never_mentions_its_end() {
+        let area = slope_area();
+        let mut path = Matched {
+            legs: vec![(0, Dir::Forward), (0, Dir::Reverse)],
+            start_at_m: 50.0,
+            end_at_m: 50.0,
+            matched: 1.0,
+            turns: vec![(0, 8950.0)],
+        };
+        let mut e = engine(area.clone(), 0, 8850.0);
+        assert!(e.junction_view().unwrap().dead_end);
+        e.set_route(Route::new(&path, &area.graph));
+        e.step(0.05, 200.0, RideAction::Camera);
+        assert!(e.junction_view().is_none());
+        // The road ahead comes back too: up to 8,950 m and down again.
+        let last = e.road_ahead(150.0, 10.0).pop().unwrap();
+        assert!((last[0] - 8900.0).abs() < 2.0, "{last:?}");
+        while e.dir == Dir::Forward {
+            assert!(e.step(0.05, 200.0, RideAction::Camera).junction.is_none());
+        }
+        assert!(e.at_m < 8952.0);
+
+        // Without the turn, the end of the road is still announced.
+        path.turns.clear();
+        let mut e = engine(area.clone(), 0, 8850.0);
+        e.set_route(Route::new(&path, &area.graph));
+        let snap = e.step(0.05, 200.0, RideAction::Camera);
+        assert!(snap.junction.unwrap().dead_end);
     }
 
     #[test]
