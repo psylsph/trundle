@@ -28,7 +28,7 @@ const CADENCE = 1.42
 type Spot = [number, number, number]
 // Forward, up and to the right of the point midway between the wheels.
 const HIP: Spot = [-0.13, 1.0, 0.1]
-const SHOULDER: Spot = [0.27, 1.38, 0.17]
+const ELBOW: Spot = [0.385, 1.13, 0.225]
 const HAND: Spot = [0.56, 1.0, 0.19]
 const HUB: Spot = [0, 0.27, 0.1]
 const REAR: Spot = [-0.42, WHEEL, 0]
@@ -75,14 +75,78 @@ function rod(a: Spot, b: Spot, r: number, colour: string, sides = 6) {
 }
 const ball = (at: Spot, size: Spot, colour: string) =>
   painted(new THREE.SphereGeometry(1, 12, 8).scale(...size).translate(...at), colour)
+/** A ring of a shape: its middle, and half its size front to back and side to side. */
+type Ring = [at: Spot, deep: number, wide: number]
+
+/** One smooth skin over `rings`, closed at both ends. */
+function skin(rings: Ring[], colour: string, sides = 14, steps = 3) {
+  const path = new THREE.CatmullRomCurve3(rings.map(([at]) => new THREE.Vector3(...at)))
+  const sizes = new THREE.CatmullRomCurve3(rings.map(([, d, w]) => new THREE.Vector3(d, w, 0)))
+  const count = (rings.length - 1) * steps
+  const [at, index]: number[][] = [[], []]
+  for (let i = 0; i <= count; i++) {
+    const [mid, size] = [path.getPoint(i / count), sizes.getPoint(i / count)]
+    const on = path.getTangent(i / count)
+    const side = new THREE.Vector3(0, 0, 1).addScaledVector(on, -on.z).normalize()
+    const out = side.clone().cross(on)
+    for (let k = 0; k < sides; k++) {
+      const a = (k / sides) * 2 * Math.PI
+      const p = mid.clone().addScaledVector(out, Math.cos(a) * size.x)
+      at.push(...p.addScaledVector(side, Math.sin(a) * size.y).toArray())
+      if (i === count) continue
+      const [here, next] = [i * sides + k, i * sides + ((k + 1) % sides)]
+      index.push(here, next, here + sides, next, next + sides, here + sides)
+    }
+  }
+  for (const [end, first] of [
+    [rings[0][0], 0],
+    [rings[rings.length - 1][0], count * sides],
+  ] as [Spot, number][]) {
+    const tip = at.push(...end) / 3 - 1
+    for (let k = 0; k < sides; k++) {
+      const pair = [first + k, first + ((k + 1) % sides)]
+      index.push(tip, ...(first ? pair : pair.reverse()))
+    }
+  }
+  const g = new THREE.BufferGeometry()
+  g.setAttribute('position', new THREE.Float32BufferAttribute(at, 3))
+  g.setIndex(index)
+  g.computeVertexNormals()
+  return painted(g, colour)
+}
 const other = ([x, y, z]: Spot): Spot => [x, y, -z]
 const middle = ([x, y]: Spot): Spot => [x, y, 0]
 
 /** Everything that keeps still on the bike. */
 function bodyOf(colour: string) {
   const [hub, head, saddle]: Spot[] = [middle(HUB), [0.44, 0.88, 0], [-0.17, 0.93, 0]]
-  const pairs = [SHOULDER, HAND].map((p) => [p, other(p)])
-  const elbow: Spot = [0.4, 1.12, 0.24]
+  const arm = (k: number) => {
+    const on = (p: Spot) => (k ? other(p) : p)
+    return [
+      // The sleeve starts inside the shirt, so the shoulder is round.
+      skin(
+        [
+          [on([0.17, 1.34, 0.1]), 0.05, 0.05],
+          [on([0.24, 1.335, 0.15]), 0.07, 0.064],
+          [on([0.3, 1.265, 0.192]), 0.06, 0.054],
+          [on([0.345, 1.195, 0.216]), 0.052, 0.049],
+        ],
+        colour,
+        10,
+      ),
+      skin(
+        [
+          [on([0.32, 1.24, 0.206]), 0.04, 0.04],
+          [on(ELBOW), 0.037, 0.036],
+          [on([0.46, 1.07, 0.225]), 0.036, 0.034],
+          [on(HAND), 0.025, 0.025],
+        ],
+        SKIN,
+        8,
+      ),
+      ball(on([HAND[0] + 0.015, HAND[1] + 0.005, HAND[2]]), [0.05, 0.032, 0.032], DARK),
+    ]
+  }
   return mergeGeometries([
     // The bike.
     rod(hub, head, 0.024, DARK),
@@ -95,17 +159,42 @@ function bodyOf(colour: string) {
     rod([0.44, 0.92, 0], middle(HAND), 0.016, DARK),
     rod([-0.29, 0.95, 0], [-0.06, 0.95, 0], 0.045, DARK),
     // The rider.
-    ball([-0.13, 1.03, 0], [0.16, 0.13, 0.17], DARK),
-    rod([-0.08, 1.1, 0.055], [0.2, 1.36, 0.08], 0.12, colour, 10),
-    rod([-0.08, 1.1, -0.055], [0.2, 1.36, -0.08], 0.12, colour, 10),
-    ...pairs[0].map((shoulder, k) => {
-      const at = k ? other(elbow) : elbow
-      return rod(shoulder, at, 0.05, colour)
-    }),
-    ...pairs[1].map((hand, k) => rod(k ? other(elbow) : elbow, hand, 0.036, SKIN)),
-    rod([0.26, 1.42, 0], [0.34, 1.54, 0], 0.055, SKIN),
-    ball([0.38, 1.6, 0], [0.1, 0.12, 0.08], SKIN),
-    ball([0.355, 1.66, 0], [0.155, 0.095, 0.105], '#e9edef'),
+    skin(
+      [
+        [[-0.235, 0.98, 0], 0.05, 0.07],
+        [[-0.19, 1.01, 0], 0.115, 0.155],
+        [[-0.13, 1.06, 0], 0.118, 0.158],
+        [[-0.09, 1.1, 0], 0.09, 0.13],
+      ],
+      DARK,
+    ),
+    // The shirt: over the hips, in at the waist, out to the shoulders.
+    skin(
+      [
+        [[-0.13, 1.075, 0], 0.128, 0.166],
+        [[-0.05, 1.16, 0], 0.118, 0.152],
+        [[0.05, 1.25, 0], 0.118, 0.164],
+        [[0.15, 1.325, 0], 0.113, 0.19],
+        [[0.235, 1.38, 0], 0.088, 0.186],
+        [[0.285, 1.42, 0], 0.062, 0.108],
+        [[0.305, 1.455, 0], 0.052, 0.058],
+      ],
+      colour,
+      18,
+    ),
+    ...arm(0),
+    ...arm(1),
+    skin(
+      [
+        [[0.26, 1.4, 0], 0.045, 0.05],
+        [[0.315, 1.465, 0], 0.044, 0.047],
+        [[0.36, 1.53, 0], 0.046, 0.048],
+      ],
+      SKIN,
+      10,
+    ),
+    ball([0.385, 1.565, 0], [0.1, 0.12, 0.08], SKIN),
+    ball([0.36, 1.625, 0], [0.155, 0.095, 0.105], '#e9edef'),
   ])
 }
 
