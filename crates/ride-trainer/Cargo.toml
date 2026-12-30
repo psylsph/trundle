@@ -2,6 +2,7 @@
 name = "ride-trainer"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 description = "Trainer trait, FTMS codec, simulated bike and Bluetooth for Trundle"
 
 [dependencies]

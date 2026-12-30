@@ -2,6 +2,7 @@
 name = "ride-record"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 description = "Ride log, crash recovery and FIT export for Trundle"
 
 [dependencies]

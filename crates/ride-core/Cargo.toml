@@ -2,6 +2,7 @@
 name = "ride-core"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 description = "Physics, road graph, navigation, GPX, engine and area types for Trundle"
 
 [dependencies]
