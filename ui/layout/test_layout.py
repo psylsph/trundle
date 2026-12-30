@@ -48,6 +48,8 @@ window.__TAURI_INTERNALS__ = {
     : { list_rides: [ride], ride_detail: ride, list_routes: ['Sunday Loop', 'A Rather Long Name for a Route Through Several Villages'].map((title, i) => ({
           name: title, title, distance_m: 42000, saved_unix_ms: 1.79e12, ready: !i,
           line: ride.line.map(([x, y]) => [x - i / 2, y - i / 5]) })),
+        home_map: { type: 'FeatureCollection', features: [[[-1.1, 51], [-0.9, 51.02]], [[-1, 50.93], [-1, 51.08]]].map((coordinates) => ({
+          type: 'Feature', properties: { id: 1, name: 'A Rather Long Name for a Lane', class: 'tertiary', rough: false }, geometry: { type: 'LineString', coordinates } })) },
         make_routes: [1, 2].map(() => ({ name: '42 km Rolling Loop North West', gpx: '', preview: route })),
         saved_areas: { home: [90.4, 30.6], areas: [
           { id: 'a', kind: 'home', away: [1, 0], bytes: 1.6e9, km2: 400, fetched_at: 1.79e9, on_map: true, routes: [], tiles: [[90, 30], [91, 30], [90, 31]] },
@@ -228,6 +230,26 @@ class Layout(unittest.TestCase):
                     " const i = document.querySelector('input[type=file]'); i.files = t.files;"
                     " i.dispatchEvent(new Event('change', { bubbles: true })) })()")
             page.wait_for("document.querySelector('.off')")
+            self.check_controls(page)
+
+        self.every_page(check)
+
+    def test_places_to_pass(self):
+        def check(page):
+            page.click('Places to Pass', '.pins canvas')
+            page.wait_for("document.querySelector('.town')")
+            page.pause(500)
+            # A click on the map puts a numbered place on the road.
+            page.js("""(() => {
+              const c = document.querySelector('.pins canvas'), b = c.getBoundingClientRect()
+              const at = { clientX: b.left + b.width / 2, clientY: b.top + b.height / 2, bubbles: true }
+              for (const kind of ['mousedown', 'mouseup', 'click']) c.dispatchEvent(new MouseEvent(kind, at))
+            })()""")
+            page.wait_for("document.querySelector('.pin') || document.querySelector('.pins .err')")
+            self.assertEqual(page.js("document.querySelectorAll('.pin').length"), 1)
+            self.assertEqual(page.js("document.querySelectorAll('.pins li').length"), 1)
+            self.check_controls(page)
+            page.click('Done', '.start')
             self.check_controls(page)
 
         self.every_page(check)

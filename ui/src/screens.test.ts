@@ -60,8 +60,16 @@ vi.mock('./lib/bridge', async (original) => ({
     saved.push(route.name)
     return { ...route, preview, map: null }
   },
-  makeRoutes: async (wish: RouteWish) => {
+  homeMap: async () => ({
+    features: [
+      { properties: { name: 'Pub Lane' }, geometry: { coordinates: [[-1, 51], [-0.9, 51]] } },
+      { properties: { name: 'unnamed' }, geometry: { coordinates: [[-1, 51.1], [-0.9, 51.1]] } },
+    ],
+  }),
+  searchPlace: async (name: string) => [{ name, lat: name === 'Paris' ? 48 : 51.1, lon: -0.95 }],
+  makeRoutes: async (wish: RouteWish, via: [number, number][]) => {
     wishes.push(wish)
+    vias.push(via)
     if (wish.metres > 100_000) throw new Error('No route')
     const km = wish.metres / 1000
     return ['North', 'South'].map((n) => ({
@@ -81,6 +89,13 @@ vi.mock('./lib/bridge', async (original) => ({
   },
 }))
 
+// Nor can it draw a map; what it was told is what matters.
+vi.mock('./lib/MapView.svelte', () => ({
+  default: (_: unknown, props: Record<string, unknown>) => {
+    map.props = props
+  },
+}))
+
 // jsdom has no layout to watch.
 vi.stubGlobal(
   'ResizeObserver',
@@ -94,6 +109,8 @@ const home = vi.hoisted(() => ({ radius: 5 }))
 const turn = vi.hoisted(() => ({ come: () => {} }))
 const fetched = vi.hoisted((): (string | undefined)[] => [])
 const asked = vi.hoisted((): RideOptions[] => [])
+const vias = vi.hoisted((): [number, number][][] => [])
+const map = vi.hoisted(() => ({ props: {} as Record<string, unknown> }))
 const wishes = vi.hoisted((): RouteWish[] => [])
 const ride = vi.hoisted(() => ({
   file: '1.ride',
@@ -441,6 +458,52 @@ describe('routes', () => {
       preview.to_start_m = null
       saved.length = 0
     }
+  })
+
+  it('pass the places picked on the map', async () => {
+    const screen = await start()
+    await fireEvent.input(screen.getByTestId('route-km'), { target: { value: '30' } })
+    await fireEvent.click(screen.getByTestId('places'))
+    await screen.findByText('Places to Pass')
+    await vi.waitFor(() => expect(map.props.onPick).toBeTypeOf('function'))
+    const pick = map.props.onPick as (lon: number, lat: number) => void
+    const move = map.props.onMovePin as (i: number, lon: number, lat: number) => void
+    pick(-0.95, 51.001)
+    await screen.findByText('Pub Lane')
+    pick(-0.95, 51.05)
+    expect((await screen.findByTestId('pin-error')).textContent).toContain('No road there')
+
+    // By name: on the map or not.
+    const find = async (name: string) => {
+      await fireEvent.input(screen.getByTestId('pin-query'), { target: { value: name } })
+      await fireEvent.click(screen.getByText('Search'))
+      await fireEvent.click(await screen.findByText(name))
+    }
+    await find('Paris')
+    await screen.findByText(/^Paris is not on your map. It is \d+ km from home/)
+    await find('Hill')
+    await screen.findByText('Unnamed Road')
+    await fireEvent.click(screen.getByLabelText('Move Unnamed Road Earlier'))
+    move(1, -0.92, 51.001)
+    move(1, -0.92, 51.05)
+    await screen.findByText(/left where it was/)
+    expect(labels(screen.container).filter((l) => lowerCased(l).length)).toEqual([])
+    await fireEvent.click(screen.getByText('Done'))
+
+    // The distance typed is still there, and the route is told of them.
+    expect((screen.getByTestId('route-km') as HTMLInputElement).value).toBe('30')
+    await fireEvent.click(screen.getByText('Generate Route'))
+    await screen.findByText('Route Preview')
+    expect(vias.at(-1)?.map((p) => p.map((v) => +v.toFixed(4)))).toEqual([
+      [-0.95, 51.1],
+      [-0.92, 51],
+    ])
+    await fireEvent.click(screen.getByText('Cancel'))
+    await fireEvent.click(screen.getByText('Places to Pass: 2'))
+    await fireEvent.click(await screen.findByText('Clear All'))
+    await fireEvent.click(screen.getByText('Done'))
+    await screen.findByText('Places to Pass')
+    wishes.length = 0
   })
 
   it('are generated to order, looked through, and saved or ridden', async () => {

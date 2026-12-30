@@ -22,6 +22,8 @@
   import Ride from './lib/Ride.svelte'
   import RouteOffMap from './lib/RouteOffMap.svelte'
   import RoutePreview from './lib/RoutePreview.svelte'
+  import Pins from './lib/Pins.svelte'
+  import type { Pin } from './lib/pins'
   import Rides from './lib/Rides.svelte'
   import Routes from './lib/Routes.svelte'
   import Summary from './lib/Summary.svelte'
@@ -64,6 +66,15 @@
   /** Routes just made up, and the one being looked at. */
   let made = $state.raw<MadeRoute[]>([])
   let look = $state(0)
+  /** Places a made-up route must pass, until Trundle is closed. */
+  let pins = $state.raw<Pin[]>([])
+  let showPins = $state(false)
+  /** Said when the places alone take it well past the distance asked for. */
+  const longer = $derived(
+    pins.length && made[look]?.preview.distance_m > wish.metres * 1.15
+      ? `Your places make this longer than the ${wish.metres / 1000} km you asked for.`
+      : null,
+  )
   let frame = $state.raw<Frame | null>(null)
   let info = $state<TrainerInfo | null>(null)
   let map = $state.raw<RideMap | null>(null)
@@ -88,6 +99,8 @@
   const unfinished = $derived(app?.unfinished[0] ?? null)
 
   async function load() {
+    // Home may have moved to another map.
+    pins = []
     try {
       app = await appInfo()
       feel = app.feel_pct
@@ -178,7 +191,10 @@
     try {
       wish = { ...wish, seed: wish.seed + 1 }
       keep('wish', JSON.stringify(wish))
-      made = await makeRoutes(wish)
+      made = await makeRoutes(
+        wish,
+        pins.map((p) => p.at),
+      )
       look = 0
     } catch (e) {
       err = String(e)
@@ -317,6 +333,7 @@
     <RoutePreview
       name={made[look].name}
       route={made[look].preview}
+      note={longer}
       {busy}
       onRide={() => keepMade(true)}
       onSave={() => keepMade(false)}
@@ -326,6 +343,8 @@
         err = null
       }}
     />
+  {:else if showPins}
+    <Pins bind:pins home={app?.setup?.home ?? null} onDone={() => (showPins = false)} />
   {:else if showRoutes}
     <Routes
       home={app?.setup?.home ?? null}
@@ -384,7 +403,16 @@
         {/if}
       </button>
       {#if app?.setup && app.has_area}
-        <Generate bind:wish {busy} onGenerate={generate} />
+        <Generate
+          bind:wish
+          {busy}
+          places={pins.length}
+          onPlaces={() => {
+            err = null
+            showPins = true
+          }}
+          onGenerate={generate}
+        />
       {/if}
       <button
         class="ghost"

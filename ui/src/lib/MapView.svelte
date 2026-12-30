@@ -18,6 +18,7 @@
   import { createTrail, TRAIL } from './trail'
   import { jersey, place, riderFromAbove, riderFromBehind, sizeFromSaddle } from './company'
   import type { Companion } from './types'
+  import type { Town } from './places'
   import { Map as MLMap, Marker, setWorkerUrl, type GeoJSONSource } from 'maplibre-gl'
   import 'maplibre-gl/dist/maplibre-gl.css'
   // MapLibre 6 parses GeoJSON in a worker it cannot locate once bundled;
@@ -57,6 +58,11 @@
     skipped?: [number, number][]
     /** The other riders. */
     company?: Companion[]
+    /** Places picked, numbered in this order, `[lon, lat]`. */
+    pins?: [number, number][]
+    /** Named on the map, biggest first. */
+    towns?: Town[]
+    onMovePin?: (index: number, lon: number, lat: number) => void
     onPick?: (lon: number, lat: number) => void
     /** Whether something it was given is still not all on show. */
     onBusy?: (busy: boolean) => void
@@ -76,6 +82,9 @@
     remaining = 0,
     skipped = [],
     company = [],
+    pins = [],
+    towns = [],
+    onMovePin,
     onPick,
     onBusy,
   }: Props = $props()
@@ -627,6 +636,47 @@
     endMarker.setLngLat(end).addTo(map)
   })
 
+  // Places picked, to drag about. A click on one is not a click on the road.
+  $effect(() => {
+    if (!map) return
+    const m = map
+    const markers = pins.map((at, i) => {
+      const el = element('pin', String(i + 1))
+      el.addEventListener('click', (e) => e.stopPropagation())
+      const marker = new Marker({ element: el, draggable: true }).setLngLat(at).addTo(m)
+      marker.on('dragend', () => {
+        const { lng, lat } = marker.getLngLat()
+        onMovePin?.(i, lng, lat)
+      })
+      return marker
+    })
+    return () => markers.forEach((marker) => marker.remove())
+  })
+
+  /** More names than this run into each other. */
+  const MOST_TOWNS = 14
+  $effect(() => {
+    if (!map || !geojson || !towns.length) return
+    const m = map
+    let [w, s, e, n] = [180, 90, -180, -90]
+    for (const f of (geojson as { features: SourceFeature[] }).features) {
+      const [lon, lat] = (f.geometry.coordinates as [number, number][])[0]
+      w = Math.min(w, lon)
+      e = Math.max(e, lon)
+      s = Math.min(s, lat)
+      n = Math.max(n, lat)
+    }
+    const markers = towns
+      .filter(([, lon, lat]) => lon > w && lon < e && lat > s && lat < n)
+      .slice(0, MOST_TOWNS)
+      .map(([name, lon, lat]) => {
+        const el = element('town', '')
+        el.textContent = name
+        return new Marker({ element: el }).setLngLat([lon, lat]).addTo(m)
+      })
+    return () => markers.forEach((marker) => marker.remove())
+  })
+
   // While following, the camera is the rider: no dragging the map around,
   // the wheel only changes the zoom, and the height is ours to set.
   $effect(() => {
@@ -744,6 +794,28 @@
   /* You, on top of anyone beside you. */
   :global(.rider) {
     z-index: 1;
+  }
+  :global(.pin) {
+    z-index: 2;
+    width: 1.7rem;
+    height: 1.7rem;
+    box-sizing: border-box;
+    border: 2px solid var(--ink);
+    border-radius: 50%;
+    background: var(--sign-yellow);
+    color: var(--ink);
+    font: 700 1rem/1.45rem var(--font);
+    text-align: center;
+    cursor: grab;
+  }
+  :global(.town) {
+    pointer-events: none;
+    color: var(--ink);
+    font: 600 0.85rem/1 var(--font);
+    text-shadow:
+      0 0 3px #fff,
+      0 0 3px #fff,
+      0 0 3px #fff;
   }
   :global(.map-end) {
     background: #b3261e;

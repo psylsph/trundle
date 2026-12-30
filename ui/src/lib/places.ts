@@ -26,6 +26,10 @@ function offset(a: Point, b: Point): Point {
   return [(b[0] - a[0]) * k * KM_PER_DEGREE, (b[1] - a[1]) * KM_PER_DEGREE]
 }
 
+export function kmApart(a: Point, b: Point): number {
+  return Math.hypot(...offset(a, b))
+}
+
 /** A route this near home starts there, km. */
 const AT_HOME_KM = 0.5
 /** Towns further than this are not near, km. */

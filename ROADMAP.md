@@ -46,10 +46,8 @@ These need the rider and the trainer, not code. Until they pass, the app is
 
 Each feature agreed with the rider before it is built.
 
-1. **Waypoints** — pin points on the map (a summit, a café, a view) that a
-   generated or loaded route must pass through; routing runs start → waypoint
-   → … → end. The natural extension of Generate route; the same "via" points
-   work on GPX routes.
+1. **Waypoints on GPX routes** — generated routes have them (Places to Pass);
+   a loaded route could be led through picked places the same way.
 2. **Quiet roads and surfaces** — routing and generation that prefer quiet
    lanes and known surfaces from the OSM `highway`/`surface` tags the graph
    already carries; a "quiet roads" switch that accepts a longer route to keep
@@ -88,6 +86,9 @@ routes directly (partners only, and its terms allow only its own export).
 
 ## Recently done (29–30 December)
 
+- **Places to Pass**: up to ten places picked on the map, or found by name,
+  that a generated route goes through in order, the distance made up between
+  them (PLAN.md §7); not yet ridden
 - Houses of many kinds in the detailed scenery: brick of four colours, flint,
   render, timber, tiles and boards, five roofs with thatch among them, doors,
   porches and chimneys. Stronger daylight: shadows as far as 300 m or more,

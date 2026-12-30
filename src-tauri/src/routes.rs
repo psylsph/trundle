@@ -10,7 +10,7 @@ use serde::Serialize;
 use ride_core::area::AreaPack;
 use ride_core::generate::{self, Shape, Terrain, Wish};
 use ride_core::gpx::{self, Matched};
-use ride_core::graph::Dir;
+use ride_core::graph::{Dir, SegmentId};
 use ride_core::home::way_to_start;
 use ride_data::coords::{bng_to_wgs84, wgs84_to_bng};
 use ride_data::graphbuild::ElevationSource;
@@ -473,12 +473,32 @@ pub fn preview(area: &AreaPack, m: &Matched) -> RoutePreview {
     }
 }
 
-/// Routes from home that suit `wish`, best first.
-pub fn make(area: &AreaPack, wish: Wish) -> Vec<MadeRoute> {
-    let Some(home) = &area.home else {
-        return Vec::new();
+/// Most places a made-up route can be asked to pass; `pins.ts` has the same.
+const MOST_PINS: usize = 10;
+/// The screen puts them on a road, so further off than this is another map.
+const PIN_OFF_M: f64 = 100.0;
+
+/// The roads that places picked on the map are on, `[lon, lat]`.
+fn pinned(area: &AreaPack, via: &[[f64; 2]]) -> Result<Vec<(SegmentId, f64)>, String> {
+    if via.len() > MOST_PINS {
+        return Err(format!("a route can have up to {MOST_PINS} places"));
+    }
+    let on_road = |&[lon, lat]: &[f64; 2]| {
+        let (e, n) = wgs84_to_bng(lat, lon).ok()?;
+        let (id, at_m, off) = area.graph.nearest([e, n])?;
+        (off <= PIN_OFF_M).then_some((id, at_m))
     };
-    generate::generate(area, home.segment, home.at_m, wish)
+    via.iter()
+        .enumerate()
+        .map(|(i, pin)| on_road(pin).ok_or(format!("place {} is not on your map", i + 1)))
+        .collect()
+}
+
+/// Routes from home through `via` that suit `wish`, best first.
+pub fn make(area: &AreaPack, wish: Wish, via: &[[f64; 2]]) -> Result<Vec<MadeRoute>, String> {
+    let home = area.home.as_ref().ok_or("set your home first")?;
+    let via = pinned(area, via)?;
+    let made = generate::generate(area, home.segment, home.at_m, wish, &via)
         .into_iter()
         .map(|route| {
             let preview = preview(area, &route.way);
@@ -501,7 +521,8 @@ pub fn make(area: &AreaPack, wish: Wish) -> Vec<MadeRoute> {
                 preview,
             }
         })
-        .collect()
+        .collect();
+    Ok(made)
 }
 
 fn towards(bearing_deg: f64) -> &'static str {
@@ -685,8 +706,14 @@ mod tests {
             segment: 0,
             at_m: 20.0,
         });
-        let made: Vec<_> = (4..12)
-            .flat_map(|h| {
+        let on = |id| {
+            let place = area.graph.segment(id).unwrap().point_at(30.0).0;
+            lonlat(place).unwrap()
+        };
+        let pins = [on(area.graph.segment_count() as u32 / 2)];
+        let cases = (4..12).flat_map(|h| [(h, &[][..]), (h, &pins[..])]);
+        let made: Vec<_> = cases
+            .flat_map(|(h, via)| {
                 let wish = Wish {
                     metres: f64::from(h) * 250.0,
                     terrain: Terrain::Rolling,
@@ -694,7 +721,7 @@ mod tests {
                     off_road: false,
                     seed: 1,
                 };
-                make(&area, wish)
+                make(&area, wish, via).unwrap()
             })
             .collect();
         let mut found = 0;
@@ -706,6 +733,16 @@ mod tests {
             assert!(again.matched_pct > 99.0);
         }
         assert!(found > 0);
+        let wish = Wish {
+            metres: 1000.0,
+            terrain: Terrain::Rolling,
+            shape: Shape::Loop,
+            off_road: false,
+            seed: 1,
+        };
+        let problem = make(&area, wish, &[pins[0], [-3.0, 54.0]]).unwrap_err();
+        assert_eq!(problem, "place 2 is not on your map");
+        assert!(make(&area, wish, &[pins[0]; MOST_PINS + 1]).is_err());
         assert_eq!(towards(350.0), "North");
         assert_eq!(towards(230.0), "South West");
     }

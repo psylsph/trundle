@@ -145,8 +145,17 @@ export async function fetchRouteMap(
 }
 
 /** Make up routes from home, best first. */
-export async function makeRoutes(wish: RouteWish): Promise<MadeRoute[]> {
-  return invoke('make_routes', { wish })
+export async function makeRoutes(
+  wish: RouteWish,
+  /** Places to pass through in this order, `[lon, lat]`. */
+  via: [number, number][],
+): Promise<MadeRoute[]> {
+  return invoke('make_routes', { wish, via })
+}
+
+/** The roads of home's map, as GeoJSON, with no ride under way. */
+export async function homeMap(): Promise<unknown> {
+  return invoke('home_map')
 }
 
 /** Get the ride's map ready for the first-person scenery. */

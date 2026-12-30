@@ -24,6 +24,8 @@ rides and map data stay on your machine.
   gives you: 100 % is the real gradient, the default is a gentler 50 %.
 - **Free rides** — choose a direction at every junction, U-turn at the edge of
   the map, and *take me home* routes you back.
+- **Made-up routes** — pick a distance, how hilly and loop or one way, and any
+  places it should pass.
 - **GPX** — load a route and follow it, or leave it at any time.
 - **Ride recording** — every ride is logged at 1 Hz, survives a crash, and
   exports as FIT (Strava accepts it).

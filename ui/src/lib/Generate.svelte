@@ -5,12 +5,21 @@
   interface Props {
     wish: RouteWish
     busy: boolean
+    /** How many places it has to pass. */
+    places: number
+    onPlaces: () => void
     onGenerate: () => void
   }
 
-  let { wish = $bindable(), busy, onGenerate }: Props = $props()
+  let { wish = $bindable(), busy, places, onPlaces, onGenerate }: Props = $props()
 
   let km = $state(wish.metres / 1000)
+
+  /** The form is taken down meanwhile, so what was typed is kept first. */
+  function choosePlaces() {
+    if (km >= 1 && km <= 300) wish = { ...wish, metres: km * 1000 }
+    onPlaces()
+  }
 </script>
 
 <form
@@ -47,6 +56,9 @@
     <input type="checkbox" bind:checked={wish.offRoad} disabled={busy} data-testid="off-road" />
     Off-Road
   </label>
+  <button type="button" class="ghost" disabled={busy} onclick={choosePlaces} data-testid="places">
+    {places ? `Places to Pass: ${places}` : 'Places to Pass'}
+  </button>
   <button class="ghost" disabled={busy}>Generate Route</button>
 </form>
 

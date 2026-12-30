@@ -1340,10 +1340,23 @@ fn add_route(
     Ok(route)
 }
 
-/// Make up routes from home. Nothing is saved until one is chosen.
+/// The roads of home's map, for picking places on with no ride under way.
+#[tauri::command]
+async fn home_map(state: State<'_, AppState>) -> Result<serde_json::Value, String> {
+    let dir = state.area_dir();
+    tauri::async_runtime::spawn_blocking(move || {
+        let (area, _) = loader::load(&dir).map_err(|_| "set your home first")?;
+        Ok(geojson_of(&area))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Make up routes from home through `via`, `[lon, lat]` each. Nothing is saved until one is chosen.
 #[tauri::command]
 async fn make_routes(
     wish: Wish,
+    via: Vec<[f64; 2]>,
     state: State<'_, AppState>,
 ) -> Result<Vec<routes::MadeRoute>, String> {
     let km = wish.metres / 1000.0;
@@ -1357,16 +1370,21 @@ async fn make_routes(
         .map_err(|e| e.to_string())?
         .ok_or("set your home first")?
         .home;
+    let through = if via.is_empty() {
+        ""
+    } else {
+        " through your places"
+    };
     let made = tauri::async_runtime::spawn_blocking(move || {
         let (mut area, _) = loader::load(&dir).map_err(|_| "set your home first")?;
         loader::place_home(&mut area, h.lat, h.lon, h.bearing_deg).map_err(|e| e.to_string())?;
-        Ok::<_, String>(routes::make(&area, wish))
+        routes::make(&area, wish, &via)
     })
     .await
     .map_err(|e| e.to_string())??;
     if made.is_empty() {
         return Err(format!(
-            "No route of about {km} km was found on your map. Try another distance."
+            "No route of about {km} km{through} was found on your map. Try another distance."
         ));
     }
     Ok(made)
@@ -2507,6 +2525,7 @@ pub fn run() {
             ride_detail,
             add_route,
             make_routes,
+            home_map,
             list_routes,
             rename_route,
             open_komoot,

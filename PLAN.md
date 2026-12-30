@@ -337,7 +337,10 @@ gravel 0.009, ground 0.010. This changes speed, for friends too, not what the
 trainer is sent. Unpaved ways are dashed earth lines on the flat map and plain
 earth when tilted, where dashes crawl. At a junction the way straight on never
 leaves tarmac by default if there is a paved way out. Generated routes keep to
-tarmac, or seek tracks with **Off-Road** ticked. Raise `loader::REVISION` when
+tarmac, or seek tracks with **Off-Road** ticked. They pass the places the rider
+picked, in order; a one way route then ends at the last. The places win over the
+distance: if they alone are longer, that is the route. They are forgotten when
+Trundle closes. Raise `loader::REVISION` when
 the same downloads would build a different map: saved ones are then built again
 from the cache at the next start.
 

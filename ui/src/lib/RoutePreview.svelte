@@ -7,6 +7,8 @@
   interface Props {
     name: string
     route: RoutePreview
+    /** Something to know about it. */
+    note?: string | null
     busy: boolean
     /** From home, or from where the route starts. */
     onRide: (fromHome: boolean) => void
@@ -16,7 +18,7 @@
     onAnother?: () => void
   }
 
-  let { name, route, busy, onRide, onCancel, onSave, onAnother }: Props = $props()
+  let { name, route, note = null, busy, onRide, onCancel, onSave, onAnother }: Props = $props()
 </script>
 
 <section class="preview">
@@ -25,6 +27,7 @@
   <p class="figures">
     {formatDistance(route.distance_m)}, {Math.round(route.climbing_m)} m of climbing
   </p>
+  {#if note}<p class="muted" data-testid="route-note">{note}</p>{/if}
   {#if route.matched_pct < 98}
     <p class="warning" data-testid="unmatched">
       Only {Math.floor(route.matched_pct)}% of the file is on your map. Check the outline before you
