@@ -2,6 +2,7 @@
 
 ![CI](https://github.com/psylsph/trundle/actions/workflows/ci.yml/badge.svg)
 [![Release](https://img.shields.io/github/v/release/psylsph/trundle?sort=semver)](https://github.com/psylsph/trundle/releases/latest)
+[![Buy Me a Coffee](https://cdn.buymeacoffee.com/buttons/v2/default-blue.png)](https://www.buymeacoffee.com/psylsph)
 
 **[psylsph.github.io/trundle](https://psylsph.github.io/trundle)** — screenshots and downloads.
 
@@ -81,3 +82,10 @@ cargo tauri build             # or: ./scripts/install-desktop.sh on Linux, scrip
 - [PLAN.md](PLAN.md) — product shape, physics spec, road-graph rules.
 - [ROADMAP.md](ROADMAP.md) — priority order, live status, validation record.
 - [AGENTS.md](AGENTS.md) — contributor orientation.
+
+## Licence
+
+Copyright (C) 2026 psylsph. Trundle is free software under the
+[GNU General Public License, version 3](LICENSE): use, change and share it, and
+pass on the source, under the same licence, with any version you distribute. It
+comes with no warranty. Map data, fonts and pictures keep their own licences.

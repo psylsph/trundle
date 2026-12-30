@@ -95,6 +95,8 @@ code { background: #101c22; padding: 2px 8px; border-radius: 6px; font-size: 0.9
 #download .fine { margin: 18px 0 22px; max-width: 72ch; }
 
 /* Footer */
+.coffee-btn { display: block; margin-top: 12px; }
+
 footer { border-top: 1px solid var(--edge); margin-top: 48px; }
 .foot { padding-top: 28px; padding-bottom: 36px; }
 .foot a { color: var(--gold); }
