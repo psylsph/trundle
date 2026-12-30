@@ -5,13 +5,15 @@ import type { Done, Job } from './build.worker'
 import BuildWorker from './build.worker?worker'
 import { CLEARING, geometry, picture, SAMPLES, wind } from './draw'
 import { farTrees, treeMaterial, treeShade } from './far-trees'
-import { LIGHTS, type Hour } from './hour'
+import { lightOn, type Hour } from './hour'
+import { createAnimals } from './animals'
 import { createLeaves } from './leaves'
 import { WINDOWS } from './facades'
 import { createMaterials, ground, NEAR } from './materials'
 import { distanceTo, squaresNear } from './near'
 import { createPlants } from './plants'
 import { createRiders, type Seen } from './riders'
+import { lookOf, shadeOf, type Look } from './season'
 import { isWide } from './shade'
 import { createSky } from './sky'
 import { CELL, HEDGE, TREE, TUFT, type Built, type Cell } from './square'
@@ -81,7 +83,7 @@ class Builder {
   private worker = new BuildWorker()
   private waiting = new Map<number, (d: Done) => void>()
   private count = 0
-  constructor() {
+  constructor(private day: number) {
     this.worker.onmessage = ({ data }: MessageEvent<Done>) => {
       this.waiting.get(data.id)?.(data)
       this.waiting.delete(data.id)
@@ -92,7 +94,7 @@ class Builder {
     }
   }
   run(kind: Job['kind'], x: number, y: number, bytes: ArrayBuffer): Promise<Done> {
-    const job: Job = { id: ++this.count, kind, x, y, bytes }
+    const job: Job = { id: ++this.count, kind, x, y, day: this.day, bytes }
     return new Promise((done) => {
       this.waiting.set(job.id, done)
       this.worker.postMessage(job, [bytes])
@@ -129,14 +131,16 @@ export class World {
   private camera = new THREE.PerspectiveCamera(62, 1, 0.25, 14_000)
   private sky: ReturnType<typeof createSky>
   private plants: ReturnType<typeof createPlants>
-  private materials = createMaterials()
+  private look: Look
+  private materials: ReturnType<typeof createMaterials>
+  private animals = createAnimals()
   private behind: THREE.Material
   private beyond: THREE.Material
   private treeShade: THREE.ShaderMaterial
-  private leaves = createLeaves()
+  private leaves: ReturnType<typeof createLeaves>
   private riders = createRiders(this.scene)
-  private squares = new Builder()
-  private hillsBuilder = new Builder()
+  private squares: Builder
+  private hillsBuilder: Builder
   private plots = new Map<string, Plot>()
   /** Asked for and not here yet, by place. */
   private asked = new Set<string>()
@@ -162,7 +166,14 @@ export class World {
     private onProblem: (problem: string) => void,
     private level: Level,
     hour: Hour,
+    /** Of the year, for the season (`season.ts`). */
+    day: number,
   ) {
+    this.look = lookOf(day)
+    this.materials = createMaterials(this.look)
+    this.leaves = createLeaves(this.look)
+    this.squares = new Builder(day)
+    this.hillsBuilder = new Builder(day)
     this.renderer = new THREE.WebGLRenderer({
       antialias: level !== 'low',
       powerPreference: 'high-performance',
@@ -173,9 +184,9 @@ export class World {
     host.append(this.renderer.domElement)
     this.sky = createSky(this.scene, this.renderer)
     this.scene.add(this.leaves.mesh, this.torch, this.torch.target)
-    this.plants = createPlants(this.renderer)
-    this.behind = treeMaterial(this.plants, false)
-    this.beyond = treeMaterial(this.plants, true)
+    this.plants = createPlants(this.renderer, this.look)
+    this.behind = treeMaterial(this.plants, this.look, false)
+    this.beyond = treeMaterial(this.plants, this.look, true)
     this.treeShade = treeShade(this.plants)
     this.setHour(hour)
     this.setLevel(level)
@@ -201,8 +212,8 @@ export class World {
 
   /** Change the time of day. */
   setHour(hour: Hour) {
-    const { lamps, exposure } = LIGHTS[hour]
-    const sky = this.sky.setHour(hour)
+    const { lamps, exposure } = lightOn(hour, this.look.winter)
+    const sky = this.sky.setHour(hour, this.look.winter)
     for (const [name, m] of Object.entries(this.materials.parts))
       if (name === 'walls' && m instanceof THREE.MeshStandardMaterial) m.envMap = sky
     WINDOWS.lit.value = lamps
@@ -302,6 +313,7 @@ export class World {
     this.paint.dispose()
     this.sky.dispose()
     this.leaves.dispose()
+    this.animals.dispose()
     this.riders.dispose()
     this.post?.dispose()
     this.squares.stop()
@@ -435,6 +447,7 @@ export class World {
     }
     const behind = farTrees(trees, [ox, oy], this.plants, this.behind, this.treeShade)
     if (behind) group.add(behind)
+    for (const m of this.animals.stand(built.animals)) group.add(m)
     this.scene.add(group)
     this.sky.changed()
     this.plots.set(key, { x, y, group, cells: built.cells.map((c) => ({ ...c, planted: null })) })
@@ -447,6 +460,11 @@ export class World {
     this.scene.remove(plot.group)
     for (const o of plot.group.children) {
       if (!(o instanceof THREE.Mesh)) continue
+      // Animals share their shapes.
+      if (o instanceof THREE.InstancedMesh) {
+        o.dispose()
+        continue
+      }
       o.geometry.dispose()
       // Only the ground has a picture of its own.
       if (o.material instanceof THREE.MeshLambertMaterial && o === plot.group.children[0]) {
@@ -550,8 +568,8 @@ export class World {
       const list = trees.filter((t) => t[5] === i)
       many(kind.wood, plants.wood, list, q.tree, 1, even)
       many(kind.leaf, plants.leafy[kind.map], list, q.tree, SHADE_LEAVES, even, (t) => {
-        const v = 0.84 + 0.32 * hash(t[0] + ox, t[1] + oy, 32)
-        return [v, v, v * 0.96]
+        const [r, g, b] = shadeOf(0.84 + 0.32 * hash(t[0] + ox, t[1] + oy, 32), this.look.differ)
+        return [r, g, b * 0.96]
       })
     })
     const { hedge, grass, parsley, flowers, clipped, shrub } = plants
@@ -575,9 +593,14 @@ export class World {
     const some = (all: Float32Array) =>
       split(all, TUFT).filter((t) => hash((t[0] + ox) * 7, (t[1] + oy) * 7, 37) < q.tufts)
     const wide = q.tufts ** -0.25
-    const tuft = (t: Float32Array): [number, number, number] => [t[3] * wide, t[3], t[3] * wide]
+    // Only what grows wild is let grow: `t[3]` is less in towns.
+    const { verge, parsley: umbels } = this.look
+    const tuft = (t: Float32Array): [number, number, number] => [t[3] * wide, t[3] * verge, t[3] * wide]
+    // Nothing but leaves of it in winter, no taller than the grass.
+    const stalk = (t: Float32Array): [number, number, number] =>
+      [t[3] * wide, t[3] * (umbels === 'none' ? verge * 0.5 : Math.max(verge, 0.7)), t[3] * wide]
     many(grass.geometry, grass.material, some(cell.grass), q.grass, 0, tuft, blade)
-    many(parsley.geometry, parsley.material, some(cell.parsley), q.grass, 0, tuft, blade)
+    many(parsley.geometry, parsley.material, some(cell.parsley), q.grass, 0, stalk, blade)
     // Their solid middles cast the shadows.
     const leafy = (o: Float32Array): [number, number, number] => {
       const v = 0.85 + 0.3 * hash(o[0] + ox, o[1] + oy, 36)

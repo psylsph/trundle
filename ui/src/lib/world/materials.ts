@@ -4,6 +4,7 @@ import { canvas, middle, picture } from './draw'
 import { facades } from './facades'
 import { paving, slabs } from './paving'
 import { tarmac } from './road'
+import { sward, type Look } from './season'
 import { clamp, hash, lerp, noise, rng } from './util'
 
 /**
@@ -129,19 +130,24 @@ function roadPicture(
   return t
 }
 
-function vergePicture(): THREE.Texture {
+function vergePicture(look: Look): THREE.Texture {
+  const css = (h: number, s: number, l: number) => {
+    const [a, b, c] = sward(look, [h, s, l])
+    return `hsl(${a} ${b}% ${c}%)`
+  }
   const [c, v] = canvas(256)
   const r = rng(9)
   v.scale(2, 2)
   const s = v.createLinearGradient(0, 0, 128, 0)
-  s.addColorStop(0, 'hsl(74 31% 31%)')
-  s.addColorStop(0.72, 'hsl(72 29% 30%)')
+  s.addColorStop(0, css(74, 31, 31))
+  s.addColorStop(0.72, css(72, 29, 30))
   s.addColorStop(0.92, 'hsl(48 20% 34%)')
   s.addColorStop(1, 'hsl(42 16% 36%)')
   v.fillStyle = s
   v.fillRect(0, 0, 128, 128)
   for (let i = 0; i < 9000; i++) {
-    v.fillStyle = `hsl(${62 + r() * 26} 31% ${17 + r() * 30}% / .42)`
+    v.globalAlpha = 0.42
+    v.fillStyle = css(62 + r() * 26, 31, 17 + r() * 30)
     v.fillRect(r() * 118, r() * 128, 0.5 + r() * 1.2, 0.8 + r() * 2.6)
   }
   const t = picture(c)
@@ -215,7 +221,7 @@ export function ground(map: THREE.Texture, [detail, blades]: THREE.Texture[], fa
 }
 
 /** One for each name `square.ts` gives a mesh. */
-export function createMaterials() {
+export function createMaterials(look: Look) {
   const both = { side: THREE.DoubleSide }
   const cloth = (map: THREE.Texture, more = {}) =>
     new THREE.MeshLambertMaterial({ map, ...both, ...more })
@@ -237,8 +243,8 @@ export function createMaterials() {
       polygonOffsetFactor: -1,
       polygonOffsetUnits: -1,
     }),
-    verge: cloth(vergePicture(), { vertexColors: true }),
-    hedge: middle(new THREE.MeshLambertMaterial({ vertexColors: true, ...both })),
+    verge: cloth(vergePicture(look), { vertexColors: true }),
+    hedge: middle(new THREE.MeshLambertMaterial({ vertexColors: true, ...both }), look.leaves.thorn.amount < 0.4),
     clipped: middle(new THREE.MeshLambertMaterial({ map: leafPicture(), vertexColors: true, ...both })),
     trim: new THREE.MeshLambertMaterial({ vertexColors: true, ...both }),
     // Their light is set by the hour.

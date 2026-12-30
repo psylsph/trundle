@@ -3,7 +3,7 @@ import { buildHills, type BuiltHills } from './hills'
 import { buildSquare, parse, type Built } from './square'
 import type { Mesh } from './util'
 
-export type Job = { id: number; kind: 'square' | 'hills'; x: number; y: number; bytes: ArrayBuffer }
+export type Job = { id: number; kind: 'square' | 'hills'; x: number; y: number; day: number; bytes: ArrayBuffer }
 export type Done = { id: number } & (
   | { square: Built }
   | { hills: BuiltHills }
@@ -12,15 +12,15 @@ export type Done = { id: number } & (
 
 const buffers = (m: Mesh) => Object.values(m).map((a: Mesh[keyof Mesh]) => a.buffer as ArrayBuffer)
 
-function work({ id, kind, x, y, bytes }: Job): [Done, Transferable[]] {
+function work({ id, kind, x, y, day, bytes }: Job): [Done, Transferable[]] {
   if (kind === 'hills') {
-    const hills = buildHills(new Float32Array(bytes), x, y)
+    const hills = buildHills(new Float32Array(bytes), x, y, day)
     return [
       { id, hills },
       [...buffers(hills.ground), hills.picture.buffer, hills.trees.buffer as ArrayBuffer],
     ]
   }
-  const square = buildSquare(parse(bytes), x, y)
+  const square = buildSquare(parse(bytes), x, y, day)
   const plants = square.cells.flatMap((c) => [c.trees, c.hedge, c.grass, c.parsley, c.flowers, c.clipped, c.shrubs])
   return [
     { id, square },
@@ -29,6 +29,7 @@ function work({ id, kind, x, y, bytes }: Job): [Done, Transferable[]] {
       ...buffers(square.ground),
       ...Object.values(square.parts).flatMap(buffers),
       ...plants.map((a) => a.buffer as ArrayBuffer),
+      square.animals.buffer as ArrayBuffer,
     ],
   ]
 }

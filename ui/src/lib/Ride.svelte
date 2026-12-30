@@ -13,6 +13,7 @@
     teleportAt,
   } from './bridge'
   import Company from './Company.svelte'
+  import StretchCard from './StretchCard.svelte'
   import DebugPanel from './DebugPanel.svelte'
   import { display } from './display.svelte'
   import DisplaySettings from './DisplaySettings.svelte'
@@ -427,7 +428,7 @@
   {#if inWorld}
     {#if World}
       <!-- Smoothed edges can only be had from the start, so High starts again. -->
-      {#key display.detail === 'high'}
+      {#key `${display.detail === 'high'} ${display.season}`}
       <World
         {frame}
         {geojson}
@@ -462,7 +463,14 @@
   {/if}
   {#if doing}<p class="doing" role="status" data-testid="doing"><i></i>{doing}</p>{/if}
   <Fps lower={!inWorld} />
-  {#if frame?.company.length}<Company company={frame.company} shelter={frame.snap.shelter} />{/if}
+  {#if frame?.company.length}
+    <!-- The card tells of the rider's own best. -->
+    <Company
+      company={frame.stretch?.phase === 'on' ? frame.company.filter((c) => c.name !== 'Your Best') : frame.company}
+      shelter={frame.snap.shelter}
+    />
+  {/if}
+  {#if frame?.stretch}<StretchCard view={frame.stretch} />{/if}
   {#if displayOpen}
     <!-- Focus left in a menu would swallow the ride keys. -->
     <div

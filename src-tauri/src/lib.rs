@@ -25,6 +25,7 @@ use ride_core::engine::{DebugInfo, Engine, RideAction, RideConfig, SkipTo, Snaps
 use ride_core::generate::Wish;
 use ride_core::gpx::{Matched, Route};
 use ride_core::graph::Dir;
+use ride_core::stretch::{self, Known, Races};
 use ride_core::surface::Surface;
 use ride_data::cache::{AreaCache, CachedSource};
 use ride_data::coords::{bng_to_wgs84, wgs84_to_bng};
@@ -74,6 +75,8 @@ const AHEAD_STEP_M: f64 = 20.0;
 /// Enough road to round a corner by, and how closely it is followed.
 const ROAD_M: f64 = 24.0;
 const ROAD_STEP_M: f64 = 2.0;
+/// How closely the road ahead is searched for a climb or a sprint.
+const NOTICE_STEP_M: f64 = 10.0;
 /// Other riders further ahead than this are not drawn. Friends stay nearer.
 const SIGHT_M: f64 = 160.0;
 /// A dead end this close to unmapped ground is the end of the map.
@@ -122,6 +125,8 @@ pub struct Frame {
     pub home_version: u32,
     /// Riding friends, and the ghost of an earlier ride.
     pub company: Vec<CompanionView>,
+    /// The climb or sprint being raced, about to be, or just done.
+    pub stretch: Option<stretch::View>,
     pub debug: DebugInfo,
     pub tel: ride_trainer::sim::Telemetry,
     /// What the rider should do about the trainer, if anything.
@@ -358,6 +363,7 @@ struct Session {
     /// What is being followed, and how it lies on the roads.
     route: Option<(Line, routes::RoutePreview)>,
     ghost: Option<Ghost>,
+    races: Races,
     friends: Friends,
     /// `None` on the demo village, which has no edge.
     coverage: Option<Coverage>,
@@ -1022,6 +1028,24 @@ async fn run_loop(state: AppState) {
             if let (Some(ghost), Some(route)) = (&mut s.ghost, &snap.route) {
                 company.extend(ghost.at(s.elapsed_s, route.gone_m, route.done));
             }
+            // A cool-down has no hills in it.
+            let stretch = if snap.cooldown_left_s.is_some() {
+                s.races.stop();
+                None
+            } else {
+                let now = stretch::Point {
+                    t_s: s.elapsed_s,
+                    gone_m: snap.distance,
+                    at: snap.position,
+                    elev_m: debug.elev_smooth_m,
+                };
+                let road = s.engine.road_ahead(stretch::NOTICE_M, NOTICE_STEP_M);
+                s.races.step(now, &road, NOTICE_STEP_M)
+            };
+            // One ghost at a time.
+            if s.ghost.is_none() {
+                company.extend(s.races.rival());
+            }
             let heart = s.heart.latest(dt, tel.power_w);
             if let Heart::Strap(monitor) = &mut s.heart {
                 while let Some(text) = monitor.next_event() {
@@ -1080,6 +1104,7 @@ async fn run_loop(state: AppState) {
                         who,
                     })
                     .collect(),
+                stretch,
                 snap,
                 debug,
                 tel,
@@ -1575,6 +1600,83 @@ fn ride_detail(file: String, state: State<'_, AppState>) -> Result<routes::RideD
     let ride = rides::read_finished(&dir, &file).map_err(|e| e.to_string())?;
     let summary = Summary::of(file, &ride);
     Ok(routes::detail(summary, &ride))
+}
+
+/// The climbs and sprints ridden, and the rides they are from, oldest first.
+/// Pretend rides only ever race each other.
+fn stretches(dir: &Path, simulated: bool, demo: bool) -> (Vec<(String, i64)>, Vec<Known>) {
+    let (mut from, mut lines) = (Vec::new(), Vec::new());
+    for (file, ride) in rides::read_all_finished(dir) {
+        if (ride.header.simulated, ride.header.demo) != (simulated, demo) {
+            continue;
+        }
+        from.push((file, ride.header.started_unix_ms));
+        let point = |s: &Sample| stretch::Point {
+            t_s: s.elapsed_s,
+            gone_m: s.distance_m,
+            at: s.position,
+            elev_m: s.elevation_m,
+        };
+        lines.push(ride.samples.iter().map(point).collect());
+    }
+    (from, stretch::known(&lines))
+}
+
+/// A climb or a sprint, and every time on it.
+#[derive(Serialize)]
+struct StretchInfo {
+    name: String,
+    kind: stretch::Kind,
+    length_m: f64,
+    gain_m: f64,
+    /// Oldest first.
+    efforts: Vec<EffortInfo>,
+}
+
+#[derive(Serialize)]
+struct EffortInfo {
+    /// The ride it was on.
+    file: String,
+    started_unix_ms: i64,
+    time_s: f64,
+}
+
+#[tauri::command]
+async fn list_stretches(
+    simulated: bool,
+    demo: bool,
+    state: State<'_, AppState>,
+) -> Result<Vec<StretchInfo>, String> {
+    let state = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let (from, all) = stretches(&state.rides_dir(), simulated, demo);
+        // Without a map they only lose their names.
+        let area = match demo {
+            true => demo_area().ok(),
+            false => loader::load(&state.area_dir()).ok().map(|m| m.0),
+        };
+        let graph = area.map(|a| a.graph).unwrap_or_default();
+        let names = stretch::names(&all, &graph);
+        std::iter::zip(all, names)
+            .map(|(k, name)| StretchInfo {
+                name,
+                kind: k.stretch.kind,
+                length_m: k.stretch.length_m(),
+                gain_m: k.stretch.gain_m,
+                efforts: k
+                    .efforts
+                    .iter()
+                    .map(|(ride, effort)| EffortInfo {
+                        file: from[*ride].0.clone(),
+                        started_unix_ms: from[*ride].1,
+                        time_s: effort.time_s(),
+                    })
+                    .collect(),
+            })
+            .collect()
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 /// The FIT file for a stretch of a ride.
@@ -2238,6 +2340,8 @@ async fn connect(
         engine.carry_on_from(last.distance_m);
         last.elapsed_s
     });
+    let (_, best) = stretches(&state.rides_dir(), info.simulated, demo);
+    let races = Races::new(best, &area.graph);
     let session = Session {
         engine,
         heart: Heart::start(heart, info.simulated),
@@ -2252,6 +2356,7 @@ async fn connect(
         area,
         route,
         ghost,
+        races,
         friends: Friends::new(&friends, rider),
         coverage,
         map_dir,
@@ -2713,6 +2818,7 @@ pub fn run() {
             save_unfinished,
             list_rides,
             ride_detail,
+            list_stretches,
             add_route,
             make_routes,
             plan_map,

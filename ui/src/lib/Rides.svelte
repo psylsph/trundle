@@ -2,6 +2,7 @@
   // Past rides, newest first, each exportable as a FIT file for Strava.
   import { exportRide, listRides } from './bridge'
   import Exported from './Exported.svelte'
+  import Stretches from './Stretches.svelte'
   import { describeRide, fileLabel, rideDate } from './format'
   import type { Exported as Done, RideSummary } from './types'
 
@@ -9,6 +10,7 @@
 
   let rides = $state<RideSummary[] | null>(null)
   let trim = $state(true)
+  let bests = $state(false)
   /** The file of the ride being exported. */
   let busy = $state<string | null>(null)
   let exported = $state<{ ride: RideSummary; done: Done } | null>(null)
@@ -41,6 +43,15 @@
 
 <section class="rides">
   <h1>Past Rides</h1>
+  <div class="buttons">
+    <button class={bests ? 'ghost' : 'chosen'} onclick={() => (bests = false)}>Rides</button>
+    <button class={bests ? 'chosen' : 'ghost'} onclick={() => (bests = true)}
+      >Climbs and Sprints</button
+    >
+  </div>
+  {#if bests}
+  <Stretches {onOpen} />
+  {:else}
   <label>
     <input type="checkbox" bind:checked={trim} />
     Leave Out the First and Last 200 m, to Keep Your Front Door Private
@@ -72,6 +83,7 @@
       </li>
     {/each}
   </ul>
+  {/if}
   <button class="ghost" onclick={onClose}>Back</button>
 </section>
 

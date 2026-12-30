@@ -1,5 +1,6 @@
 // The country beyond the squares: real hills under made-up fields and woods.
-import { CROPS, TREE } from './square'
+import { canopy, cropColour, cropOn, lookOf, sward, type Crop } from './season'
+import { TREE } from './square'
 import { hash, lerp, Mesher, type Mesh } from './util'
 
 /** Spacing of the heights, and how many each way from the middle (`scene.rs`). */
@@ -43,11 +44,20 @@ function rgb(h: number, s: number, l: number): number[] {
   return [0, 8, 4].map((n) => 255 * (l / 100 - a * Math.max(-1, Math.min(k(n) - 3, 9 - k(n), 1))))
 }
 
-/** `cx`, `cy`: the middle in the world, metres. */
-export function buildHills(heights: Float32Array, cx: number, cy: number): BuiltHills {
+/** `cx`, `cy`: the middle in the world, metres. `day`: of the year. */
+export function buildHills(heights: Float32Array, cx: number, cy: number, day: number): BuiltHills {
+  const look = lookOf(day)
   const picture = new Uint8ClampedArray(PIXELS * PIXELS * 4)
-  const crops = CROPS.map(([h, s, l]) => rgb(h, s, l))
-  const wood = rgb(79, 28, 17)
+  const of = ([h, s, l]: number[]) => rgb(h, s, l)
+  const wood = of(canopy(look))
+  // Worked out once for each crop, not for every dot.
+  const crops = new Map<Crop, number[]>()
+  const cropped = (id: number) => {
+    const crop = cropOn(day, (id * 97) % 1, (id * 31) % 1)
+    const known = crops.get(crop) ?? of(cropColour(look, crop))
+    crops.set(crop, known)
+    return known
+  }
   for (let j = 0; j < PIXELS; j++)
     for (let i = 0; i < PIXELS; i++) {
       const x = cx - REACH + (i / PIXELS) * 2 * REACH
@@ -57,8 +67,8 @@ export function buildHills(heights: Float32Array, cx: number, cy: number): Built
         isWood(id) || edge < 9
           ? wood
           : id > 0.4
-            ? crops[Math.floor(id * 97) % crops.length]
-            : rgb(81 + id * 18, 34, 32 + id * 12)
+            ? cropped(id)
+            : of(sward(look, [81 + id * 18, 34, 32 + id * 12]))
       picture.set([...colour, 255], (j * PIXELS + i) * 4)
     }
 

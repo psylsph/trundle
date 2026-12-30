@@ -17,6 +17,7 @@
 //! - `generate` — makes up a route: how far, how hilly, a loop or one way ✅
 //! - `area` — `AreaPack` load/save ✅
 //! - `company` — riding friends and the ghost of an earlier ride ✅
+//! - `stretch` — climbs and sprints from earlier rides, and the best times ✅
 //! - `config` — rider settings, gradient-feel settings, units ✅
 
 pub mod area;
@@ -31,4 +32,5 @@ pub mod nav;
 pub mod pace;
 pub mod path;
 pub mod physics;
+pub mod stretch;
 pub mod surface;

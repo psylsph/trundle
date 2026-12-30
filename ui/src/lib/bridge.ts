@@ -17,6 +17,7 @@ import type {
   RideDetail,
   RideMap,
   RideSummary,
+  Stretch,
   OpenRoute,
   RouteCard,
   RoutePreview,
@@ -134,6 +135,11 @@ export async function listRides(): Promise<RideSummary[]> {
 
 export async function rideDetail(file: string): Promise<RideDetail> {
   return invoke('ride_detail', { file })
+}
+
+/** Climbs and sprints ridden. Pretend rides are kept apart. */
+export async function listStretches(simulated: boolean, demo: boolean): Promise<Stretch[]> {
+  return invoke('list_stretches', { simulated, demo })
 }
 
 /** Fit a GPX file to the saved map, and keep it for later if it is on it. */

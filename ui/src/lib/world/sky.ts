@@ -1,7 +1,7 @@
 // The sky, and the light it gives everything.
 import * as THREE from 'three'
 import { wind } from './draw'
-import { LIGHTS, type Hour } from './hour'
+import { lightOn, type Hour } from './hour'
 import { teachShadows } from './shade'
 
 export const SUN_DIR = new THREE.Vector3(0, 1, 0)
@@ -118,8 +118,8 @@ export function createSky(scene: THREE.Scene, renderer: THREE.WebGLRenderer) {
 
   return {
     /** Light everything for an hour, and give back the sky to reflect. */
-    setHour(hour: Hour): THREE.Texture {
-      const l = LIGHTS[hour]
+    setHour(hour: Hour, winter: number): THREE.Texture {
+      const l = lightOn(hour, winter)
       const [a, e] = [l.azimuth, l.elevation].map(THREE.MathUtils.degToRad)
       SUN_DIR.set(Math.sin(a) * Math.cos(e), Math.sin(e), -Math.cos(a) * Math.cos(e))
       right.crossVectors(UP, SUN_DIR).normalize()

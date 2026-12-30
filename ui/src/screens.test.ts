@@ -35,6 +35,21 @@ vi.mock('./lib/bridge', async (original) => ({
     quits.push(1)
   },
   rideDetail: async () => detail,
+  listStretches: async (simulated: boolean) =>
+    simulated
+      ? []
+      : [
+          {
+            name: 'Mill Lane Climb',
+            kind: 'climb',
+            length_m: 500,
+            gain_m: 25,
+            efforts: [
+              { file: '0.ride', started_unix_ms: 0, time_s: 100 },
+              { file: '1.ride', started_unix_ms: 86_400_000, time_s: 92 },
+            ],
+          },
+        ],
   listRoutes: async () =>
     saved.map((name) => ({
       name,
@@ -373,6 +388,19 @@ describe('the ride button', () => {
 })
 
 describe('company', () => {
+  it('lists the climbs ridden, and says how this ride did on them', async () => {
+    const screen = await start()
+    await fireEvent.click(screen.getByText('Past Rides'))
+    await fireEvent.click(screen.getByText('Climbs and Sprints'))
+    const list = await screen.findByTestId('stretches')
+    expect(list.textContent).toContain('500 m at 5.0%, ridden 2 times')
+    expect(list.textContent).toContain('1:32')
+    await fireEvent.click(screen.getByText('View Ride'))
+    const results = await screen.findByTestId('results')
+    expect(results.textContent).toContain('Mill Lane Climb')
+    expect(results.textContent).toContain('New Best, by 8.0 s')
+  })
+
   it('races a past ride with the friends chosen, and says why if it cannot', async () => {
     const screen = await start()
     await fireEvent.change(screen.getByTestId('friends'), { target: { value: 'all' } })

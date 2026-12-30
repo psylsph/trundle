@@ -80,6 +80,7 @@ function frame(home?: RouteStatus, along = riding, cooldown_left_s?: number): Fr
     map_version: 0,
     home_version: home ? 1 : 0,
     company: [],
+    stretch: null,
     debug: { paused: false, braking: false },
     tel: { power_w: 150, cadence_rpm: 80, speed_mps: 5, connected: true },
     trainer_problem: null,
@@ -121,6 +122,28 @@ describe('ride screen', () => {
     expect(seen.sent).toEqual([])
   })
 
+  it('counts down to a climb, races it, and gives the result', async () => {
+    const { getByTestId, queryByTestId, rerender } = ride()
+    expect(queryByTestId('stretch')).toBeNull()
+    const card = async (over: object) => {
+      const stretch = {
+        name: 'Mill Lane Climb', kind: 'climb', length_m: 500, gain_m: 25,
+        left_m: 148, time_s: 0, best_s: 100, lead_s: 0, phase: 'ahead', ...over,
+      }
+      const you = { name: 'Your Best', ghost: true, lead_s: 6, position_wgs84: [-1, 51] }
+      await rerender({ frame: { ...frame(), stretch, company: [you] } as unknown as Frame })
+      return getByTestId('stretch').textContent
+    }
+    const ahead = await card({})
+    for (const said of ['In 150 m', '500 m at 5.0%', 'Your Best 1:40']) expect(ahead).toContain(said)
+    const on = await card({ phase: 'on', left_m: 250, time_s: 46, lead_s: 6 })
+    for (const said of ['0:46', '6 s Ahead', '250 m Left']) expect(on).toContain(said)
+    // Told once, not again among the other riders.
+    expect(getByTestId('company').textContent).not.toContain('Your Best')
+    expect(await card({ phase: 'done', time_s: 92, lead_s: 8 })).toContain('New Best, by 8.0 s')
+    expect(await card({ phase: 'done', time_s: 101, lead_s: -1 })).toContain('1.0 s off Your Best')
+  })
+
   it('rides behind the bike in the detailed scenery, whatever 1st shows', async () => {
     const { getByTestId, queryByTestId } = ride()
     await fireEvent.click(getByTestId('view-tp'))
@@ -128,16 +151,21 @@ describe('ride screen', () => {
     // The same world goes on when the view moves to the saddle.
     await fireEvent.keyDown(window, { code: 'KeyD' })
     getByTestId('time-of-day')
+    // Another season is another world.
+    await fireEvent.change(getByTestId('time-of-year'), { target: { value: 'autumn' } })
+    await vi.waitFor(() => expect(seen.worlds).toBe(2))
+    await fireEvent.change(getByTestId('time-of-year'), { target: { value: 'now' } })
+    await vi.waitFor(() => expect(seen.worlds).toBe(3))
     await fireEvent.change(getByTestId('scenery'), { target: { value: 'detailed' } })
     await fireEvent.click(getByTestId('view-fp'))
     expect(seen.world.chase).toBe(false)
-    expect(seen.worlds).toBe(1)
+    expect(seen.worlds).toBe(3)
     await fireEvent.change(getByTestId('scenery'), { target: { value: 'simple' } })
     expect(seen.map.mode).toBe('fp')
 
     // Without it there is still the map.
     await fireEvent.click(getByTestId('view-tp'))
-    await vi.waitFor(() => expect(seen.worlds).toBe(2))
+    await vi.waitFor(() => expect(seen.worlds).toBe(4))
     ;(seen.world.onProblem as (p: string) => void)('no graphics')
     await vi.waitFor(() => expect(queryByTestId('world-banner')).not.toBeNull())
     expect(seen.map.mode).toBe('3d')

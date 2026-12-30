@@ -45,7 +45,10 @@ window.__TAURI_INTERNALS__ = {
   invoke: async (cmd) => cmd === 'app_info'
     ? { setup: { mass_kg: 95, radius_km: 10, home: { lat: 51, lon: -1, bearing_deg: 0 } },
         draft: null, has_area: true, feel_pct: 50, unfinished: [] }
-    : { list_rides: [ride], ride_detail: ride, list_routes: ['Sunday Loop', 'A Rather Long Name for a Route Through Several Villages'].map((title, i) => ({
+    : { list_stretches: ['A Rather Long Name for a Lane Climb', 'High Street Sprint'].map((name, i) => ({
+          name, kind: i ? 'sprint' : 'climb', length_m: 1490, gain_m: 60,
+          efforts: [{ file: 'a', started_unix_ms: 1.79e12, time_s: 312 }] })),
+        list_rides: [ride], ride_detail: ride, list_routes: ['Sunday Loop', 'A Rather Long Name for a Route Through Several Villages'].map((title, i) => ({
           name: title, title, distance_m: 42000, saved_unix_ms: 1.79e12, ready: !i,
           line: ride.line.map(([x, y]) => [x - i / 2, y - i / 5]) })),
         plan_landmarks: { landmarks: [{ name: 'Tea Pot', kind: 'cafe', at: [-1.05, 51] }], problem: null },
@@ -201,6 +204,10 @@ class Layout(unittest.TestCase):
         def check(page):
             page.click('Past Rides', '.rides li')
             self.check_controls(page)
+            page.click('Climbs and Sprints', '[data-testid=stretches] li')
+            self.check_controls(page)
+            page.js("[...document.querySelectorAll('.rides .buttons button')][0].click()")
+            page.wait_for("document.querySelector('.rides li')")
             page.click('View', '.summary dd')
             self.check_controls(page)
             self.assert_shape(page)

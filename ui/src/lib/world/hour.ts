@@ -1,5 +1,7 @@
 // The light at different times of day. Colours are linear.
 
+import { lerp } from './util'
+
 export type Hour = 'morning' | 'day' | 'evening' | 'dusk'
 type Rgb = [number, number, number]
 
@@ -53,6 +55,25 @@ export const LIGHTS: Record<Hour, Light> = {
     sky: [0.45, 0.55, 1], soil: [0.2, 0.18, 0.2], ambient: 0.62,
     haze: 0.00022, exposure: 1.5, clouds: 0, lamps: 1,
   },
+}
+
+/** The light of an hour at a time of year: in winter the sun is low and weak,
+ * under a paler sky. `winter` runs from 0 to 1. */
+export function lightOn(hour: Hour, winter: number): Light {
+  const l = LIGHTS[hour]
+  if (hour === 'dusk' || !winter) return l
+  const to = (v: number, times: number) => v * lerp(1, times, winter)
+  const mix = (a: Rgb, b: Rgb) => a.map((v, i) => lerp(v, b[i], winter * 0.6)) as Rgb
+  return {
+    ...l,
+    elevation: to(l.elevation, 0.58),
+    sun: mix(l.sun, [1, 0.87, 0.72]),
+    power: to(l.power, 0.68),
+    ambient: to(l.ambient, 0.92),
+    zenith: mix(l.zenith, [0.24, 0.32, 0.44]),
+    rim: mix(l.rim, [0.5, 0.54, 0.58]),
+    haze: to(l.haze, 1.5),
+  }
 }
 
 /** How high the sun is, degrees, and whether it is still climbing. */

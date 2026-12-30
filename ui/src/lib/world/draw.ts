@@ -133,8 +133,9 @@ export function plant(
 }
 
 /** The solid middle of a hedge. Close by it is the dark behind the leaves; from
- * afar it is all there is, and has to look like them. */
-export function middle(material: THREE.MeshLambertMaterial): THREE.MeshLambertMaterial {
+ * afar it is all there is, and has to look like them. `bare`: only seen from
+ * afar, as there is nothing solid behind twigs. */
+export function middle(material: THREE.MeshLambertMaterial, bare = false): THREE.MeshLambertMaterial {
   material.onBeforeCompile = (s) => {
     s.fragmentShader = s.fragmentShader.replace(
       '#include <lights_fragment_end>',
@@ -145,7 +146,15 @@ export function middle(material: THREE.MeshLambertMaterial): THREE.MeshLambertMa
       #endif
       reflectedLight.indirectDiffuse *= mix(1., 1.35, leafy);`,
     )
+    if (bare)
+      s.fragmentShader = s.fragmentShader.replace(
+        '#include <map_fragment>',
+        `#include <map_fragment>
+        // Dot by dot, evenly spread, so that it comes without a line.
+        float dots = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(.06711056, .00583715))));
+        if (smoothstep(16., 44., length(vViewPosition)) <= dots) discard;`,
+      )
   }
-  material.customProgramCacheKey = () => 'middle'
+  material.customProgramCacheKey = () => `middle${bare}`
   return material
 }

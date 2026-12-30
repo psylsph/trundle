@@ -430,6 +430,23 @@ gradient via the debug panel before any deeper 3D work.
   arriving at home offers to finish. `H` or the button; turning round, in the
   road or a dead end, must save 250 m; it is not kept across a crash.
 
+### Climbs and sprints
+
+`ride-core::stretch` ("segment" is a road in the graph). Nothing new is saved:
+stretches and times are worked out from the ride logs when a ride starts and
+for the screens that list them. A climb is at least 300 m long, 15 m high and
+3 %, and goes on over dips of up to 6 m against a 2 % slope. A sprint is the
+fastest straight, flat 300 m of a ride of 3 km or more: one from each ride at
+most. The oldest ride over a stretch settles its ends; a later one that mostly
+covers the same ground only adds a time. They run one way. Turning round,
+skipping ahead or leaving the road spoils a try, and there are none in a
+cool-down. Simulated, demo and real rides race only their own kind.
+
+On the ride a card says when one is within 200 m, then the time, the gap to the
+rider's best and the way left, then the result. The best rides along as a ghost,
+unless a whole ride is being raced. The summary gives the ride's results
+against the rides before it, and Past Rides lists every stretch.
+
 ### GPX
 
 Accept tracks and routes, multi-segment (`quick-xml`). Parse and preview
@@ -515,6 +532,21 @@ Visual stages:
     turns one into meshes and plant lists. Made-up detail is hashed from BNG
     position, so it is the same every ride and meets the square next door.
   - Beyond the squares, the whole map's hills at 40 m.
+  - Seasons (`world/season.ts`): the day of the year decides how much is in leaf
+    and its colour (oak, ash and hawthorn each keep their own dates), hawthorn
+    blossom, grass colour and height with a cut in late July, cow parsley,
+    garden flowers, leaf litter, leaves in the air, and what each field is at
+    (plough, shoots, green, gold or rape, stubble; a third are pasture). It is a
+    setting, Time of Year: as it is outside by default, or a season. The day is
+    handed in when the scenery starts and held for the ride. What grows where
+    never changes, only its dress; summer is how the scenery always looked.
+    Bare trees are the same cards of leaves, fewer of them, with twigs painted
+    on, so no season costs more to draw than summer. A bare hedge has no solid
+    middle close by. In winter the sun is lower and weaker and the sky paler
+    (`hour.ts`: `lightOn`), at every time of day but dusk.
+  - Sheep and cattle (`world/animals.ts`) stand in pasture and in big meadows
+    away from houses, a flock to a patch; lambs from March to July, and cattle
+    are indoors from November to early April. They do not move.
   - Measured in the app in WebKitGTK at 1920x1080 on Ryzen built-in graphics:
     low 57-58 fps, medium 49-57. Detail steps down by itself below 33 fps; F1
     Debug shows the rate.

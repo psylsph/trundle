@@ -1,6 +1,6 @@
 <script lang="ts">
   // One finished ride: where it went, the figures, and the FIT export.
-  import { exportRide, rideDetail } from './bridge'
+  import { exportRide, listStretches, rideDetail } from './bridge'
   import Exported from './Exported.svelte'
   import {
     fileLabel,
@@ -11,6 +11,7 @@
     ZONE_COLOURS,
   } from './format'
   import RouteShape from './RouteShape.svelte'
+  import { describeStretch, resultsOf, type Result } from './stretches'
   import type { Exported as Done, RideDetail } from './types'
 
   interface Props {
@@ -24,6 +25,7 @@
   let { file, starting = false, onRace, onClose }: Props = $props()
 
   let ride = $state<RideDetail | null>(null)
+  let results = $state<Result[]>([])
   let trim = $state(true)
   let busy = $state(false)
   let done = $state<Done | null>(null)
@@ -37,6 +39,10 @@
     rideDetail(file)
       .then((r) => {
         ride = r
+        return listStretches(r.simulated, r.demo)
+      })
+      .then((all) => {
+        results = resultsOf(all, file)
       })
       .catch(report)
   })
@@ -103,6 +109,17 @@
         {/each}
       </div>
     {/if}
+    {#if results.length}
+      <div class="stretches" data-testid="results">
+        <h2>Climbs and Sprints</h2>
+        {#each results as r (r.stretch.name)}
+          <span>{r.stretch.name}</span>
+          <span class="muted">{describeStretch(r.stretch)}</span>
+          <span class="time">{formatDuration(r.time_s)}</span>
+          <b>{r.note}</b>
+        {/each}
+      </div>
+    {/if}
     <RouteShape line={ride.line} profile={ride.profile} />
     <label>
       <input type="checkbox" bind:checked={trim} />
@@ -158,6 +175,11 @@
     grid-template-columns: auto 1fr auto;
     align-items: center;
     gap: 0.3rem 0.8rem;
+  }
+  .stretches {
+    display: grid;
+    grid-template-columns: 1fr auto auto auto;
+    gap: 0.3rem 1rem;
   }
   h2 {
     grid-column: 1 / -1;

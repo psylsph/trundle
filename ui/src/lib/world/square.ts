@@ -12,10 +12,12 @@ import { buildHouses } from './houses'
 import { along, headings } from './join'
 import { buildLamps } from './lamps'
 import { buildPavement, PAVED } from './pavement'
+import { ANIMALS, cropColour, cropOn, FLOCK, flock, floor, grazing, lambs, lookOf, sward, type Look } from './season'
 import {
   clamp,
   fbm,
   hash,
+  inside,
   lerp,
   Mesher,
   noise,
@@ -51,6 +53,8 @@ export const TREE = 6
 export const TUFT = 6
 /** Floats for each: x, y, height, how tall, turn, how thick. */
 export const HEDGE = 6
+/** Floats for each: x, y, height, scale, turn, and which of `ANIMALS`. */
+export const GRAZER = 6
 /** Plants are kept in cells this size, which come and go near the rider. */
 export const CELL = 60
 const CELLS = SQUARE / CELL
@@ -76,6 +80,7 @@ export interface Built {
   /** Everything else that stands still, by material. */
   parts: Record<string, Mesh>
   cells: Cell[]
+  animals: Float32Array
 }
 
 const STEP = 4
@@ -124,15 +129,6 @@ export function skinOf(road: Road): Skin {
   const rank = rankOf(road)
   return rank >= 5 ? 'main' : rank === 4 ? 'lined' : 'plain'
 }
-
-/** Ripe wheat, stubble, young crop, plough, long grass: hue, saturation, light. */
-export const CROPS = [
-  [44, 48, 55],
-  [42, 40, 60],
-  [78, 33, 35],
-  [30, 26, 38],
-  [66, 34, 43],
-]
 
 export function parse(bytes: ArrayBuffer): Source {
   const length = new DataView(bytes).getUint32(0, true)
@@ -305,12 +301,20 @@ const area = (ring: Point[]) =>
     }, 0) / 2,
   )
 
+/** What a farm's field is used for, the same from every square it is in. */
+function fieldOf({ ring }: Shape, [ox, oy]: Point, day: number) {
+  const luck = (salt: number) => hash(ring[0][0] + ox, ring[0][1] + oy, salt)
+  return { crop: cropOn(day, luck(3), luck(8)), luck }
+}
+
+const css = ([h, s, l]: Point) => `hsl(${h} ${s}% ${l}%)`
+
 /** Fields, woods and verges seen from above. */
-function paint({ roads, shapes }: Source, [ox, oy]: Point, plots: Plot[]): ImageBitmap {
+function paint({ roads, shapes }: Source, [ox, oy]: Point, plots: Plot[], day: number, look: Look): ImageBitmap {
   const canvas = new OffscreenCanvas(PIXELS, PIXELS)
   const g = canvas.getContext('2d')
   if (!g) throw new Error('no canvas to draw on')
-  g.fillStyle = 'hsl(76 31% 35%)'
+  g.fillStyle = css(sward(look, [76, 31, 35]))
   g.fillRect(0, 0, PIXELS, PIXELS)
   const k = PIXELS / SQUARE
   g.setTransform(k, 0, 0, -k, 0, PIXELS)
@@ -346,21 +350,25 @@ function paint({ roads, shapes }: Source, [ox, oy]: Point, plots: Plot[]): Image
   }
   for (const s of of('green')) {
     const r = luck(s, 7)
-    field(s, [70 + r * 12, 30 + r * 7, 34 + r * 6])
+    field(s, sward(look, [70 + r * 12, 30 + r * 7, 34 + r * 6]))
   }
-  for (const s of of('urban')) field(s, [78, 29, 35])
-  for (const s of of('farm')) field(s, CROPS[Math.floor(luck(s, 3) * CROPS.length)], true)
+  for (const s of of('urban')) field(s, sward(look, [78, 29, 35]))
+  for (const s of of('farm')) {
+    const { crop } = fieldOf(s, [ox, oy], day)
+    field(s, cropColour(look, crop), crop !== 'pasture')
+  }
   g.lineJoin = g.lineCap = 'round'
   for (const s of of('wood')) {
-    field(s, [70, 26, 20])
-    g.strokeStyle = 'hsl(80 30% 24% / .6)'
+    const [h, sat, l] = floor(look)
+    field(s, [h, sat, l])
+    g.strokeStyle = `hsl(${h + 10 * (1 - look.litter)} ${sat + 4}% ${l + 4}% / .6)`
     g.lineWidth = 5
     g.stroke()
   }
   for (const s of of('water')) field(s, [200, 30, 30])
   // Lawns, mown up and down or not.
   for (const { ring, colour, way, striped } of plots.map(lawnOf)) {
-    field({ kind: 'lawn', ring }, colour)
+    field({ kind: 'lawn', ring }, sward(look, colour))
     if (!striped) continue
     g.save()
     g.clip()
@@ -375,7 +383,7 @@ function paint({ roads, shapes }: Source, [ox, oy]: Point, plots: Plot[]): Image
     g.restore()
   }
   // Longer, darker grass by the roads and worn ground by the houses.
-  g.strokeStyle = 'hsl(74 31% 31%)'
+  g.strokeStyle = css(sward(look, [74, 31, 31]))
   strokeRoads(g, roads, 3.4)
   g.strokeStyle = 'hsl(50 14% 48%)'
   g.lineWidth = 3
@@ -405,8 +413,12 @@ interface HedgePiece {
   tall: number
 }
 
-/** `ox`, `oy`: the square's corner in the world, metres. */
-export function buildSquare(source: Source, ox: number, oy: number): Built {
+/** The solid middle of a hedge, in leaf, turned and bare; linear. */
+const [GREEN, TURNED, BARE] = [[0.06, 0.078, 0.022], [0.064, 0.072, 0.022], [0.062, 0.055, 0.044]]
+
+/** `ox`, `oy`: the square's corner in the world, metres. `day`: of the year. */
+export function buildSquare(source: Source, ox: number, oy: number, day: number): Built {
+  const look = lookOf(day)
   const { roads, shapes } = source
   const { H, height } = levelled(source)
   const heading = headings(roads, rankOf)
@@ -634,7 +646,11 @@ export function buildSquare(source: Source, ox: number, oy: number): Built {
     if ((kind === 'farm' || kind === 'green') && area(ring) > 3000)
       plant([...ring, ring[0]], patchy(20, 90, 0.8))
 
-  const inside = part('hedge')
+  const core = part('hedge')
+  const { amount, turned } = look.leaves.thorn
+  // Bare ones let more light through: less of a wall inside them.
+  const full = lerp(0.85, 1, amount)
+  const dark = GREEN.map((v, k) => lerp(BARE[k], lerp(v, TURNED[k], turned), amount))
   hedges.forEach((h, i) => {
     const mid = [(h.a[0] + h.b[0]) / 2, (h.a[1] + h.b[1]) / 2]
     if (!isIn(mid[0], mid[1])) return
@@ -658,8 +674,8 @@ export function buildSquare(source: Source, ox: number, oy: number): Built {
     const shade = 0.8 + 0.4 * hash(wx, wy, 6)
     const profile = [
       [0.42, -0.2, 1],
-      [0.34, 1.3 * h.tall, 1],
-      [-0.34, 1.3 * h.tall, -1],
+      [0.34 * full, 1.3 * h.tall * full, 1],
+      [-0.34 * full, 1.3 * h.tall * full, -1],
       [-0.42, -0.2, -1],
     ]
     const [a, b] = [h.a, h.b].map((e) => {
@@ -668,15 +684,15 @@ export function buildSquare(source: Source, ox: number, oy: number): Built {
         const lit = t > 0 ? shade : shade * 0.55
         const up = t > 0 ? 0.9 : 0.1
         const n = Math.hypot(1, up)
-        return inside.vert(
+        return core.vert(
           [e[0] + nx * w, ground + t, -(e[1] + ny * w)],
           [(nx * out) / n, up / n, (-ny * out) / n],
           [0, 0],
-          [0.06 * lit, 0.078 * lit, 0.022 * lit],
+          dark.map((v) => v * lit),
         )
       })
     })
-    for (const k of [0, 1, 2]) inside.quad(a[k], b[k], b[k + 1], a[k + 1])
+    for (const k of [0, 1, 2]) core.quad(a[k], b[k], b[k + 1], a[k + 1])
   })
 
   // ---- Trees, on a jittered grid that runs on from square to square ----
@@ -741,6 +757,32 @@ export function buildSquare(source: Source, ox: number, oy: number): Built {
   // A railway bridge does, over its head.
   for (const { ring, part: which, z } of bridges)
     if (which && z && isIn(middle(ring, 0), middle(ring, 1))) buildBridge({ ring, part: which, z }, part)
+  // ---- Whatever is out at grass ----
+  const animals: number[] = []
+  for (const shape of shapes) {
+    // Meadows too; the map calls parks by the same name, so not near houses.
+    const meadow = shape.kind === 'green'
+    if (!meadow && shape.kind !== 'farm') continue
+    const { crop, luck } = fieldOf(shape, [ox, oy], day)
+    const kind = meadow || crop === 'pasture' ? grazing(day, luck(9)) : null
+    if (!kind) continue
+    const { ring } = shape
+    if (area(ring) < (meadow ? 12_000 : 4000)) continue
+    const young = kind === 'sheep' ? lambs(day) : 0
+    const open = (x: number, y: number) =>
+      inside(ring, x, y) &&
+      ![nearRoad, isTown, isWood, isWater, isBridge, meadow ? isLived : nearHouse].some((is) => is(x, y))
+    // Flocks from next door may reach in.
+    const [i0, j0, i1, j1] = [ox - 30, oy - 30, ox + SQUARE + 30, oy + SQUARE + 30].map((v) => Math.floor(v / FLOCK))
+    for (let j = j0; j <= j1; j++)
+      for (let i = i0; i <= i1; i++)
+        for (const { x: wx, y: wy, turn, mine } of flock(i, j, kind !== 'sheep', young > 0)) {
+          const [x, y] = [wx - ox, wy - oy]
+          if (!isIn(x, y) || ![[0, 0], [4, 0], [-4, 0], [0, 4], [0, -4]].every(([a, b]) => open(x + a, y + b))) continue
+          const scale = (mine ? young : 1) * (0.92 + 0.16 * hash(wx * 5, wy * 5, 67))
+          animals.push(x, y, height(x, y) - 0.03, scale, turn, ANIMALS.indexOf(mine ? 'lamb' : kind))
+        }
+  }
   const clear = (list: number[], size: number) => new Float32Array(offRoad(list, size, tooNear))
   const bare = (list: number[]) => {
     const kept: number[] = []
@@ -750,7 +792,8 @@ export function buildSquare(source: Source, ox: number, oy: number): Built {
   }
   return {
     ground: landMesh(H),
-    picture: paint(source, [ox, oy], plots),
+    picture: paint(source, [ox, oy], plots, day, look),
+    animals: new Float32Array(animals),
     parts: Object.fromEntries(
       Object.entries(parts)
         .filter(([, m]) => m.i.length)

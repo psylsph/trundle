@@ -1,13 +1,18 @@
 // A few leaves blowing about where there are trees.
 import * as THREE from 'three'
 import { wind } from './draw'
+import type { Look } from './season'
 import { LIT } from './sky'
 
-export const MOST = 60
+export const MOST = 180
+/** And in summer. */
+const USUAL = 60
 /** They drift about in a box this big round the rider, metres. */
 const BOX = [26, 9, 26]
 
-export function createLeaves() {
+export function createLeaves({ falling, leaves: { oak } }: Look) {
+  const shade = (green: number[], gold: number[]) =>
+    `vec3(${green.map((v, i) => (v + (gold[i] - v) * oak.turned).toFixed(3)).join(', ')})`
   const g = new THREE.InstancedBufferGeometry()
   const corners = [0, -1, 0, 0.62, 0, 0, 0, 1, 0, -0.62, 0, 0]
   g.setAttribute('position', new THREE.Float32BufferAttribute(corners, 3))
@@ -30,7 +35,7 @@ export function createLeaves() {
         q.yz = mat2(cos(a), sin(a), -sin(a), cos(a)) * q.yz;
         q.xz = mat2(cos(b), sin(b), -sin(b), cos(b)) * q.xz;
         vUp = .5 + .5 * abs(cos(a));
-        vCol = mix(vec3(.14, .17, .04), vec3(.32, .2, .05), luck.w);
+        vCol = mix(${shade([0.14, 0.17, 0.04], [0.36, 0.13, 0.03])}, ${shade([0.32, 0.2, 0.05], [0.5, 0.32, 0.05])}, luck.w);
         gl_Position = projectionMatrix * viewMatrix * vec4(p + q, 1.);
       }`,
     fragmentShader: `
@@ -47,7 +52,7 @@ export function createLeaves() {
     mesh,
     /** How many trees are close by. */
     near(trees: number) {
-      g.instanceCount = Math.min(MOST, Math.round(trees * 0.7))
+      g.instanceCount = Math.min(MOST, Math.round(Math.min(USUAL, trees * 0.7) * falling))
       mesh.visible = g.instanceCount > 0
     },
     dispose() {

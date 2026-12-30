@@ -140,6 +140,16 @@ pub fn read_finished(dir: &Path, file: &str) -> Result<Ride, RecordError> {
     }
 }
 
+/// Every completed ride and its file name, oldest first.
+pub fn read_all_finished(dir: &Path) -> Vec<(String, Ride)> {
+    let mut all: Vec<_> = finished(dir)
+        .into_iter()
+        .filter_map(|s| Some((s.file.clone(), Ride::read(&dir.join(&s.file)).ok()?)))
+        .collect();
+    all.reverse();
+    all
+}
+
 /// Keep an unfinished ride as it stands.
 pub fn save_unfinished(dir: &Path, file: &str) -> Result<Summary, RecordError> {
     let (log, _) = RideLog::resume(&find_unfinished(dir, file)?)?;

@@ -11,6 +11,7 @@
   import { chaseOf, eyeOf, fromChase, fromView, keepLeft, nextLevel, toView } from './eye'
   import { hourAt, type Hour } from './hour'
   import { Line } from './line'
+  import { dayOf, SEASONS } from './season'
   import { LEVELS, World, type Level } from './world'
 
   interface Props {
@@ -79,10 +80,12 @@
   })
 
   onMount(() => {
+    // For the whole ride: another season is another world (`Ride.svelte`).
+    const day = display.season === 'now' ? dayOf(new Date()) : SEASONS[display.season]
     let made: World
     try {
       const supply = { square: sceneSquare, hills: sceneHills }
-      made = new World(host, supply, onProblem, level, hourNow())
+      made = new World(host, supply, onProblem, level, hourNow(), day)
     } catch (e) {
       onProblem(String(e))
       return

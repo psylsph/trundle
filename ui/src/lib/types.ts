@@ -116,6 +116,30 @@ export interface Companion {
   says: string | null
 }
 
+/** A climb or sprint on the road, against the rider's best time on it. */
+export interface StretchView {
+  name: string
+  kind: 'climb' | 'sprint'
+  phase: 'ahead' | 'on' | 'done'
+  length_m: number
+  gain_m: number
+  /** To its start when ahead, else to its end. */
+  left_m: number
+  time_s: number
+  best_s: number
+  /** Seconds the rider is ahead of their best; behind is negative. */
+  lead_s: number
+}
+
+/** A climb or sprint, and every time on it, oldest first. */
+export interface Stretch {
+  name: string
+  kind: 'climb' | 'sprint'
+  length_m: number
+  gain_m: number
+  efforts: { file: string; started_unix_ms: number; time_s: number }[]
+}
+
 export interface Frame {
   snap: Snapshot
   /** [lon, lat] */
@@ -136,6 +160,7 @@ export interface Frame {
   /** Goes up when the way home changes, starts or is called off. */
   home_version: number
   company: Companion[]
+  stretch: StretchView | null
   debug: DebugInfo
   tel: Telemetry
   trainer_problem: string | null

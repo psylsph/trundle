@@ -22,7 +22,7 @@ identifiers, paths or anything else the app writes. Crates are `ride-*`.
 
 | Path | What it is |
 | --- | --- |
-| `crates/ride-core/` | Physics, road graph, nav, engine, GPX, path search, generated routes, friends/ghost, area types. Pure: no IO/async/clock/networking/Tauri. |
+| `crates/ride-core/` | Physics, road graph, nav, engine, GPX, path search, generated routes, friends/ghost, climbs and sprints to race (`stretch`), area types. Pure: no IO/async/clock/networking/Tauri. |
 | `crates/ride-trainer/` | FTMS codec (`ftms`, pure/sync), simulator (`sim`), trainer state machine over a `Link` (`driver`, no radio), heart rate strap (`heart`, no radio), Spike A program + `BtleLink`/`BtleHeart` (`ble`; the only module that touches the radio). |
 | `crates/ride-data/` | Coordinate transforms, DTM sampling, 5 km tile grid, `Source` trait + Overpass/EA LIDAR sources, persistent cache + SQLite DTM catalogue, edge prefetch, and the graph build (`graphbuild`: OSM→`Graph` topology + §5.4 elevation/gradient + `build_area` → `AreaPack`). |
 | `crates/ride-record/` | Ride log (`log`: one checksummed file per ride), writer thread (`recorder`), past and unfinished rides and summaries (`rides`), FIT export (`fit`). |

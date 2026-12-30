@@ -48,6 +48,16 @@ export const fbm = (x: number, y: number, salt = 0) =>
   noise(x * 2.1, y * 2.1, salt + 1) * 0.3 +
   noise(x * 4.3, y * 4.3, salt + 2) * 0.15
 
+/** Whether a place is in a shape, however many dents it has. */
+export function inside(ring: Point[], x: number, y: number): boolean {
+  let is = false
+  ring.forEach((p, i) => {
+    const q = ring[(i + 1) % ring.length]
+    if (p[1] > y !== q[1] > y && x < ((q[0] - p[0]) * (y - p[1])) / (q[1] - p[1]) + p[0]) is = !is
+  })
+  return is
+}
+
 /** Triangles for one material, ready to cross from the worker. */
 export interface Mesh {
   position: Float32Array
