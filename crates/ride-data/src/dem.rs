@@ -168,7 +168,13 @@ fn nearest_edge(rasters: &[(PathBuf, Bbox)], e: f64, n: f64) -> Option<(usize, [
 pub struct Ground {
     rasters: Vec<(PathBuf, Bbox)>,
     grids: Vec<Option<Option<DtmGrid>>>,
+    /// Those open, the last used first.
+    open: VecDeque<usize>,
 }
+
+/// Rasters [`Ground`] keeps open: each holds many megabytes, and a long ride
+/// crosses dozens.
+const KEPT_OPEN: usize = 9;
 
 impl ElevationSource for Ground {
     fn sample(&mut self, e: f64, n: f64) -> Option<f64> {
@@ -184,20 +190,40 @@ impl Ground {
             .map(|entry| (dtm_file(cache, &entry), entry.bbox))
             .collect();
         let grids = rasters.iter().map(|_| None).collect();
-        Ok(Ground { rasters, grids })
+        Ok(Ground {
+            rasters,
+            grids,
+            open: VecDeque::new(),
+        })
     }
 
     /// `None` where there is no raster, or no reading.
     pub fn at(&mut self, e: f64, n: f64) -> Option<f64> {
-        for (i, (path, bbox)) in self.rasters.iter().enumerate() {
-            if bbox.contains(e, n)
-                && let Some(grid) = self.grids[i].get_or_insert_with(|| DtmGrid::open(path).ok())
+        for i in 0..self.rasters.len() {
+            if self.rasters[i].1.contains(e, n)
+                && let Some(grid) = self.grid(i)
                 && let Ok(Some(height)) = grid.sample_bng(e, n)
             {
                 return Some(height);
             }
         }
         None
+    }
+
+    fn grid(&mut self, i: usize) -> Option<&mut DtmGrid> {
+        if self.open.front() != Some(&i) {
+            self.open.retain(|&k| k != i);
+            self.open.push_front(i);
+            if self.open.len() > KEPT_OPEN
+                && let Some(old) = self.open.pop_back()
+            {
+                self.grids[old] = None;
+            }
+        }
+        let path = &self.rasters[i].0;
+        self.grids[i]
+            .get_or_insert_with(|| DtmGrid::open(path).ok())
+            .as_mut()
     }
 
     /// As [`at`](Self::at), and just off the map the height at its edge, so
@@ -342,7 +368,7 @@ struct Painter<'a> {
     spans: &'a [Span],
     /// Opened when first needed; `None` inside for one that cannot be read.
     grids: Vec<Option<Option<DtmGrid>>>,
-    /// Which were used in this column of tiles.
+    /// Which were used in this tile.
     used: Vec<bool>,
 }
 
@@ -364,7 +390,7 @@ impl<'a> Painter<'a> {
     }
 
     /// Each raster holds many megabytes: let go of those now behind us.
-    fn next_column(&mut self) {
+    fn next_tile(&mut self) {
         for (grid, used) in self.grids.iter_mut().zip(&mut self.used) {
             if !std::mem::take(used) {
                 *grid = None;
@@ -516,12 +542,9 @@ pub fn render(
                 let mut painter = Painter::new(&rasters, &spans);
                 scope.spawn(move || {
                     let mut tiles = Vec::new();
-                    let mut column = None;
-                    for &(zoom, x, y) in part {
-                        if column.replace((zoom, x)).is_some_and(|c| c != (zoom, x)) {
-                            painter.next_column();
-                        }
-                        tiles.extend(painter.draw((zoom, x, y))?);
+                    for &tile in part {
+                        tiles.extend(painter.draw(tile)?);
+                        painter.next_tile();
                     }
                     Ok(tiles)
                 })
@@ -551,6 +574,34 @@ mod tests {
     use std::io::Cursor;
     use tiff::encoder::{TiffEncoder, colortype::Gray32Float};
     use tiff::tags::Tag;
+
+    #[test]
+    fn the_ground_keeps_few_rasters_open() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cache = AreaCache::open(tmp.path()).unwrap();
+        let rasters = (0..30)
+            .map(|i| {
+                let e = 400_000.0 + 100.0 * f64::from(i);
+                (PathBuf::from("none"), Bbox::new(e, 0.0, e + 100.0, 100.0))
+            })
+            .collect::<Vec<_>>();
+        let mut ground = Ground::open(&cache).unwrap();
+        ground.grids = rasters.iter().map(|_| None).collect();
+        ground.rasters = rasters;
+        for i in 0..30 {
+            ground.at(400_050.0 + 100.0 * f64::from(i), 50.0);
+        }
+        let open = |g: &Ground| {
+            (0..30)
+                .filter(|&i| g.grids[i].is_some())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(open(&ground), (21..30).collect::<Vec<_>>());
+        // Going back to one keeps it, not the one opened after it.
+        ground.at(402_150.0, 50.0);
+        ground.at(400_050.0, 50.0);
+        assert!(open(&ground).contains(&21) && !open(&ground).contains(&22));
+    }
 
     #[test]
     fn terrarium_round_trips() {

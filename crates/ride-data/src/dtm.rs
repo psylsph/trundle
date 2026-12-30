@@ -47,10 +47,12 @@ pub enum DtmError {
 }
 
 /// Pixels are read and cached in square blocks of this side: decoding a TIFF
-/// chunk per sample is thousands of times too slow for an area build.
-const CACHE_PX: u32 = 256;
-/// Blocks kept per grid (16 MB of `f32`).
-const CACHE_BLOCKS: usize = 64;
+/// chunk per sample is thousands of times too slow for an area build. It is the
+/// side of the chunks in the Environment Agency's files, which can only be read
+/// whole: with blocks half as big, everything was read four times.
+const CACHE_PX: u32 = 512;
+/// Blocks kept per grid (12 MB of `f32`): two rows of a file and a little more.
+const CACHE_BLOCKS: usize = 12;
 
 /// A GeoTIFF DTM tile, ready for sampling.
 pub struct DtmGrid {

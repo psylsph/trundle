@@ -96,6 +96,8 @@ only.
   as a mean of points: points 5 m apart sit on the window's ends, and rounding made
   steps on every slope. Raise `loader::REVISION` when built maps change.
 - Heights for the far hills are kept beside each raster (`*.far`, `scene::far_block`).
+- Read height rasters in blocks as big as their own chunks (`dtm::CACHE_PX`, 512) and keep
+  few open: smaller ones read a map many times over, which hammers the disk.
 - MapLibre 6 needs `setWorkerUrl` (see `MapView.svelte`) or the map is blank.
 - MapLibre 6 filter shapes bite at `addLayer` time: `['in', expr, ['literal', [...]]]`
   for the haystack, but `!in` is legacy-only (`['!in', 'prop', 'v1', ...]`, string
