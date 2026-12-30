@@ -54,6 +54,31 @@ CI (`.github/workflows/ci.yml`) runs exactly those plus the UI scripts on
 Windows and Ubuntu (macOS is out of CI for now, matching release.yml). **No CI step may call a live map service.** Tests read `fixtures/`
 only.
 
+## Before pushing to GitHub
+
+**MUST run Clippy on all Rust code before pushing to GitHub** — that is, across
+the entire workspace and all targets, not just the changed crate. Also run the
+full applicable test suite before every push; do not push with failing or
+incomplete checks.
+
+- Rust:
+  ```sh
+  cargo fmt --check
+  cargo clippy --workspace --all-targets -- -D warnings
+  cargo test --workspace
+  ```
+- UI, when UI code changes:
+  ```sh
+  cd ui && npm run lint && npm run test:run && npm run build
+  cd ui && npm run test:layout   # when layout is affected; use WebKitGTK
+  ```
+- Review `git status` and the diff; include only intended changes. Never commit
+  `cache/`, the rider's home location, or unrelated local edits.
+- If a check fails or cannot be run, do not claim it passed; fix it or report
+  the limitation.
+- Keep commits small and focused. Follow the CI rule: no live map service;
+  tests read only `fixtures/`.
+
 ## Conventions
 
 - UI labels, buttons, headings, menu choices and tooltips use Title Case (small

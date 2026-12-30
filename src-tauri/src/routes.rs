@@ -261,7 +261,7 @@ impl Downloads {
             .filter_map(|e| {
                 let about = e.metadata().ok()?;
                 let fits = about.is_file() && about.len() <= LARGEST_GPX;
-                Some((e.path(), about.modified().ok()?)).filter(|_| fits)
+                fits.then_some((e.path(), about.modified().ok()?))
             })
             .collect()
     }
