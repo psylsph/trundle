@@ -150,8 +150,9 @@
     {#if looking}
       <div class="looking" data-testid="looking">
         <p>
-          <b>komoot is open in your browser.</b> Under Saved Routes there, open a route and download
-          its GPX file. Trundle picks it up from your Downloads folder and shows it here.
+          <b>komoot is open in your browser.</b> Go to your profile there, then Saved Routes. Open a
+          route and download its GPX file. Trundle picks it up from your Downloads folder and shows
+          it here.
         </p>
         <button class="ghost" onclick={stopLooking}>Stop Looking</button>
       </div>

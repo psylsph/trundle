@@ -89,8 +89,9 @@ const MIN_RIDE_M: f64 = 1.0;
 /// Left off each end of an export on request, to hide home (build plan §10).
 const TRIM_M: f64 = 200.0;
 const STRAVA_UPLOAD: &str = "https://www.strava.com/upload/select";
-/// The planned routes of whoever is signed in to komoot in the browser.
-const KOMOOT_ROUTES: &str = "https://www.komoot.com/user/me/routes";
+/// No address leads to the routes of whoever is signed in: `/user/me` is a
+/// person called Me.
+const KOMOOT: &str = "https://www.komoot.com/";
 
 /// One frame pushed to the UI at 20 Hz.
 #[derive(Clone, Serialize)]
@@ -1386,13 +1387,13 @@ fn rename_route(name: String, title: String, state: State<'_, AppState>) -> Resu
     routes::rename(&state.routes_dir(), &name, &title)
 }
 
-/// Open the rider's komoot routes in the browser, and from now on look out for
+/// Open komoot in the browser, and from now on look out for
 /// GPX files downloaded there. komoot lets no app like this one read them.
 #[tauri::command]
 fn open_komoot(state: State<'_, AppState>) -> Result<(), String> {
     let dir = dirs::download_dir().ok_or("your Downloads folder was not found")?;
     *state.downloads.lock().unwrap() = Some(routes::Downloads::watch(dir));
-    tauri_plugin_opener::open_url(KOMOOT_ROUTES, None::<&str>).map_err(|e| e.to_string())
+    tauri_plugin_opener::open_url(KOMOOT, None::<&str>).map_err(|e| e.to_string())
 }
 
 /// The next GPX file downloaded since komoot was opened, with Trundle brought
