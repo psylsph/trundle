@@ -16,12 +16,15 @@ const TUCK = 0.3
 /** Roads are only known to half a metre: any nearer than this to the kerb, and
  * a pavement's own road would count as being in its way. */
 const OFF = 0.8
+/** Behind it grass slopes down to the ground, this far out. */
+const BANK = 0.9
 
 interface Ground {
   isIn: (x: number, y: number) => boolean
   onRoad: (x: number, y: number) => boolean
   /** Which way the road runs at a point, if not just as its points do. */
   heading?: (i: number) => Point
+  height: (x: number, y: number) => number
 }
 
 /** Both sides that have one. In the picture, u is across, kerb first, v along. */
@@ -29,8 +32,9 @@ export function buildPavement(
   { pts, pavement }: Pick<Road, 'pts' | 'pavement'>,
   half: number,
   lift: number,
-  { isIn, onRoad, heading = (i) => along(pts, i) }: Ground,
+  { isIn, onRoad, heading = (i) => along(pts, i), height }: Ground,
   mesh: Mesher,
+  grass: Mesher,
 ) {
   // Points close together, each with the way to its left.
   const line: { p: Point; left: Point; far: number }[] = []
@@ -96,12 +100,24 @@ export function buildPavement(
         mesh.vert(at(0, top), up, [0.03, v]),
         mesh.vert(at(KERB, top), up, [KERB / PAVED, v]),
         mesh.vert(at(PAVED, top + 0.02), up, [1, v]),
-        // Down into the ground behind.
-        mesh.vert(at(PAVED, top + 0.02), [-face[0], 0, -face[2]], [0.97, v]),
-        mesh.vert(at(PAVED + 0.02, top - 0.4), [-face[0], 0, -face[2]], [1, v]),
         // The gutter: over the verge, and just under the road's ragged edge.
         mesh.vert(at(-0.4, p[2] + lift - 0.055), up, [0.3, v]),
         mesh.vert(at(0, p[2] + lift - 0.055), up, [0.36, v]),
+      ]
+    }
+    /** The bank behind, from under the paving's edge. */
+    const bank = (i: number) => {
+      const { p, left, far } = line[i]
+      const [x, y] = out(line[i], half + PAVED - 0.03)
+      const [fx, fy] = out(line[i], half + PAVED + BANK)
+      const top = p[2] + lift + UPSTAND
+      const foot = Math.min(height(fx, fy) - 0.03, top)
+      const l = Math.hypot(BANK, top - foot)
+      const face = [(left[0] * side * (top - foot)) / l, BANK / l, (-left[1] * side * (top - foot)) / l]
+      const tint = [1, 1.02, 0.9]
+      return [
+        grass.vert([x, top - 0.01, -y], face, [0.55, far / 3], tint),
+        grass.vert([fx, foot, -fy], face, [0.05, far / 3], tint),
       ]
     }
     let last: { i: number; row: number[] } | null = null
@@ -111,12 +127,15 @@ export function buildPavement(
       const from: number[] = last?.i === i - 1 ? last.row : row(i - 1)
       const to = row(i)
       last = { i, row: to }
-      // Its back would stand up out of the other road at a mouth.
-      const mouth = clear[i - 2] === false || clear[i] === false
-      for (const n of mouth ? [0, 2, 3, 7] : [0, 2, 3, 5, 7]) {
-        if (side > 0) mesh.quad(from[n], to[n], to[n + 1], from[n + 1])
-        else mesh.quad(from[n], from[n + 1], to[n + 1], to[n])
+      const strip = (m: Mesher, p: number[], q: number[], n: number) => {
+        if (side > 0) m.quad(p[n], q[n], q[n + 1], p[n + 1])
+        else m.quad(p[n], p[n + 1], q[n + 1], q[n])
       }
+      for (const n of [0, 2, 3, 5]) strip(mesh, from, to, n)
+      // At a mouth it would lie over the other road.
+      const mouth = clear[i - 2] === false || clear[i] === false
+      const foot = [line[i - 1], line[i]].map((q) => out(q, half + PAVED + BANK))
+      if (!mouth && !foot.some(([x, y]) => onRoad(x, y))) strip(grass, bank(i - 1), bank(i), 0)
     }
   }
 }

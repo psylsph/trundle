@@ -495,8 +495,9 @@ export function buildSquare(source: Source, ox: number, oy: number): Built {
         road,
         halfOf(road),
         liftOf(road),
-        { isIn, onRoad, heading: (i) => heading(road, i) },
+        { isIn, onRoad, height, heading: (i) => heading(road, i) },
         part('pavement'),
+        part('verge'),
       )
 
   // ---- Street lamps, where people live ----

@@ -38,6 +38,11 @@ const RELAY_M = 1500
 /** Cells of whole plants built in one frame; more would be felt. */
 const CELLS_A_FRAME = 2
 
+/** Leaves overlap many times over seen from the sun, so this share of them
+ * casts much the same shadow, in far less time. */
+const SHADE_LEAVES = 0.25
+const SHADE_HEDGE = 0.4
+
 /** Where the scenery comes from. */
 export interface Supply {
   square: (x: number, y: number) => Promise<ArrayBuffer>
@@ -454,7 +459,7 @@ export class World {
     }
     wanted.sort((a, b) => a.d - b.d)
     this.leaves.near(this.level === 'low' ? 0 : trees)
-    for (const { plot, cell } of wanted.slice(0, CELLS_A_FRAME)) this.plant(plot, cell)
+    for (const { plot, cell } of wanted.slice(0, CELLS_A_FRAME)) this.plant(plot, cell, [e, n])
   }
 
   private uproot(plot: Plot, cell: Plot['cells'][number]) {
@@ -464,7 +469,7 @@ export class World {
     cell.planted = null
   }
 
-  private plant(plot: Plot, cell: Plot['cells'][number]) {
+  private plant(plot: Plot, cell: Plot['cells'][number], [e, n]: [number, number]) {
     const { plants } = this
     const q = LEVELS[this.level]
     const [ox, oy] = [plot.x * SQUARE, plot.y * SQUARE]
@@ -478,7 +483,8 @@ export class World {
       material: THREE.Material,
       list: Float32Array[],
       until: number[],
-      cast: boolean,
+      /** The share of its leaves that cast shadows; the first ones made. */
+      cast: number,
       scaled: (o: Float32Array) => [number, number, number],
       tint?: (o: Float32Array) => [number, number, number],
     ) => {
@@ -489,21 +495,32 @@ export class World {
         mesh.setMatrixAt(i, M)
         if (tint) mesh.setColorAt(i, colour.setRGB(...tint(o)))
       })
-      mesh.castShadow = cast
+      mesh.castShadow = cast > 0
+      if (cast > 0 && cast < 1) {
+        const some = Math.floor(((shape.index?.count ?? 0) * cast) / 6) * 6
+        mesh.onBeforeShadow = () => shape.setDrawRange(0, some)
+        mesh.onAfterShadow = () => shape.setDrawRange(0, Infinity)
+      }
       mesh.receiveShadow = true
       mesh.computeBoundingSphere()
       mesh.userData.until = until
       group.add(mesh)
     }
+    // Nearest the rider first, so that those behind are hidden before they
+    // are drawn. They are planted from afar: the order holds all the way in.
+    const off = (o: Float32Array) => Math.hypot(o[0] + ox - e, o[1] + oy - n)
     const split = (all: Float32Array, each: number) =>
       Array.from({ length: all.length / each }, (_, i) => all.subarray(i * each, (i + 1) * each))
+        .map((o) => ({ o, d: off(o) }))
+        .sort((a, b) => a.d - b.d)
+        .map(({ o }) => o)
     const even = (o: Float32Array): [number, number, number] => [o[3], o[3], o[3]]
 
     const trees = split(cell.trees, TREE)
     plants.kinds.forEach((kind, i) => {
       const list = trees.filter((t) => t[5] === i)
-      many(kind.wood, plants.wood, list, q.tree, true, even)
-      many(kind.leaf, plants.leafy[kind.map], list, q.tree, true, even, (t) => {
+      many(kind.wood, plants.wood, list, q.tree, 1, even)
+      many(kind.leaf, plants.leafy[kind.map], list, q.tree, SHADE_LEAVES, even, (t) => {
         const v = 0.84 + 0.32 * hash(t[0] + ox, t[1] + oy, 32)
         return [v, v, v * 0.96]
       })
@@ -514,7 +531,7 @@ export class World {
       hedge.material,
       split(cell.hedge, HEDGE),
       q.hedge,
-      true,
+      SHADE_HEDGE,
       (h) => [1.05, h[3], h[5]],
       (h) => {
         const v = 0.85 + 0.3 * hash(h[0] + ox, h[1] + oy, 33)
@@ -525,8 +542,8 @@ export class World {
       const v = 0.75 + 0.4 * hash((t[0] + ox) * 5, (t[1] + oy) * 5, 34)
       return [v * (t[5] ? 0.95 : 1.08), v, v * 0.9]
     }
-    many(grass.geometry, grass.material, split(cell.grass, TUFT), q.grass, false, even, blade)
-    many(parsley.geometry, parsley.material, split(cell.parsley, TUFT), q.grass, false, even, blade)
+    many(grass.geometry, grass.material, split(cell.grass, TUFT), q.grass, 0, even, blade)
+    many(parsley.geometry, parsley.material, split(cell.parsley, TUFT), q.grass, 0, even, blade)
     cell.planted = group
     plot.group.add(group)
   }

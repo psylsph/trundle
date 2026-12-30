@@ -157,11 +157,11 @@ describe('what is on it', () => {
 
 describe('a pavement', () => {
   const north = road({ pavement: [true, false], pts: [[0, 100, 50], [20, 100, 50]] })
+  const pointsOf = (m: Mesher) => m.p.flatMap((_, i) => (i % 3 ? [] : [m.p.slice(i, i + 3)]))
   const built = (onRoad: (x: number, y: number) => boolean) => {
-    const m = new Mesher()
-    buildPavement(north, 2.7, 0.05, { isIn: () => true, onRoad }, m)
-    const points = m.p.flatMap((_, i) => (i % 3 ? [] : [m.p.slice(i, i + 3)]))
-    return { m, points }
+    const [m, grass] = [new Mesher(), new Mesher()]
+    buildPavement(north, 2.7, 0.05, { isIn: () => true, onRoad, height: () => 49.4 }, m, grass)
+    return { m, grass, points: pointsOf(m) }
   }
 
   it('is a kerb above the road, on its own side only', () => {
@@ -173,14 +173,24 @@ describe('a pavement', () => {
   })
 
   it('faces up, and out over the road', () => {
-    const { m } = built(() => false)
-    for (let i = 0; i < m.i.length; i += 3) {
-      const [a, b, c] = [0, 1, 2].map((k) => m.p.slice(m.i[i + k] * 3, m.i[i + k] * 3 + 3))
-      const [u, v] = [b, c].map((q) => q.map((w, k) => w - a[k]))
-      const n = m.n.slice(m.i[i] * 3, m.i[i] * 3 + 3)
-      const face = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]]
-      expect(face[0] * n[0] + face[1] * n[1] + face[2] * n[2]).toBeGreaterThan(0)
-    }
+    const { m: paving, grass } = built(() => false)
+    for (const m of [paving, grass])
+      for (let i = 0; i < m.i.length; i += 3) {
+        const [a, b, c] = [0, 1, 2].map((k) => m.p.slice(m.i[i + k] * 3, m.i[i + k] * 3 + 3))
+        const [u, v] = [b, c].map((q) => q.map((w, k) => w - a[k]))
+        const n = m.n.slice(m.i[i] * 3, m.i[i] * 3 + 3)
+        const face = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]]
+        expect(face[0] * n[0] + face[1] * n[1] + face[2] * n[2]).toBeGreaterThan(0)
+      }
+  })
+
+  it('has grass sloping from its back down to lower ground', () => {
+    const { grass, points } = built(() => false)
+    const heights = pointsOf(grass).map((p) => p[1])
+    expect(Math.min(...heights)).toBeCloseTo(49.37)
+    expect(Math.max(...heights)).toBeCloseTo(50.15)
+    // The paving itself never hangs below the road.
+    expect(Math.min(...points.map((p) => p[1]))).toBeGreaterThan(49.9)
   })
 
   it('drops to the road at the mouth of another, and leaves it clear', () => {
