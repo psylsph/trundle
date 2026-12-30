@@ -143,6 +143,30 @@ describe('ride screen', () => {
     expect(seen.map.mode).toBe('3d')
   })
 
+  it('shows heart rate and cadence large, the heart in its zone\'s colour', async () => {
+    const at = (heart: object, heart_zone: number | null) => ({
+      info: { name: 'Sim', simulated: true },
+      geojson: null,
+      route,
+      onFinish: () => {},
+      onMapGrown: () => {},
+      frame: { ...frame(), heart, heart_zone } as unknown as Frame,
+    })
+    const strap = { bpm: 151, connected: true, name: 'Strap' }
+    const { getByTestId, rerender } = render(Ride, at(strap, 3))
+    expect(getByTestId('cadence').textContent).toBe('80')
+    const cell = getByTestId('heart')
+    expect(cell.textContent).toContain('151')
+    expect(cell.textContent).toContain('Zone 3')
+    const colour = cell.style.background
+    expect(colour).not.toBe('')
+    await rerender(at({ ...strap, bpm: 170 }, 5))
+    expect(cell.style.background).not.toBe(colour)
+    await rerender(at({ ...strap, bpm: null, connected: false }, null))
+    expect(cell.style.background).toBe('')
+    expect(cell.textContent).toContain('Finding Heart')
+  })
+
   it('changes the display during the ride, and keeps it', async () => {
     const { getByTestId, queryByTestId, getByText } = ride()
     getByText('Watts, 3 s')
@@ -164,8 +188,6 @@ describe('ride screen', () => {
     expect(localStorage.getItem('sceneryDetail')).toBe('high')
     await fireEvent.change(getByTestId('scenery'), { target: { value: 'simple' } })
 
-    await fireEvent.click(getByText('Show It'))
-    expect(seen.map.mode).toBe('fp')
     await fireEvent.keyDown(window, { code: 'Escape' })
     expect(queryByTestId('display-settings')).toBeNull()
     expect(seen.sent).toEqual([])

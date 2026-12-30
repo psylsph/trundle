@@ -31,7 +31,11 @@ type Spot = [number, number, number]
 // Forward, up and to the right of the point midway between the wheels.
 const HIP: Spot = [-0.13, 1.0, 0.1]
 const ELBOW: Spot = [0.385, 1.13, 0.225]
-const HAND: Spot = [0.56, 1.0, 0.19]
+/** The wrist: the hand reaches on from it, over the brake hood. */
+const WRIST: Spot = [0.555, 1.052, 0.21]
+/** Where the stem holds the bars, and how far out the hoods are. */
+const CLAMP: Spot = [0.53, 1.0, 0]
+const HOOD = 0.205
 const HUB: Spot = [0, 0.27, 0.1]
 const REAR: Spot = [-0.42, WHEEL, 0]
 const FRONT: Spot = [0.58, WHEEL, 0]
@@ -40,6 +44,9 @@ const SHIN = 0.45
 
 const SKIN = '#c98f6a'
 const DARK = '#15191c'
+const TAPE = '#1b1f22'
+const METAL = '#7d868b'
+const GLOVE = '#23292d'
 
 /** The knee: where a thigh from `hip` meets a shin from `foot`, bent forwards. */
 export function knee(hip: [number, number], foot: [number, number]): [number, number] {
@@ -119,6 +126,98 @@ function skin(rings: Ring[], colour: string, sides = 14, steps = 3) {
 const other = ([x, y, z]: Spot): Spot => [x, y, -z]
 const middle = ([x, y]: Spot): Spot => [x, y, 0]
 
+type Side = (p: Spot) => Spot
+
+/** A bent tube through `points`. */
+const tube = (points: Spot[], r: number, colour: string, steps: number, sides = 7) =>
+  painted(
+    new THREE.TubeGeometry(new THREE.CatmullRomCurve3(points.map((p) => new THREE.Vector3(...p))), steps, r, sides),
+    colour,
+  )
+
+/** Half of a set of drop bars, with its brake. */
+function barOf(on: Side) {
+  const z = HOOD
+  const [x, y] = CLAMP
+  return [
+    // Out along the top, round to the front, down and back to the end.
+    tube(
+      (
+        [
+          [x, y, 0],
+          [x, y, 0.09],
+          [x + 0.004, y, 0.165],
+          [x + 0.035, y, 0.198],
+          [x + 0.075, y - 0.005, z],
+          [x + 0.103, y - 0.04, z],
+          [x + 0.092, y - 0.09, z + 0.005],
+          [x + 0.05, y - 0.122, z + 0.01],
+          [x - 0.03, y - 0.13, z + 0.012],
+        ] as Spot[]
+      ).map(on),
+      0.0145,
+      TAPE,
+      22,
+    ),
+    ball(on([x - 0.031, y - 0.13, z + 0.012]), [0.008, 0.016, 0.016], METAL),
+    // The hood, its horn at the front, and the lever.
+    skin(
+      [
+        [on([x + 0.06, y + 0.005, z]), 0.014, 0.014],
+        [on([x + 0.095, y + 0.014, z]), 0.018, 0.016],
+        [on([x + 0.135, y + 0.03, z]), 0.017, 0.015],
+        [on([x + 0.155, y + 0.052, z]), 0.012, 0.012],
+      ],
+      '#0c0e10',
+      8,
+      2,
+    ),
+    tube(
+      (
+        [
+          [x + 0.142, y + 0.018, z],
+          [x + 0.153, y - 0.03, z + 0.003],
+          [x + 0.143, y - 0.085, z + 0.007],
+        ] as Spot[]
+      ).map(on),
+      0.0065,
+      METAL,
+      6,
+      5,
+    ),
+  ]
+}
+
+/** A gloved hand over the hood: fingers down its outside, thumb round the inside. */
+function handOf(on: Side) {
+  const [x, y, z] = WRIST
+  const finger = (k: number) => {
+    // The first is furthest forward, and the longest reach to the lever.
+    const back = k * 0.019
+    const root: Spot = [x + 0.097 - back, y - 0.006, z + 0.022]
+    const bend: Spot = [x + 0.106 - back, y - 0.028, z + 0.031]
+    const tip: Spot = [x + 0.108 - back, y - 0.06 + k * 0.004, z + 0.018]
+    return [rod(on(root), on(bend), 0.0105, GLOVE), rod(on(bend), on(tip), 0.009, SKIN)]
+  }
+  return [
+    // The cuff and the back of the hand, flat and a little wider at the knuckles.
+    skin(
+      [
+        [on([x - 0.018, y + 0.006, z]), 0.027, 0.029],
+        [on([x + 0.02, y + 0.004, z]), 0.021, 0.032],
+        [on([x + 0.06, y, z + 0.002]), 0.019, 0.036],
+        [on([x + 0.098, y - 0.006, z + 0.002]), 0.013, 0.03],
+      ],
+      GLOVE,
+      10,
+      2,
+    ),
+    ...[0, 1, 2, 3].flatMap(finger),
+    rod(on([x + 0.03, y - 0.004, z - 0.026]), on([x + 0.062, y - 0.02, z - 0.034]), 0.012, GLOVE),
+    rod(on([x + 0.062, y - 0.02, z - 0.034]), on([x + 0.086, y - 0.036, z - 0.026]), 0.0095, SKIN),
+  ]
+}
+
 /** Everything that keeps still on the bike. */
 function bodyOf(colour: string) {
   const [hub, head, saddle]: Spot[] = [middle(HUB), [0.44, 0.88, 0], [-0.17, 0.93, 0]]
@@ -141,12 +240,13 @@ function bodyOf(colour: string) {
           [on([0.32, 1.24, 0.206]), 0.04, 0.04],
           [on(ELBOW), 0.037, 0.036],
           [on([0.46, 1.07, 0.225]), 0.036, 0.034],
-          [on(HAND), 0.025, 0.025],
+          [on(WRIST), 0.024, 0.026],
         ],
         SKIN,
         8,
       ),
-      ball(on([HAND[0] + 0.015, HAND[1] + 0.005, HAND[2]]), [0.05, 0.032, 0.032], DARK),
+      ...handOf(on),
+      ...barOf(on),
     ]
   }
   return mergeGeometries([
@@ -157,8 +257,8 @@ function bodyOf(colour: string) {
     rod(REAR, hub, 0.014, DARK),
     rod(REAR, [-0.14, 0.82, 0], 0.012, DARK),
     rod(FRONT, head, 0.018, DARK),
-    rod(other(HAND), HAND, 0.014, DARK),
-    rod([0.44, 0.92, 0], middle(HAND), 0.016, DARK),
+    rod([0.44, 0.92, 0], CLAMP, 0.018, DARK),
+    rod([CLAMP[0], CLAMP[1], -0.03], [CLAMP[0], CLAMP[1], 0.03], 0.021, DARK, 8),
     rod([-0.29, 0.95, 0], [-0.06, 0.95, 0], 0.045, DARK),
     // The rider.
     skin(

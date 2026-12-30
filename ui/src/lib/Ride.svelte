@@ -286,6 +286,26 @@
   <div class="big grade" style:background={gradeColour(grade)} style:color={gradeInk(grade)}>
     <b>{grade.toFixed(1)}</b><small>% Gradient</small>
   </div>
+  <div class="big">
+    <b data-testid="cadence">{frame ? Math.round(frame.tel.cadence_rpm) : 0}</b><small>rpm</small>
+  </div>
+  {#if frame?.heart}
+    <!-- The zone's colour fills the cell, as the climb's does. -->
+    <div
+      class={['big', frame.heart_zone && 'zone']}
+      style:background={frame.heart_zone ? ZONE_COLOURS[frame.heart_zone - 1] : null}
+      title={frame.heart.bpm === null ? describeHeart(frame.heart) : (frame.heart.name ?? '')}
+      data-testid="heart"
+    >
+      <b>{frame.heart.bpm ?? '—'}</b><small
+        >{frame.heart.bpm === null
+          ? frame.heart.connected
+            ? 'No Pulse Yet'
+            : 'Finding Heart'
+          : `bpm${frame.heart_zone ? `, Zone ${frame.heart_zone}` : ''}`}</small
+      >
+    </div>
+  {/if}
   <dl class="stats">
     <div>
       <dt>Distance</dt>
@@ -295,80 +315,60 @@
       <dt>Time</dt>
       <dd>{formatDuration(frame?.elapsed_s ?? 0)}</dd>
     </div>
-    <div>
-      <dt>Cadence</dt>
-      <dd>{frame ? Math.round(frame.tel.cadence_rpm) : 0} rpm</dd>
-    </div>
     {#if progress}
       <div data-testid="route-status">
         <dt>{home ? 'To Home' : progress.done || progress.on_route ? 'Route Left' : 'Off Route'}</dt>
         <dd>{progress.done ? 'Done' : formatDistance(progress.remaining_m)}</dd>
       </div>
     {/if}
-    {#if frame?.heart}
-      <div>
-        <dt>Heart</dt>
-        <dd
-          class={{ muted: frame.heart.bpm === null }}
-          title={frame.heart.name ?? ''}
-          data-testid="heart"
-        >
-          <!-- The zone takes the place of the unit: with both, the header wraps. -->
-          {frame.heart_zone ? frame.heart.bpm : describeHeart(frame.heart)}
-          {#if frame.heart_zone}
-            <span
-              class="zone"
-              style:background={ZONE_COLOURS[frame.heart_zone - 1]}
-              title="Heart Rate Zone"
-              data-testid="zone">Z{frame.heart_zone}</span
-            >
-          {/if}
-        </dd>
-      </div>
-    {/if}
   </dl>
-  {#if frame?.simulated}<span class="badge" data-testid="test-badge">Test Mode</span>{/if}
-  {#if (frame?.time_scale ?? 1) !== 1}<span>×{frame?.time_scale}</span>{/if}
-  {#if frame?.debug.paused}<span class="warn">Paused</span>{/if}
-  {#if frame?.debug.braking}<span class="warn">Braking</span>{/if}
-  <span class="spacer"></span>
-  <div class="seg" role="group" aria-label="Map View">
-    <button
-      class={view === '2d' ? 'chosen' : 'ghost'}
-      onclick={() => (view = '2d')}
-      data-testid="view-2d"
-      >2D</button
-    >
-    <button
-      class={view === '3d' ? 'chosen' : 'ghost'}
-      onclick={() => (view = '3d')}
-      data-testid="view-3d"
-      >3D</button
-    >
-    <button
-      class={view === 'tp' ? 'chosen' : 'ghost'}
-      onclick={() => (view = 'tp')}
-      data-testid="view-tp"
-      title="Third Person: Behind Your Bike"
-      >3rd</button
-    >
-    <button
-      class={view === 'fp' ? 'chosen' : 'ghost'}
-      onclick={() => (view = 'fp')}
-      data-testid="view-fp"
-      title="First Person"
-      >1st</button
-    >
+  <!-- One under the other, so that braking for a bend never wraps the header. -->
+  <div class="state">
+    {#if frame?.simulated}<span class="badge" data-testid="test-badge">Test Mode</span>{/if}
+    {#if (frame?.time_scale ?? 1) !== 1}<span>×{frame?.time_scale}</span>{/if}
+    {#if frame?.debug.paused}<span class="warn">Paused</span>{/if}
+    {#if frame?.debug.braking}<span class="warn">Braking</span>{/if}
   </div>
-  {#if !info.simulated}<span class="muted small trainer">{info.name}</span>{/if}
-  <button
-    class={displayOpen ? 'chosen' : 'ghost'}
-    onclick={() => (displayOpen = !displayOpen)}
-    data-testid="display"
-    title="Display Settings (D)">Display</button
-  >
-  <button class="ghost" onclick={() => (debugOpen = !debugOpen)}>F1 Debug</button>
-  <button class="ghost" onclick={onFinish} data-testid="disconnect">Finish</button>
+  <span class="spacer"></span>
+  <div class="tools">
+    <div class="seg" role="group" aria-label="Map View">
+      <button
+        class={view === '2d' ? 'chosen' : 'ghost'}
+        onclick={() => (view = '2d')}
+        data-testid="view-2d"
+        >2D</button
+      >
+      <button
+        class={view === '3d' ? 'chosen' : 'ghost'}
+        onclick={() => (view = '3d')}
+        data-testid="view-3d"
+        >3D</button
+      >
+      <button
+        class={view === 'tp' ? 'chosen' : 'ghost'}
+        onclick={() => (view = 'tp')}
+        data-testid="view-tp"
+        title="Third Person: Behind Your Bike"
+        >3rd</button
+      >
+      <button
+        class={view === 'fp' ? 'chosen' : 'ghost'}
+        onclick={() => (view = 'fp')}
+        data-testid="view-fp"
+        title="First Person"
+        >1st</button
+      >
+    </div>
+    {#if !info.simulated}<span class="muted small trainer">{info.name}</span>{/if}
+    <button
+      class={displayOpen ? 'chosen' : 'ghost'}
+      onclick={() => (displayOpen = !displayOpen)}
+      data-testid="display"
+      title="Settings (D)">Settings</button
+    >
+    <button class="ghost" onclick={() => (debugOpen = !debugOpen)}>F1 Debug</button>
+    <button class="ghost" onclick={onFinish} data-testid="disconnect">Finish</button>
+  </div>
 </header>
 
 {#if frame?.trainer_problem || (frame && !frame.tel.connected)}
@@ -468,17 +468,11 @@
     <div
       class="display"
       role="group"
-      aria-label="Display Settings"
+      aria-label="Settings"
       onchange={() => (document.activeElement as HTMLElement | null)?.blur()}
       data-testid="display-settings"
     >
       <DisplaySettings detailed={view === 'tp'} />
-      {#if view !== 'fp'}
-        <p class="muted small">
-          Rider’s View is what 1st shows.
-          <button class="ghost" onclick={() => (view = 'fp')}>Show It</button>
-        </p>
-      {/if}
     </div>
   {/if}
   <div class="ways">
@@ -567,14 +561,14 @@
     flex-direction: column;
     align-items: center;
     min-width: 8.5rem;
-    padding: 0.2rem 0.6rem 0.35rem;
+    padding: 0 0.6rem 0.35rem;
     border-radius: 8px;
     background: var(--panel);
     font-family: var(--figures);
     font-variant-numeric: tabular-nums;
   }
   .big b {
-    font-size: clamp(3rem, 6.5vw, 5.5rem);
+    font-size: 4.4rem;
     font-weight: 700;
     line-height: 1;
   }
@@ -583,7 +577,8 @@
     color: var(--muted);
   }
   /* The climb colour fills the cell, so a hill shows without reading. */
-  .grade small {
+  .grade small,
+  .zone small {
     color: inherit;
   }
   .stats {
@@ -604,8 +599,6 @@
     white-space: nowrap;
   }
   .zone {
-    padding: 0 0.35rem;
-    border-radius: 4px;
     color: var(--ink);
   }
   .badge {
@@ -616,7 +609,14 @@
     padding: 0.15rem 0.5rem;
     border-radius: 4px;
   }
+  .state {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.2rem;
+  }
   .warn {
+    line-height: 1.1;
     color: var(--sign-yellow);
     font-weight: 600;
     font-size: 1.5rem;
@@ -667,12 +667,6 @@
     align-items: center;
     gap: 0.6rem;
   }
-  .display p {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.6rem;
-  }
   .ways {
     position: absolute;
     right: 0.6rem;
@@ -702,17 +696,31 @@
     max-width: 11rem;
     color: #fff;
   }
+  header {
+    padding-block: 0.4rem;
+  }
+  .tools {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 0.4rem 0.6rem;
+  }
   .seg {
     display: flex;
     gap: 0.25rem;
   }
   @media (max-width: 1400px) {
+    header {
+      column-gap: 0.55rem;
+    }
     .big {
       min-width: 0;
-      width: 8rem;
+      width: 6.2rem;
+      padding-inline: 0.2rem;
     }
     .big b {
-      font-size: clamp(2.6rem, 5.4vw, 4.6rem);
+      font-size: 3.6rem;
     }
     .stats {
       margin: 0;
@@ -724,10 +732,20 @@
     .trainer {
       display: none;
     }
+    .big small {
+      font-size: 0.9rem;
+    }
+    /* In two rows, which leaves the figures room on one line. */
+    .tools {
+      width: 19.5rem;
+    }
+    .warn {
+      font-size: 1.1rem;
+    }
   }
   @media (max-width: 950px) {
     .big {
-      width: 6.2rem;
+      width: 5.6rem;
     }
   }
 </style>

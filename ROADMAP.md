@@ -96,6 +96,10 @@ routes directly (partners only, and its terms allow only its own export).
 - **Rooms behind the windows**, bungalows, town houses and more kinds of street
 - One kind of FIT export, with the map, named after the route or the places
   ridden through; Quit Trundle on the start screen in full screen
+- A lower bar at the top of the ride, with cadence and heart rate as large as
+  power, and heart rate filled with its zone's colour; Display is now Settings
+- Railway bridges are brick again and no longer flicker; riders have drop bars
+  and hands; the route line in third person runs on under the bike
 - **Third person view** (3rd, or C): the detailed scenery from behind the bike,
   with the rider on it; not yet ridden, nor tried on Windows
 - Grass in the detailed scenery no longer springs up beside the road: it rises

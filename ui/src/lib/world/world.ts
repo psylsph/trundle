@@ -320,7 +320,7 @@ export class World {
   /** `left`: metres of the route still to ride. */
   private paintWay(left: number) {
     const whole = this.way.at(-1)?.[3] ?? 0
-    // Every few metres is often enough: it starts under the front wheel.
+    // Every few metres is often enough: it starts well behind the bike.
     const gone = Math.floor((whole - left) / 3) * 3
     if (this.painted?.gone !== gone) {
       this.unpaint()

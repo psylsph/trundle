@@ -7,6 +7,9 @@ const HALF = 0.2
 const LIFT = 0.15
 /** How far ahead it is painted, metres. */
 export const AHEAD_M = 700
+/** And how far behind the bike it starts, out of sight of the camera there:
+ * laid afresh every few metres, its end would be seen to jump along. */
+export const BEHIND_M = 20
 
 /** East, north, height, and distance from the start, metres. */
 export type Way = Point[]
@@ -44,11 +47,11 @@ function rounded(way: Way): Way {
   return way
 }
 
-/** The route ahead of a rider `gone` metres along it, laid out from its own
+/** The route round a rider `gone` metres along it, laid out from its own
  * first point; null when there is none. */
 export function buildRibbon(way: Way, gone: number): { mesh: Mesh; e: number; n: number } | null {
-  const path = rounded(stretch(way, gone, gone + AHEAD_M))
-  if (path.length < 2) return null
+  const path = rounded(stretch(way, gone - BEHIND_M, gone + AHEAD_M))
+  if (path.length < 2 || gone >= way[way.length - 1][3]) return null
   const [e, n] = path[0]
   const m = new Mesher()
   path.forEach((p, i) => {

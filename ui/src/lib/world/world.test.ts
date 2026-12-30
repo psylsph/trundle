@@ -307,12 +307,13 @@ describe('the route on the road', () => {
     expect(stretch(way, 40, 90)).toEqual([])
   })
 
-  it('is a narrow strip just above the road', () => {
+  it('is a narrow strip just above the road, from behind the bike', () => {
+    expect(buildRibbon(way, 25)!.n).toBeCloseTo(5)
     const { mesh, e, n } = buildRibbon(way, 10)!
-    expect([e, n]).toEqual([0, 10])
+    expect([e, n]).toEqual([0, 0])
     const [x, y, z] = mesh.position
     expect(x).toBeCloseTo(-0.2)
-    expect(y).toBeCloseTo(51.15)
+    expect(y).toBeCloseTo(50.15)
     expect(z).toBeCloseTo(0)
     expect(Math.max(...mesh.index)).toBe(mesh.position.length / 3 - 1)
     expect(buildRibbon(way, 40)).toBeNull()
@@ -376,11 +377,31 @@ describe('a railway bridge', () => {
 
   it('stands in the ground and keeps clear of the road', () => {
     const up = (m: Mesher) => m.p.filter((_, i) => i % 3 === 1)
-    expect(Math.min(...up(built('wall').end0))).toBeLessThan(59)
+    expect(Math.min(...up(built('wall').walls))).toBeLessThan(59)
     expect(Math.min(...up(built('deck').trim))).toBe(59)
-    const { trim, end0 } = built('parapet')
+    const { trim, walls } = built('parapet')
     expect([Math.min(...up(trim)), Math.max(...up(trim))]).toEqual([59, 61.3])
-    expect(Math.min(...up(end0))).toBeCloseTo(60.2)
+    expect(Math.min(...up(walls))).toBeCloseTo(60.2)
+  })
+
+  it('is of materials there are, each face wound to be seen from outside', () => {
+    for (const way of [ring, [...ring].reverse()])
+      for (const kind of ['wall', 'deck', 'parapet'] as const) {
+        const parts: Record<string, Mesher> = {}
+        buildBridge({ part: kind, ring: way, z: [59, 61.3] }, (name) => (parts[name] ??= new Mesher()))
+        for (const [name, { p, n, u, i }] of Object.entries(parts)) {
+          expect(['walls', 'trim']).toContain(name)
+          // All of one picture, however long the wall.
+          if (name === 'walls') expect(new Set(u.filter((_, k) => k % 2 === 0).map((v) => Math.floor(v / LAYER_U))).size).toBe(1)
+          for (let k = 0; k < i.length; k += 3) {
+            const [a, b, c] = [0, 1, 2].map((v) => p.slice(i[k + v] * 3, i[k + v] * 3 + 3))
+            const [e, f] = [b, c].map((v) => v.map((x, m) => x - a[m]))
+            const cross = [e[1] * f[2] - e[2] * f[1], e[2] * f[0] - e[0] * f[2], e[0] * f[1] - e[1] * f[0]]
+            const normal = n.slice(i[k] * 3, i[k] * 3 + 3)
+            expect(cross.reduce((s, v, m) => s + v * normal[m], 0)).toBeGreaterThan(0)
+          }
+        }
+      }
   })
 
   it('faces outwards', () => {

@@ -52,7 +52,7 @@ export function describeHeart(h: HeartStatus): string {
 }
 
 /** Heart rate zones 1 to 5, easy to flat out; all take dark text. */
-export const ZONE_COLOURS = ['#b9c6cc', '#6db7f2', '#6fd08c', '#ffb03b', '#ff7d6e']
+export const ZONE_COLOURS = ['#b9c6cc', '#4ba9f5', '#4fcf74', '#ffb020', '#ff5f4e']
 
 /** A maximum heart rate as typed, or null if it cannot be one. */
 export function readMaxHeart(typed: unknown): number | null {

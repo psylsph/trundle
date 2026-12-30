@@ -507,8 +507,8 @@ Visual stages:
   - Ride sounds (`sound.ts`) are made with Web Audio, not recordings, and follow
     speed, surface and coasting (under 5 W). On, at the quiet level, by default; if they cannot be
     played the ride is silent and nothing else changes.
-  - Display settings (window, power shown, rider's view, scenery detail) can be
-    changed during a ride: Display button or D. F11 fills the screen. Automatic
+  - Settings (window, power shown, rider's view, scenery detail, sounds) can be
+    changed during a ride: Settings button or D. F11 fills the screen. Automatic
     detail steps down when slow; a chosen level stays.
   - `ride-data::scene` cuts the map into 240 m squares aligned to BNG metres
     (roads, shapes, heights on a 4 m grid); a web worker (`ui/src/lib/world/`)
