@@ -6,6 +6,7 @@
 // x is east and y north, in metres from the square's south-west corner; in the
 // meshes, as in Three.js, y is up and z is south.
 import { buildBridge, type BridgePart } from './bridges'
+import { buildGarden, lawnOf, plotsOf, type Door, type Place, type Plot } from './gardens'
 import { buildHouses } from './houses'
 import { along, headings } from './join'
 import { buildLamps } from './lamps'
@@ -62,6 +63,10 @@ export interface Cell {
   hedge: Float32Array
   grass: Float32Array
   parsley: Float32Array
+  flowers: Float32Array
+  /** Garden hedges and bushes. */
+  clipped: Float32Array
+  shrubs: Float32Array
 }
 export interface Built {
   ground: Mesh
@@ -298,7 +303,7 @@ const area = (ring: Point[]) =>
   )
 
 /** Fields, woods and verges seen from above. */
-function paint({ roads, shapes }: Source, [ox, oy]: Point): ImageBitmap {
+function paint({ roads, shapes }: Source, [ox, oy]: Point, plots: Plot[]): ImageBitmap {
   const canvas = new OffscreenCanvas(PIXELS, PIXELS)
   const g = canvas.getContext('2d')
   if (!g) throw new Error('no canvas to draw on')
@@ -350,6 +355,22 @@ function paint({ roads, shapes }: Source, [ox, oy]: Point): ImageBitmap {
     g.stroke()
   }
   for (const s of of('water')) field(s, [200, 30, 30])
+  // Lawns, mown up and down or not.
+  for (const { ring, colour, way, striped } of plots.map(lawnOf)) {
+    field({ kind: 'lawn', ring }, colour)
+    if (!striped) continue
+    g.save()
+    g.clip()
+    g.strokeStyle = 'rgba(225,240,150,.13)'
+    g.lineWidth = 1
+    const [cx, cy] = [0, 1].map((n) => ring.reduce((sum, p) => sum + p[n], 0) / ring.length)
+    for (let o = -30; o < 30; o += 2) {
+      const [x, y] = [cx - way[1] * o, cy + way[0] * o]
+      trace(g, [[x - way[0] * 40, y - way[1] * 40], [x + way[0] * 40, y + way[1] * 40]], false)
+      g.stroke()
+    }
+    g.restore()
+  }
   // Longer, darker grass by the roads and worn ground by the houses.
   g.strokeStyle = 'hsl(74 31% 31%)'
   strokeRoads(g, roads, 3.4)
@@ -399,6 +420,17 @@ export function buildSquare(source: Source, ox: number, oy: number): Built {
   const bridges = shapes.filter((s) => s.kind === 'bridge')
   /** Nothing grows up through one. */
   const isBridge = bridges.length ? stencil('bridge', 2) : () => false
+  const onHouse = stencil('building', 0.5)
+  const place: Place = {
+    corner: [ox, oy],
+    onWay: (x, y) => onRoad(x, y) || onPavement(x, y),
+    isWild: (x, y) => isWood(x, y) || isWater(x, y) || isBridge(x, y),
+    road: (x, y) => nearestOf(roads, x, y),
+  }
+  const plots = plotsOf(
+    shapes.filter((s) => s.kind === 'building').map((s) => s.ring),
+    place,
+  )
   const parts: Record<string, Mesher> = {}
   const part = (name: string) => (parts[name] ??= new Mesher())
 
@@ -408,6 +440,9 @@ export function buildSquare(source: Source, ox: number, oy: number): Built {
     hedge: [] as number[],
     grass: [] as number[],
     parsley: [] as number[],
+    flowers: [] as number[],
+    clipped: [] as number[],
+    shrubs: [] as number[],
   }))
   const cellOf = (x: number, y: number) =>
     lists[
@@ -672,16 +707,41 @@ export function buildSquare(source: Source, ox: number, oy: number): Built {
   const houses = shapes.filter(
     (s) => s.kind === 'building' && isIn(middle(s.ring, 0), middle(s.ring, 1)),
   )
+  const doors = new Map<Point[], Door[]>()
+  const fenced = new Set<string>()
+  const paved = new Set<string>()
+  const metre = (x: number, y: number) => `${Math.round(x)},${Math.round(y)}`
   buildHouses(
     houses.map((s) => s.ring),
     [ox, oy],
     height,
     part,
     (x, y) => nearestOf(roads, x, y),
+    (which, at, out) => doors.set(houses[which].ring, [...(doors.get(houses[which].ring) ?? []), { at, out }]),
   )
+  for (const p of plots)
+    if (isIn(middle(p.house, 0), middle(p.house, 1)))
+      buildGarden(p, doors.get(p.house) ?? [], {
+        ...place,
+        height,
+        onHouse,
+        part,
+        fenced,
+        pave: (x, y) => paved.add(metre(x, y)),
+        hedge: (x, y, tall, turn) => cellOf(x, y).clipped.push(x, y, height(x, y) - 0.1, tall, turn, 0.62),
+        flowers: (x, y, scale, turn) => cellOf(x, y).flowers.push(x, y, height(x, y) - 0.02, scale, turn, 0),
+        shrub: (x, y, scale, turn) => cellOf(x, y).shrubs.push(x, y, height(x, y) - 0.05, scale, turn, 0),
+        tree: (x, y, kind, scale, turn) => cellOf(x, y).trees.push(x, y, height(x, y) - 0.15, scale, turn, kind),
+      })
+  const bare = (list: number[]) => {
+    const kept: number[] = []
+    for (let i = 0; i < list.length; i += TUFT)
+      if (!paved.has(metre(list[i], list[i + 1]))) kept.push(...list.slice(i, i + TUFT))
+    return new Float32Array(kept)
+  }
   return {
     ground: landMesh(H),
-    picture: paint(source, [ox, oy]),
+    picture: paint(source, [ox, oy], plots),
     parts: Object.fromEntries(
       Object.entries(parts)
         .filter(([, m]) => m.i.length)
@@ -692,8 +752,11 @@ export function buildSquare(source: Source, ox: number, oy: number): Built {
       y: (Math.floor(n / CELLS) + 0.5) * CELL,
       trees: new Float32Array(c.trees),
       hedge: new Float32Array(c.hedge),
-      grass: new Float32Array(c.grass),
-      parsley: new Float32Array(c.parsley),
+      grass: bare(c.grass),
+      parsley: bare(c.parsley),
+      flowers: new Float32Array(c.flowers),
+      clipped: new Float32Array(c.clipped),
+      shrubs: new Float32Array(c.shrubs),
     })),
   }
 }

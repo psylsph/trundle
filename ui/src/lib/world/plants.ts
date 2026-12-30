@@ -132,6 +132,40 @@ export interface Kind {
   half: number
 }
 
+/** Garden flowers of many colours over their leaves. */
+function border(): THREE.Texture {
+  const [r, [c, g]] = [rng(43), canvas(256, 256)]
+  for (let i = 0; i < 420; i++) {
+    const x = 128 + (r() - 0.5) * 226
+    const top = 90 + ((x - 128) / 113) ** 2 * 90
+    const y = top + r() * (256 - top)
+    g.fillStyle = `hsl(${78 + r() * 40} ${26 + r() * 16}% ${15 + (1 - y / 256) * 24 + r() * 9}%)`
+    g.beginPath()
+    g.ellipse(x, y, 4 + r() * 5, 9 + r() * 11, (r() - 0.5) * 1.8, 0, 7)
+    g.fill()
+  }
+  const blooms = [[336, 62, 62], [350, 70, 48], [274, 42, 56], [52, 82, 60], [0, 0, 92], [222, 52, 58], [18, 80, 58]]
+  for (let i = 0; i < 85; i++) {
+    const x = 128 + (r() - 0.5) * 210
+    const top = 70 + ((x - 128) / 113) ** 2 * 95
+    const y = top + r() ** 1.4 * 110
+    // In clumps of a colour.
+    const [h, s, l] = blooms[Math.floor(x / 37 + r() * 1.4) % blooms.length]
+    const size = 4 + r() * 4.5
+    for (let k = 0; k < 5; k++) {
+      g.fillStyle = `hsl(${h} ${s}% ${l - 10 + r() * 16}%)`
+      g.beginPath()
+      g.arc(x + Math.cos(k * 1.257) * size * 0.6, y + Math.sin(k * 1.257) * size * 0.6, size * 0.62, 0, 7)
+      g.fill()
+    }
+    g.fillStyle = 'hsl(48 60% 45%)'
+    g.beginPath()
+    g.arc(x, y, size * 0.3, 0, 7)
+    g.fill()
+  }
+  return cutout(c, g, [70, 90, 48])
+}
+
 export function createPlants(renderer: THREE.WebGLRenderer) {
   const oak = [[80, 32, 28], [73, 30, 25], [87, 34, 32]]
   const ash = [[86, 30, 36], [79, 30, 32], [92, 27, 39]]
@@ -206,6 +240,29 @@ export function createPlants(renderer: THREE.WebGLRenderer) {
     }
     return geometry(m.build())
   })()
+  // The same clipped, for gardens: leaves just clear of the solid middle.
+  const clipped = (() => {
+    const [m, r] = [new Mesher(), rng(32)]
+    for (let i = 0; i < 44; i++) {
+      const side = r()
+      const x = (r() - 0.5) * 2.3
+      const at = side < 0.35 ? [x, 0.15 + r() * 1.1, 0.42] : side < 0.7 ? [x, 0.15 + r() * 1.1, -0.42] : [x, 1.3, (r() - 0.5) * 0.7]
+      const n = side < 0.35 ? [0, 0.35, 1] : side < 0.7 ? [0, 0.35, -1] : [0, 1, 0]
+      const ao = 0.5 + 0.5 * Math.min(1, at[1] / 1.1)
+      card(m, r, at, 0.6 + r() * 0.2, at.map((v, k) => v - n[k]), [ao, ao, ao * 0.95])
+    }
+    return geometry(m.build())
+  })()
+  /** A round bush, 1 m high. */
+  const shrub = (() => {
+    const [m, r] = [new Mesher(), rng(33)]
+    for (let i = 0; i < 46; i++) {
+      const v = new THREE.Vector3(r() - 0.5, r() * 0.75 - 0.2, r() - 0.5).normalize().multiplyScalar(0.34 + r() * 0.14)
+      const ao = 0.45 + 0.55 * Math.min(1, (v.y + 0.45) / 0.7)
+      card(m, r, [v.x, v.y + 0.42, v.z], 0.4 + r() * 0.2, [0, 0.35, 0], [ao, ao, ao * 0.95])
+    }
+    return geometry(m.build())
+  })()
   const hedgeLeaf = plant(new THREE.MeshLambertMaterial({ map: maps.thorn, alphaTest: 0.38, side: THREE.DoubleSide, vertexColors: true }), { sway: 0.006, fade: HEDGE })
 
   // Grass: three crossed cards of blades.
@@ -272,7 +329,10 @@ export function createPlants(renderer: THREE.WebGLRenderer) {
     HEDGE,
     GRASS,
     hedge: { geometry: hedge, material: hedgeLeaf },
+    clipped: { geometry: clipped, material: hedgeLeaf },
+    shrub: { geometry: shrub, material: hedgeLeaf },
     grass: { geometry: tuft(0.95, 0.42), material: grassy(blades(41, false)) },
     parsley: { geometry: tuft(1.0, 0.85), material: grassy(blades(42, true)) },
+    flowers: { geometry: tuft(0.95, 0.75), material: plant(new THREE.MeshLambertMaterial({ map: border(), alphaTest: 0.32, side: THREE.DoubleSide, vertexColors: true }), { sway: 0.05, fade: HEDGE }) },
   }
 }

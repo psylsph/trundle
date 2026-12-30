@@ -21,7 +21,7 @@ function work({ id, kind, x, y, bytes }: Job): [Done, Transferable[]] {
     ]
   }
   const square = buildSquare(parse(bytes), x, y)
-  const plants = square.cells.flatMap((c) => [c.trees, c.hedge, c.grass, c.parsley])
+  const plants = square.cells.flatMap((c) => [c.trees, c.hedge, c.grass, c.parsley, c.flowers, c.clipped, c.shrubs])
   return [
     { id, square },
     [

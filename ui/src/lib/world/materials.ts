@@ -2,7 +2,7 @@
 import * as THREE from 'three'
 import { canvas, picture } from './draw'
 import { facades } from './facades'
-import { paving } from './paving'
+import { paving, slabs } from './paving'
 import { tarmac } from './road'
 import { clamp, hash, lerp, noise, rng } from './util'
 
@@ -30,6 +30,53 @@ function detailPicture(): THREE.Texture {
     d.putImageData(img, 0, 0)
   }
   return picture(dc, { repeat: true, srgb: false })
+}
+
+/** The face of a clipped hedge. */
+function leafPicture(): THREE.Texture {
+  const [c, g] = canvas(256)
+  const r = rng(25)
+  g.fillStyle = 'hsl(84 34% 7%)'
+  g.fillRect(0, 0, 256, 256)
+  for (let i = 0; i < 2600; i++) {
+    const [x, y, a, l] = [r() * 256, r() * 256, r() * 3.14, 5 + r() * 5]
+    // The later ones are nearer, and catch more light.
+    g.fillStyle = `hsl(${72 + r() * 16} ${28 + r() * 10}% ${9 + 19 * (i / 2600) * r() + r() * 6}%)`
+    for (const dx of [-256, 0, 256])
+      for (const dy of [-256, 0, 256]) {
+        if (x + dx < -12 || x + dx > 268 || y + dy < -12 || y + dy > 268) continue
+        g.beginPath()
+        g.ellipse(x + dx, y + dy, l, l * 0.55, a, 0, 7)
+        g.fill()
+      }
+  }
+  return picture(c, { repeat: true })
+}
+
+/** Blades of grass from above, paler or darker than the ground they are on. */
+function bladesPicture(): THREE.Texture {
+  const [c, g] = canvas(512)
+  const r = rng(24)
+  g.fillStyle = '#6a6a6a'
+  g.fillRect(0, 0, 512, 512)
+  g.lineCap = 'round'
+  for (let i = 0; i < 15000; i++) {
+    // Lying mostly one way, in tufts, with the later ones on top and paler.
+    const [x, y, a] = [r() * 512, r() * 512, r() * 6.28]
+    const v = 50 + 120 * (i / 15000) * r() + 40 * r()
+    const l = 7 + r() * 17
+    g.strokeStyle = `rgba(${v},${v},${v},.8)`
+    g.lineWidth = 1 + r() * 1.4
+    for (const dx of [-512, 0, 512])
+      for (const dy of [-512, 0, 512]) {
+        if (x + dx < -30 || x + dx > 542 || y + dy < -30 || y + dy > 542) continue
+        g.beginPath()
+        g.moveTo(x + dx, y + dy)
+        g.lineTo(x + dx + Math.cos(a) * l, y + dy + Math.sin(a) * l)
+        g.stroke()
+      }
+  }
+  return picture(c, { repeat: true, srgb: false })
 }
 
 function roadPicture(
@@ -133,10 +180,11 @@ function sheetPicture(): THREE.Texture {
  * Ground: its own colours from above, with grain up close. `far` is the hills
  * beyond, which sink out of sight below the squares.
  */
-export function ground(map: THREE.Texture, detail: THREE.Texture, far: boolean) {
+export function ground(map: THREE.Texture, [detail, blades]: THREE.Texture[], far: boolean) {
   const m = new THREE.MeshLambertMaterial({ map })
   m.onBeforeCompile = (s) => {
     s.uniforms.detail = { value: detail }
+    s.uniforms.blades = { value: blades }
     s.uniforms.near = NEAR
     s.vertexShader = s.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec2 vLand; uniform vec3 near;')
@@ -147,13 +195,18 @@ export function ground(map: THREE.Texture, detail: THREE.Texture, far: boolean) 
         ${far ? 'transformed.y -= .6 + 16. * (1. - smoothstep(near.z - 130., near.z - 50., distance(vLand, near.xy)));' : ''}`,
       )
     s.fragmentShader = s.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform sampler2D detail; varying vec2 vLand;')
+      .replace('#include <common>', '#include <common>\nuniform sampler2D detail, blades; varying vec2 vLand;')
       .replace(
         '#include <map_fragment>',
         `#include <map_fragment>
         float fine = texture2D(detail, vLand / 5.3).r, mid = texture2D(detail, vLand / 37. + .3).r, wide = texture2D(detail, vLand / 310.).r;
         float close = 1. - smoothstep(20., 160., vFogDepth);
         diffuseColor.rgb *= 1. + (fine - .5) * mix(.25, 1.0, close) + (mid - .5) * .7 + (wide - .5) * .6;
+        // Only where it is green, and only as near as blades can be told apart.
+        float grassy = smoothstep(1.02, 1.25, diffuseColor.g / max(diffuseColor.r, .001)) * (1. - smoothstep(8., 32., vFogDepth));
+        if (grassy > 0.) {
+          diffuseColor.rgb *= 1. + (texture2D(blades, vLand / 1.9).r - .42) * 1.7 * grassy;
+        }
         diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.18, 1.02, .72), smoothstep(.45, .8, mid) * .55);`,
       )
   }
@@ -176,8 +229,17 @@ export function createMaterials() {
     plain: tarmac(roadPicture(3, {})),
     track: road(roadPicture(4, { track: true })),
     pavement: paving(),
+    path: new THREE.MeshLambertMaterial({
+      map: slabs(),
+      vertexColors: true,
+      ...both,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    }),
     verge: cloth(vergePicture(), { vertexColors: true }),
     hedge: new THREE.MeshLambertMaterial({ vertexColors: true, ...both }),
+    clipped: new THREE.MeshLambertMaterial({ map: leafPicture(), vertexColors: true, ...both }),
     trim: new THREE.MeshLambertMaterial({ vertexColors: true, ...both }),
     // Their light is set by the hour.
     lamp: new THREE.MeshBasicMaterial(both),
@@ -193,5 +255,5 @@ export function createMaterials() {
     ...facades(),
     barnRoof: cloth(sheet, { color: 0xb8bcb8, vertexColors: true }),
   }
-  return { parts, detail: detailPicture() }
+  return { parts, detail: [detailPicture(), bladesPicture()] }
 }

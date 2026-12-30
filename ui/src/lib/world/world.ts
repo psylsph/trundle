@@ -407,7 +407,7 @@ export class World {
     for (const [name, m] of Object.entries(built.parts)) {
       const mesh = new THREE.Mesh(geometry(m), this.materials.parts[name])
       mesh.receiveShadow = true
-      mesh.castShadow = !['main', 'lined', 'plain', 'track', 'pavement', 'verge'].includes(name)
+      mesh.castShadow = !['main', 'lined', 'plain', 'track', 'pavement', 'verge', 'path'].includes(name)
       if (name === 'pool' || name === 'lamp') mesh.castShadow = mesh.receiveShadow = false
       group.add(mesh)
     }
@@ -537,7 +537,7 @@ export class World {
         return [v, v, v * 0.96]
       })
     })
-    const { hedge, grass, parsley } = plants
+    const { hedge, grass, parsley, flowers, clipped, shrub } = plants
     many(
       hedge.geometry,
       hedge.material,
@@ -556,6 +556,17 @@ export class World {
     }
     many(grass.geometry, grass.material, split(cell.grass, TUFT), q.grass, 0, even, blade)
     many(parsley.geometry, parsley.material, split(cell.parsley, TUFT), q.grass, 0, even, blade)
+    // Their solid middles cast the shadows.
+    const leafy = (o: Float32Array): [number, number, number] => {
+      const v = 0.85 + 0.3 * hash(o[0] + ox, o[1] + oy, 36)
+      return [v, v, v * 0.92]
+    }
+    many(clipped.geometry, clipped.material, split(cell.clipped, HEDGE), q.hedge, 0, (h) => [1, h[3], h[5]], leafy)
+    many(shrub.geometry, shrub.material, split(cell.shrubs, TUFT), q.hedge, SHADE_HEDGE, even, leafy)
+    many(flowers.geometry, flowers.material, split(cell.flowers, TUFT), q.hedge, 0, even, (t) => {
+      const v = 0.85 + 0.3 * hash((t[0] + ox) * 5, (t[1] + oy) * 5, 35)
+      return [v, v, v]
+    })
     cell.planted = group
     plot.group.add(group)
   }

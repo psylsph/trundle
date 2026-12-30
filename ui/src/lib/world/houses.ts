@@ -52,6 +52,9 @@ export function boxes(ring: Point[]) {
   return { found, out: (x: number, y: number) => [x * cs - y * sn, x * sn + y * cs] }
 }
 
+/** Any smaller is a shed or a garage, square metres. */
+export const SMALLEST = 34
+
 type Box = [number, number, number, number]
 /** A long building on a slope steps down it, at every drop of this, metres. */
 const DROP = 0.9
@@ -161,6 +164,8 @@ export function buildHouses(
   height: (x: number, y: number) => number,
   part: (name: string) => Mesher,
   road: (x: number, y: number) => Point | null = () => null,
+  /** Told of every front door: whose, where, and the way out of it. */
+  onDoor: (ring: number, at: Point, out: Point) => void = () => {},
 ) {
   const centres = rings.map(centre)
   const together = joined(rings)
@@ -173,7 +178,7 @@ export function buildHouses(
     const whole = found.reduce((a, b) => a + (b[2] - b[0]) * (b[3] - b[1]), 0)
     const [bx0, by0, bx1, by1] = found[0]
     const [deep, wide] = [Math.min(bx1 - bx0, by1 - by0), Math.max(bx1 - bx0, by1 - by0)]
-    const shed = whole < 34
+    const shed = whole < SMALLEST
     const large = whole > 240
     const amongHomes = near >= 4
     /** A terrace drawn as one, or a school or shop, or else a farm building. */
@@ -301,6 +306,8 @@ export function buildHouses(
           // Between two windows.
           const s = ((k * per + 1 + Math.floor(swing * (per - 1))) * l) / bays
           const top = floor + Math.min(2.05, storey - 0.05)
+          const sill = W(s, floor)
+          onDoor(which, [sill[0], -sill[2]], [f[0], -f[2]])
           patch(paint([0.8, 0.8, 0.77]), s - 0.56, s + 0.56, lo, top + 0.08, 0.03)
           patch(paint(DOORS[Math.floor(r() * DOORS.length)]), s - 0.45, s + 0.45, floor, top, 0.045)
           patch(paint([0.05, 0.07, 0.09]), s - 0.22, s + 0.22, top - 0.6, top - 0.2, 0.055)

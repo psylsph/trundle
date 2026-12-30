@@ -7,6 +7,7 @@ import { patch } from './hills'
 import { hourAt, sunAt } from './hour'
 import { along, headings } from './join'
 import { leftOf, Line } from './line'
+import { buildGarden, plotsOf, within, type Garden, type Place } from './gardens'
 import { knee } from './riders'
 import { teachShadows } from './shade'
 import type { Companion, Frame } from '../types'
@@ -502,5 +503,64 @@ describe('the light', () => {
     expect(once).toContain('irradiance *= 1. +')
     teachShadows()
     expect(THREE.ShaderChunk.lights_fragment_begin).toBe(once)
+  })
+})
+
+describe('gardens', () => {
+  const house = (x: number, y: number, w = 9, d = 7) => [[x, y], [x + w, y], [x + w, y + d], [x, y + d]]
+  // A road along y = 0, and three houses behind it, the first two joined.
+  const place: Place = {
+    corner: [430_080, 102_000],
+    onWay: (_, y) => Math.abs(y) < 3,
+    isWild: () => false,
+    road: (x) => [x, 0],
+  }
+  const rings = [house(20, 12), house(29, 12), house(50, 12), house(80, 12, 4, 4)]
+
+  it('share out the ground between houses, and none is for a shed', () => {
+    const plots = plotsOf(rings, place)
+    expect(plots).toHaveLength(3)
+    // Every garden holds its own house, and no place is in two of them.
+    plots.forEach((p, i) => expect(within(p.ring, rings[i][0][0] + 4.5, 15)).toBe(true))
+    for (let x = 0; x < 100; x += 1.37)
+      for (let y = -5; y < 50; y += 1.61)
+        expect(plots.filter((p) => within(p.ring, x, y)).length).toBeLessThan(2)
+    // They stop short of the road.
+    for (const p of plots) for (const [, y] of p.ring) expect(y).toBeGreaterThan(3)
+  })
+
+  it('stay off the road and leave the way to the door open', () => {
+    const parts: Record<string, Mesher> = {}
+    const garden: Garden = {
+      ...place,
+      height: () => 10,
+      onHouse: (x, y) => rings.some((r) => within(r, x, y)),
+      part: (name) => (parts[name] ??= new Mesher()),
+      fenced: new Set(),
+      pave: () => {},
+      hedge: () => {},
+      flowers: () => {},
+      shrub: () => {},
+      tree: () => {},
+    }
+    const plots = plotsOf(rings, place)
+    const doors = [24, 33, 54].map((x) => ({ at: [x, 12], out: [0, -1] }))
+    plots.forEach((p, i) => buildGarden({ ...p, edge: 'wall' }, [doors[i]], garden))
+    expect(parts.path.i.length).toBeGreaterThan(0)
+    // What faces up is the right way out: its corners go anticlockwise.
+    for (const { p, n, i } of Object.values(parts))
+      for (let k = 0; k < i.length; k += 3) {
+        const [a, b, c] = [0, 1, 2].map((j) => i[k + j] * 3)
+        if (n[a + 1] < 0.9) continue
+        const up = (p[b + 2] - p[a + 2]) * (p[c] - p[a]) - (p[b] - p[a]) * (p[c + 2] - p[a + 2])
+        expect(up).toBeGreaterThan(0)
+      }
+    const { p } = parts.walls
+    expect(p.length).toBeGreaterThan(0)
+    for (let i = 0; i < p.length; i += 3) {
+      const [x, y] = [p[i], -p[i + 2]]
+      expect(Math.abs(y)).toBeGreaterThan(2.5)
+      if (y < 6) for (const d of doors) expect(Math.abs(x - d.at[0])).toBeGreaterThan(0.6)
+    }
   })
 })

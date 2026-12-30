@@ -92,6 +92,8 @@ routes directly (partners only, and its terms allow only its own export).
   render, timber, tiles and boards, five roofs with thatch among them, doors,
   porches and chimneys. Stronger daylight: shadows as far as 300 m or more,
   shadows of clouds, darker shade (PLAN.md §9)
+- Gardens: walls, fences, hedges, paths, drives, lawns and flowers, and blades
+  of grass close to the road
 - **My Komoot Routes** opens komoot in the browser, and a GPX file downloaded
   there is picked up by itself. Saved routes have readable names, can be
   renamed, and are shown on a map of where they are

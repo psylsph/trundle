@@ -35,3 +35,24 @@ export function paving(): THREE.Material {
   map.wrapT = THREE.RepeatWrapping
   return new THREE.MeshLambertMaterial({ map, side: THREE.DoubleSide })
 }
+
+/** Slabs and gravel for garden paths and drives, pale so that each is tinted. */
+export function slabs(): THREE.Texture {
+  const [c, g] = canvas(256)
+  const r = rng(22)
+  g.fillStyle = '#8d8d8d'
+  g.fillRect(0, 0, 256, 256)
+  const [across, up] = [4, 8]
+  for (let j = 0; j < up; j++)
+    for (let i = 0; i <= across; i++) {
+      const v = 178 + r() * 60
+      g.fillStyle = `rgb(${v},${v},${v})`
+      g.fillRect((i - (j % 2) / 2) * 64 + 2, j * 32 + 2, 60, 28)
+    }
+  for (let i = 0; i < 9000; i++) {
+    const v = r() < 0.5 ? 90 : 255
+    g.fillStyle = `rgba(${v},${v},${v},.2)`
+    g.fillRect(r() * 256, r() * 256, 1 + r() * 2, 1 + r() * 2)
+  }
+  return picture(c, { repeat: true })
+}

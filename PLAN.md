@@ -534,6 +534,12 @@ at 1920x1000:
   or thatched roofs (1 in 5 lone cottages, 1 in 25 in streets). Streets are
   alike within 130 m. The pictures are layers of one stack, so a square of
   houses is only a few draw calls. The map does not say what a house is made of.
+- **Gardens** (30 December 2026; `gardens.ts`): the map has no plots, so each
+  house gets the ground nearer to it than to its neighbours, as far as the
+  road: a low wall, pickets, a clipped hedge or nothing in front (streets
+  mostly alike), tall fences behind, a path to each front door, a drive where
+  there is room, lawn, beds, bushes and small trees. Grass shows its blades
+  within 32 m. About 2 ms a frame on a street full of houses.
 - **Daylight** (30 December 2026; the rider found the day flat, and dusk
   better): the sky fills the shade with about a fifth of the sun's strength;
   far shadows come from a second map drawn only every 40 m (`shade.ts`, which
