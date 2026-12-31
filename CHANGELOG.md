@@ -2,7 +2,7 @@
 
 What each version of Trundle brought, newest first.
 
-## Not Yet Released
+## 1.2.0 (31 December 2026)
 
 ### New
 - **Favourites:** star a route under Saved Routes, and it comes first in the Route menu.
