@@ -91,6 +91,8 @@ export interface Look {
   falling: number
   /** How wintry the light is, 0 to 1 (`hour.ts`). */
   winter: number
+  /** And how summery. */
+  summer: number
 }
 
 export function lookOf(day: number): Look {
@@ -115,6 +117,8 @@ export function lookOf(day: number): Look {
     blooms: one([[15, 0.02], [65, 0.1], [90, 0.4], [128, 0.75], [165, 1], [220, 1], [298, 0.35], [325, 0.03]]),
     litter: day < 200 ? 1 - smooth(85, 135, day) : smooth(285, 325, day),
     falling: one([[15, 0.1], [128, 0.3], [196, 1], [262, 1.3], [300, 3], [332, 1.6], [350, 0.2]]),
+    // Neither at the same time as the other.
+    summer: one([[120, 0], [152, 1], [228, 1], [255, 0]]),
     winter: one([[25, 1], [80, 0.35], [120, 0], [255, 0], [298, 0.3], [335, 1]]),
   }
 }

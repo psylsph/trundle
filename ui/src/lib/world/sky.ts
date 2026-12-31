@@ -1,7 +1,7 @@
 // The sky, and the light it gives everything.
 import * as THREE from 'three'
 import { wind } from './draw'
-import { lightOn, type Hour } from './hour'
+import { lightOn, type Hour, type Year } from './hour'
 import { teachShadows } from './shade'
 import { hash } from './util'
 import type { Air } from './weather'
@@ -28,6 +28,7 @@ const DOME = {
   night: { value: 0 },
   cover: { value: 0 },
   mist: { value: 0 },
+  fair: { value: 0 },
   uTime: wind,
 }
 
@@ -41,7 +42,7 @@ function dome(): THREE.Mesh {
       uniforms: DOME,
       vertexShader: 'varying vec3 vDir; void main(){ vDir = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }',
       fragmentShader: `
-        varying vec3 vDir; uniform vec3 sunDir, zenith, rim, sunCol; uniform float uTime, night, cover, mist;
+        varying vec3 vDir; uniform vec3 sunDir, zenith, rim, sunCol; uniform float uTime, night, cover, mist, fair;
         float h(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
         float n(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.-2.*f); return mix(mix(h(i), h(i+vec2(1,0)), f.x), mix(h(i+vec2(0,1)), h(i+vec2(1,1)), f.x), f.y); }
         float fbm(vec2 p){ float a = .5, s = 0.; for (int i = 0; i < 4; i++){ s += a * n(p); p = p * 2.03 + 17.; a *= .5; } return s; }
@@ -62,7 +63,7 @@ function dome(): THREE.Mesh {
           }
           if (cover < 1. && d.y > .015) {
             vec2 p = d.xz / (d.y + .09) * 1.15 + uTime * .0025;
-            float body = fbm(p), thick = smoothstep(.47, .74, body);
+            float body = fbm(p), thick = smoothstep(.47 + .08 * fair, .74, body);
             // Thicker towards the sun means darker: a cheap way to give clouds a lit side.
             float lit = clamp(.62 + (body - fbm(p + normalize(sunDir.xz + 1e-4) * .17)) * 3.2, 0., 1.);
             vec3 cloud = mix(mix(zenith, rim, .55) * .8, vec3(1.02) * mix(sunCol, vec3(1.), .55) * 1.15 * mix(1., .13, night), lit);
@@ -162,8 +163,8 @@ export function createSky(scene: THREE.Scene, renderer: THREE.WebGLRenderer) {
     /** What there is to reflect, as it is now. */
     reflect,
     /** Light everything for an hour. */
-    setHour(hour: Hour, winter: number, air: Air) {
-      const l = lightOn(hour, winter, air)
+    setHour(hour: Hour, year: Year, air: Air) {
+      const l = lightOn(hour, year, air)
       const [a, e] = [l.azimuth, l.elevation].map(THREE.MathUtils.degToRad)
       const was = SUN_DIR.clone()
       SUN_DIR.set(Math.sin(a) * Math.cos(e), Math.sin(e), -Math.cos(a) * Math.cos(e))
@@ -184,6 +185,7 @@ export function createSky(scene: THREE.Scene, renderer: THREE.WebGLRenderer) {
       DOME.sunCol.value.copy(sun.color)
       DOME.cover.value = l.cover
       DOME.mist.value = l.mist
+      DOME.fair.value = l.fair
       DOME.night.value = hour === 'dusk' ? 1 : 0
       renderer.toneMappingExposure = l.exposure
       LIT.drift.value.z = l.clouds

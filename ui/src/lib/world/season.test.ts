@@ -5,6 +5,7 @@ import { LIGHTS, lightOn, type Hour } from './hour'
 import { AIR, airAt, puddles, type Air } from './weather'
 import { inside } from './util'
 
+const NEITHER = { winter: 0, summer: 0 }
 const year = Array.from({ length: 366 }, (_, day) => day)
 
 describe('the time of year', () => {
@@ -53,15 +54,28 @@ describe('the time of year', () => {
   })
 
   it('the sun is lower and weaker in winter', () => {
-    const at = (day: number) => lightOn('day', lookOf(day).winter, AIR.clear)
-    expect(at(SEASONS.summer)).toEqual(LIGHTS.day)
+    const at = (day: number) => lightOn('day', lookOf(day), AIR.clear)
+    expect(at(120)).toEqual(LIGHTS.day)
     expect(at(SEASONS.winter).elevation).toBeLessThan(20)
     expect(at(SEASONS.winter).power).toBeLessThan(LIGHTS.day.power * 0.75)
   })
 
+  it('and higher and stronger in summer, under a bluer sky', () => {
+    const [spring, summer] = [120, SEASONS.summer].map((day) => lightOn('day', lookOf(day), AIR.clear))
+    expect(summer.elevation).toBeGreaterThan(45)
+    expect(summer.power).toBeGreaterThan(spring.power * 1.2)
+    expect(summer.zenith[2] / summer.zenith[0]).toBeGreaterThan(spring.zenith[2] / spring.zenith[0])
+    // One season at a time, and no jump from day to day.
+    for (const day of year) {
+      const [a, b] = [lookOf(day), lookOf((day + 1) % 365)]
+      expect(a.winter * a.summer).toBe(0)
+      expect(Math.abs(a.summer - b.summer)).toBeLessThan(0.05)
+    }
+  })
+
   it('rain takes the sun and the distance away, at any hour', () => {
     for (const hour of Object.keys(LIGHTS) as Hour[]) {
-      const [dry, wet] = [lightOn(hour, 0, AIR.clear), lightOn(hour, 0, AIR.rain)]
+      const [dry, wet] = [lightOn(hour, NEITHER, AIR.clear), lightOn(hour, NEITHER, AIR.rain)]
       expect(wet.power).toBeLessThan(dry.power * 0.2)
       expect(wet.haze).toBeGreaterThan(dry.haze * 2)
       expect(Math.max(...wet.rim)).toBeLessThan(Math.max(...dry.rim))
@@ -71,7 +85,7 @@ describe('the time of year', () => {
   })
 
   it('snow makes it lighter than rain, with less to see', () => {
-    const [wet, white] = [lightOn('day', 1, AIR.rain), lightOn('day', 1, AIR.snow)]
+    const [wet, white] = [lightOn('day', { winter: 1, summer: 0 }, AIR.rain), lightOn('day', { winter: 1, summer: 0 }, AIR.snow)]
     expect(white.rim[1]).toBeGreaterThan(wet.rim[1])
     expect(white.soil[1]).toBeGreaterThan(wet.soil[1])
     expect(white.haze).toBeGreaterThan(wet.haze)
@@ -79,7 +93,7 @@ describe('the time of year', () => {
 
   it('mist hides the most, and cloud next to nothing', () => {
     const { clear, cloudy, rain, snow, mist } = AIR
-    const [none, dull, wet, white, thick] = [clear, cloudy, rain, snow, mist].map((air) => lightOn('day', 0, air))
+    const [none, dull, wet, white, thick] = [clear, cloudy, rain, snow, mist].map((air) => lightOn('day', NEITHER, air))
     expect(thick.haze).toBeGreaterThan(2 * Math.max(wet.haze, white.haze))
     expect(dull.haze).toBeLessThan(wet.haze / 2)
     // A weak sun, and lighter than when it rains.

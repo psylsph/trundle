@@ -240,7 +240,7 @@ export class World {
   /** Go on to what the weather is like by now. Little and often, it does not show. */
   drift() {
     this.air = airNow(this.weather)
-    this.sky.setHour(this.hour, this.look.winter, this.air)
+    this.sky.setHour(this.hour, this.look, this.air)
     this.soak()
     // Mirrors take longer, so now and then.
     const [{ air, at }, now] = [this.mirrored, performance.now()]
@@ -263,8 +263,8 @@ export class World {
   /** Change the time of day, or the weather. */
   setHour(hour: Hour, weather: Weather) {
     ;[this.hour, this.weather, this.air] = [hour, weather, airNow(weather)]
-    const { lamps, exposure } = lightOn(hour, this.look.winter, this.air)
-    this.sky.setHour(hour, this.look.winter, this.air)
+    const { lamps, exposure } = lightOn(hour, this.look, this.air)
+    this.sky.setHour(hour, this.look, this.air)
     this.soak()
     this.reflect()
     this.asleep = hour === 'dusk'

@@ -665,6 +665,9 @@ at 1920x1000:
   cloud between and 75 s to turn; roads dry over four minutes. It goes by the
   clock, not the ride, so sounds and scenery agree. Light follows twice a second;
   what cars and roads mirror only every few seconds, as that takes longer.
+- **Summer sun** (31 December 2026): from June to mid-August the afternoon sun
+  stands at 50° and not 30, a third stronger, under a deeper blue sky with fewer
+  clouds (`summer` in `season.ts`, `dryOn` in `hour.ts`).
 - **Left out:** sunbeams through trees (costly) and houses mirrored in puddles.
 
 ## 10. Recording, storage, privacy, Strava
