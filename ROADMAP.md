@@ -30,11 +30,10 @@ judged by feel and time, not against signed gradients.
 
 ### P1 — close the small gaps
 
-- **Stage C, in steps** (PLAN.md §9; the rider said yes on 2026-12-29): step 1,
-  the live world, is built and waits for a real ride. Step 2 is built
-  too: the route line on the road, turning at junctions, friends and ghost, and
-  railway bridges. Step 3, the check on Windows, passed on 2026-12-30: on the
-  high setting it held 60 fps almost constantly with a GTX 1650 Super.
+- **Stage C, in steps** (PLAN.md §9; the rider said yes on 2026-12-29): built.
+  Step 1 is the live world; step 2 the route line on the road, turning at
+  junctions, friends and ghost, and railway bridges. Step 3, the check on
+  Windows, passed on 2026-12-30: on the high setting it held 60 fps almost constantly with a GTX 1650 Super.
 
 ### P2 — backlog, in order
 
@@ -68,6 +67,14 @@ routes directly (partners only, and its terms allow only its own export).
 
 ## Recently done (29–31 December)
 
+- **One map of England** (Geofabrik, 1.7 GB) in place of the Overpass servers,
+  which were too often busy: it comes with the first map made, carries on if
+  interrupted, and is fetched again on a refresh only when over a week old
+  (PLAN.md §7). Checked against 44 saved tiles: the same roads and buildings
+- **Saved Maps** (was Downloaded Maps) lists the England map and clears up
+  unfinished downloads; setup shows where home is, asks for no area size, and
+  says when it has saved
+- The website and README show the scenery as it is now
 - **Corners and drives** in the detailed scenery: kerbs go round where roads
   meet, side roads ramp up to the road they join, and drives and paths reach
   the road over a dropped kerb with no hedge in the way (PLAN.md §9). A ride
@@ -121,7 +128,7 @@ routes directly (partners only, and its terms allow only its own export).
   downloading buildings), and settings are shared by every copy of the app
 - A route off the map is offered a map of its own: the strip along it, kept
   apart from home's, ridden from where the route starts
-- Area radius limited to 10 km, as the map grows by itself; frames a second
+- Home's map is 10 km round and grows by itself; frames a second
   shown in the corner of the ride
 - Ride sounds: wind and tyre noise that grow with speed, loose stones off road,
   and freewheel clicks when coasting, all made in `ui/src/lib/sound.ts`; on at
@@ -143,7 +150,7 @@ routes directly (partners only, and its terms allow only its own export).
 - GPX routes: parts with no road near them ride on the file's own line as a
   track (white in the preview); a route starting away from home offers to
   ride there first or start there, and a ride cut short on the way carries on
-- Downloaded Maps: see, delete and move home to kept areas, so a kept area
+- Saved Maps: see, delete and move home to kept areas, so a kept area
   opens for picking a home with no internet; 1920x1000 window
 
 ## Recently done (2026-12-29)
@@ -156,7 +163,6 @@ routes directly (partners only, and its terms allow only its own export).
   of each 100 km square is fetched by byte range and kept, overlaps dropped
   (PLAN.md §7)
 - Display settings during a ride, full screen (F11), and a bigger window
-- Setup shows the saved area's radius and what is really left to download
 - 3D ground: road heights without steps, open underpasses, far hills kept on
   disk
 - Generate route: distance, terrain (flat, rolling, hilly) and shape (loop,
@@ -188,7 +194,7 @@ routes directly (partners only, and its terms allow only its own export).
 | 5 | Stage 1: `src-tauri` shell + full UI (connection screen, debug panel, map) | ✅ |
 | 6 | `ride-data`: sources, tile grid, cache, prefetch | ✅ |
 | 7 | Graph build + elevation + `AreaPack` | ✅ (home-hill check passed) |
-| 8 | First run, loader, offline relaunch, 2D ride UI, junction panel, live area extension | ✅ (cached-area viewer open) |
+| 8 | First run, loader, offline relaunch, 2D ride UI, junction panel, live area extension | ✅ |
 | 9 | Real trainer: `FtmsTrainer` + `BtleLink`, reconnect/fade/auto-pause, feel slider | ✅ (Stage 3 gate met: 56-minute ride) |
 | 10 | v1: recorder + crash recovery, past rides + FIT, heart rate, summary, GPX, take me home, generated routes, friends/ghost | ✅ |
 | 11 | Stage B pitched map live; Stage C built and checked on Windows | ✅ |

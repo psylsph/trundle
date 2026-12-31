@@ -5,6 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Trundle — ride the roads round home on your turbo trainer</title>
 <meta name="description" content="A desktop app that drives a Wahoo KICKR CORE so trainer resistance follows the real gradient of the road round home. Open source, Tauri + Rust, no accounts, no servers.">
+<meta property="og:title" content="Trundle: the roads round home, on the turbo">
+<meta property="og:description" content="Ride real English roads indoors, with every hill where it should be. Free and open source.">
+<meta property="og:image" content="https://psylsph.github.io/trundle/img/ride.jpg">
 <link rel="stylesheet" href="styles.css">
 <link rel="icon" href="img/icon.png" type="image/png">
 </head>
@@ -28,50 +31,57 @@
     <div class="hero-text">
       <h1>Trundle</h1>
       <p class="lede">The roads round home, on the turbo.</p>
-      <p class="sub">Trundle connects to your Wahoo KICKR CORE over Bluetooth and
-      makes the trainer&rsquo;s resistance follow the real gradient of the road in front
-      of you. Set home once, pedal out, and roam the real streets around you &mdash;
-      your known hills arrive at the right moment, at the right effort.</p>
+      <p class="sub">Set your home, get on the bike and pedal out of your own front
+      door. Trundle builds the real roads around you and makes your Wahoo KICKR CORE
+      follow the gradient of the one you are on, so the hills you know arrive where
+      they should and feel the way they should.</p>
       <div class="cta">
         <a class="btn primary" href="https://github.com/psylsph/trundle/releases/latest">Download for Windows</a>
-        <a class="btn" href="#download">All platforms</a>
+        <a class="btn" href="#download">Linux and Other Files</a>
       </div>
-      <p class="fine">Free and open source &middot; no accounts, no servers, no multiplayer &middot; works offline once your area is downloaded</p>
+      <p class="fine">Free and open source &middot; no account, no adverts, no tracking &middot; maps cover England</p>
     </div>
-    <img class="shot hero-shot" src="img/start.png" alt="The Trundle start screen: ride from home, load a GPX route, try the demo village, and a panel to pick trainer, heart rate and gradient feel">
+    <a class="hero-shot" href="img/ride.jpg"><img class="shot" src="img/ride.jpg" alt="Riding a village road in summer: a friend alongside, two more ahead, green hills beyond, and power, speed, gradient and heart rate across the top"></a>
   </section>
 
   <section id="features" class="wrap">
     <h2>What it does</h2>
     <div class="grid">
       <article class="card">
-        <h3>Real roads, real gradients</h3>
-        <p>An OpenStreetMap road graph with elevation from 1&nbsp;m LIDAR &mdash;
-        Environment Agency data in England &mdash; cleaned, smoothed and graded.</p>
+        <h3>Real roads, real hills</h3>
+        <p>Roads come from OpenStreetMap and heights from the Environment Agency&rsquo;s 1&nbsp;m laser survey of England. The strip along the bottom shows the next kilometre, coloured by how steep it is.</p>
       </article>
       <article class="card">
-        <h3>Gradient feel</h3>
-        <p>A slider decides how much of the true hill the trainer gives you:
-        100% is the real gradient, the default is a gentler 50%.</p>
+        <h3>Go where you like</h3>
+        <p>There is no set course. Choose your way at each junction, turn round whenever you want, and press <em>Take Me Home</em> when your legs have had enough. The map grows as you ride.</p>
       </article>
       <article class="card">
-        <h3>Free rides</h3>
-        <p>Choose a direction at every junction, U-turn at the edge of the map,
-        and <em>take me home</em> routes you back.</p>
+        <h3>Or follow a route</h3>
+        <p>Ask for a distance, how hilly, and a loop or one way, on or off road, past places you pick on the map. Or import a GPX file, from anywhere in England.</p>
       </article>
       <article class="card">
-        <h3>GPX routes</h3>
-        <p>Load a route and follow it, or leave it at any time and roam.</p>
+        <h3>Scenery from the map</h3>
+        <p>Hedges, houses, gardens and bridges stand where the map says they do. Pick the season, the time of day and the weather, or let the weather change as you go.</p>
       </article>
       <article class="card">
-        <h3>Rides that survive</h3>
-        <p>Every ride is recorded at 1&nbsp;Hz and survives a crash. Export as FIT &mdash;
-        Strava accepts it.</p>
+        <h3>Company if you want it</h3>
+        <p>Ride with simulated friends at an easy, steady or brisk pace, and tuck in behind them for less wind. Passing cyclists wave.</p>
       </article>
       <article class="card">
-        <h3>Offline &amp; test mode</h3>
-        <p>Download a place once and ride it with no network. No trainer? Test mode
-        simulates one and you ride with the keyboard.</p>
+        <h3>Race yourself</h3>
+        <p>Climbs and sprints are picked out of your past rides, each with your best time to beat. Or race the ghost of a whole ride.</p>
+      </article>
+      <article class="card">
+        <h3>As hard as you choose</h3>
+        <p>Gradient Feel sets how much of each hill the trainer gives you: 100% is the real thing, and it starts at a gentler 50%. A Bluetooth strap adds heart rate and zones.</p>
+      </article>
+      <article class="card">
+        <h3>Your rides are yours</h3>
+        <p>Every ride is saved on your computer as you go, so a crash loses next to nothing. Export a FIT file for Strava, and leave out the first and last 200&nbsp;m to hide your front door.</p>
+      </article>
+      <article class="card">
+        <h3>No trainer? Try it anyway</h3>
+        <p>Test mode simulates a bike that you ride from the keyboard, and the demo village needs no download at all.</p>
       </article>
     </div>
   </section>
@@ -80,14 +90,32 @@
     <h2>Screens</h2>
     <div class="shots">
       <figure>
-        <img class="shot" src="img/start.png" alt="Start screen with trainer, heart rate and gradient-feel controls">
-        <figcaption>The start screen: pick your trainer, heart rate and how much of the hill you want to feel.</figcaption>
+        <a href="img/third.jpg"><img class="shot" src="img/third.jpg" loading="lazy" alt="A rider in pink seen from behind, climbing a hedge-lined lane towards green hills in summer"></a>
+        <figcaption>3rd person view, on the way up a climb near Castleton, Derbyshire.</figcaption>
       </figure>
       <figure>
-        <img class="shot" src="img/setup.png" alt="First-run setup screen: rider weight, area radius, and home postcode search">
-        <figcaption>First run: set up your weight and area, then click the road outside your door.</figcaption>
+        <a href="img/snow.jpg"><img class="shot" src="img/snow.jpg" loading="lazy" alt="Riders on a snowy lane with bare trees and frosted hedges"></a>
+        <figcaption>Snow on the same lane. Choose the weather, or let it change as you ride.</figcaption>
+      </figure>
+      <figure>
+        <a href="img/evening.jpg"><img class="shot" src="img/evening.jpg" loading="lazy" alt="Riders with their lights on under a low sun, among autumn trees"></a>
+        <figcaption>A low sun on an autumn evening, with a friend, and the ghost of an earlier ride up the road.</figcaption>
+      </figure>
+      <figure>
+        <a href="img/rain.jpg"><img class="shot" src="img/rain.jpg" loading="lazy" alt="Riders on a wet, shining road under a grey sky"></a>
+        <figcaption>Rain on the road. The weather changes what you see and hear, never how the ride feels.</figcaption>
+      </figure>
+      <figure>
+        <a href="img/map3d.jpg"><img class="shot" src="img/map3d.jpg" loading="lazy" alt="A 3D map with the route climbing into a steep valley and a panel to choose the way at the next junction"></a>
+        <figcaption>The 3D map, with the next junction coming up. A flat map is there too.</figcaption>
+      </figure>
+      <figure>
+        <a href="img/route.jpg"><img class="shot" src="img/route.jpg" loading="lazy" alt="A route preview with the shape of an 18 km loop and its hills"></a>
+        <figcaption>A made-up route: ask for another until you like the look of one.</figcaption>
       </figure>
     </div>
+    <p class="fine shots-note">All taken in test mode with Detailed Scenery on High, which likes a good
+    graphics card. Lower settings, and the 2D and 3D maps, ask for less.</p>
   </section>
 
   <section id="download" class="wrap">
@@ -96,11 +124,14 @@
       <thead><tr><th>File</th><th>Platform</th></tr></thead>
       <tbody>
         <tr><td><code>Windows-MSI-&hellip;.msi</code></td><td><strong>Windows</strong> 10/11, x86_64 &mdash; the main build</td></tr>
-        <tr><td><code>Windows-Store-MSIX-...msix</code></td><td><strong>Windows</strong> &mdash; unsigned Microsoft Store submission package; not for direct installation</td></tr>
+        <tr><td><code>Windows-Store-MSIX-&hellip;.msix</code></td><td><strong>Windows</strong> &mdash; unsigned Microsoft Store submission package; not for direct installation</td></tr>
         <tr><td><code>Linux-Debian-x86_64-&hellip;.deb</code></td><td><strong>Linux</strong> &mdash; Debian/Ubuntu (x86_64)</td></tr>
         <tr><td><code>Linux-RPM-x86_64-&hellip;.rpm</code></td><td><strong>Linux</strong> &mdash; Fedora/RHEL/openSUSE (x86_64)</td></tr>
+        <tr><td><code>Linux-AppImage-x86_64-&hellip;.AppImage</code></td><td><strong>Linux</strong> &mdash; any distribution (x86_64), nothing to install</td></tr>
       </tbody>
     </table>
+    <p class="fine">The first map downloads about 3.5&nbsp;GB: one map of England, and the
+    heights round your home. After that you can ride with no internet.</p>
     <p class="fine">The installers are not code-signed, so Windows SmartScreen may warn
     about an unknown publisher &mdash; <em>More info &rarr; Run anyway</em>. You need
     Bluetooth LE and a KICKR CORE (or another FTMS trainer) to ride for real;

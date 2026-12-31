@@ -24,13 +24,19 @@ file.
 
 ### In version 1
 
+All built and ridden; version 1.0.0 came out on 31 December 2026.
+
 - Set home once; free rides start there
 - Free ride with junction choices, U-turns and "take me home"
 - Load and follow a GPX file, and leave it at any time
-- KICKR CORE control over Bluetooth, with a gradient-feel setting
+- Made-up routes by distance, terrain and shape, past chosen places
+- Riding friends, the ghost of a past ride, and climbs and sprints to race
+- KICKR CORE control over Bluetooth, with a gradient-feel setting, and a
+  heart rate strap
 - **Test mode:** a simulated bike driven from the keyboard
 - Ride recording that survives a crash, and FIT export
-- 2D map first, then a 3D view
+- Four views: 2D map, 3D map, 3rd person and 1st person, with detailed scenery
+  through the seasons, the time of day and the weather
 - Offline riding in any area already downloaded
 
 ### Not in version 1
@@ -68,8 +74,8 @@ in a test, or from the command line.
 
 Answered 28 December 2026: main computer Windows (WebView2, so the Linux
 graphics uncertainty does not bite); home in England (EA 1 m DTM); one-ways
-obeyed; personal use only (no public release work); Svelte
-kept.
+obeyed; Svelte kept. It was to be for personal use only; since then it has
+become a public release (GitHub, and a Microsoft Store listing in `store/`).
 
 ## 3. Architecture and conventions
 
@@ -480,7 +486,7 @@ everything in between would have to be drawn as well. Whatever rides that route
 leaves the route. An unsaved file is saved once its map is there. Heights kept
 for one route never put another on home's map (`MapGround`); a home map with
 ground not joined to it is put right at the next start. Deleting the
-route deletes its map, and deleting the ground in Downloaded Maps does too, but
+route deletes its map, and deleting the ground in Saved Maps does too, but
 leaves the route.
 A route starting more than 100 m from home by road offers "Ride to the Start",
 the shortest way there and then the route as one, or "Start There"; the ride
@@ -491,7 +497,7 @@ log says which.
 Screens: first run (home, weight, trainer or sim); start (Free ride / Load
 GPX, trainer status, recent rides, crash-recovery offer); ride (world,
 essential figures, elevation strip, junction panel); summary (map, distance,
-time, climbing, average power, export); settings; downloaded maps (where they
+time, climbing, average power, export); settings; Saved Maps (where they
 are, delete, move home to one offline: `ride-data::areas`). The ride screen must be
 readable from two metres: power, speed, gradient largest.
 
@@ -693,8 +699,9 @@ at 1920x1000:
 - SQLite holds settings, the area catalogue and ride summaries. The summary
   screen (after a ride, or from Past Rides) works its figures out from the
   log; summaries in SQLite are not built and not needed so far.
-- Privacy: no analytics or account; map downloads reveal the rough area to the
-  services, so request whole tiles; offer to trim 200 m on export.
+- Privacy: no analytics or account; height and Ordnance Survey downloads reveal the
+  rough area to the services, so request whole tiles; roads come as one file of all
+  England, which reveals nothing; offer to trim 200 m on export.
 - Strava v1: export FIT, button opens the upload page. Direct upload later,
   optional: Standard Tier has needed a paid subscription since June 2026; if
   added, request only `activity:write`, OS credential store, system browser
