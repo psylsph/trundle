@@ -232,7 +232,8 @@ Data back, so test mode exercises everything except the radio.
 
 The start screen has a menu of saved routes, whichever trainer is used, and keeps
 the choice. Until one is chosen the KICKR starts from home, and test mode follows
-the newest route, so that it has real hills and turns to ride.
+the newest route, so that it has real hills and turns to ride. Routes starred in
+Saved Routes come first in it (`favourites.ts`).
 Routes stay in the app data dir, never in the repo: they show where the rider
 lives.
 

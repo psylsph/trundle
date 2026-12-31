@@ -410,7 +410,7 @@ describe('the ride button', () => {
   it('rides from home when there are no saved routes', async () => {
     const screen = await start()
     expect(screen.queryByTestId('route-choice')).toBeNull()
-    await fireEvent.click(screen.getByText('Ride from Home'))
+    await fireEvent.click(screen.getByText('Ride Now'))
     await screen.findByText('Error: no trainer in tests')
     expect(asked.map((a) => a.route)).toEqual([undefined])
   })
@@ -418,13 +418,15 @@ describe('the ride button', () => {
   it('follows a saved route in test mode, and keeps to it when another is added', async () => {
     saved.push('Hills')
     let screen = await start()
-    await fireEvent.click(await screen.findByText('Ride the Route'))
+    await screen.findByTestId('route-choice')
+    await fireEvent.click(screen.getByText('Ride Now'))
     await screen.findByText('Error: no trainer in tests')
     screen.unmount()
 
     saved.unshift('Newer')
     screen = await start()
-    await fireEvent.click(await screen.findByText('Ride the Route'))
+    await screen.findByTestId('route-choice')
+    await fireEvent.click(screen.getByText('Ride Now'))
     await screen.findByText('Error: no trainer in tests')
     expect(asked.map((a) => a.route)).toEqual(['Hills', 'Hills'])
   })
@@ -433,18 +435,16 @@ describe('the ride button', () => {
     saved.push('Hills')
     let screen = await start()
     await choose(await screen.findByTestId('route-choice'), '')
-    expect(screen.getByText('Ride from Home')).toBeTruthy()
     screen.unmount()
 
     // Remembered, until another is chosen.
     screen = await start()
     expect(await screen.findByTestId('route-choice')).toHaveProperty('value', '')
     await choose(screen.getByTestId('route-choice'), 'Hills')
-    expect(screen.getByText('Ride the Route')).toBeTruthy()
 
     await choose(screen.getByTestId('trainer'), 'kickr')
     expect(screen.getByTestId('route-choice')).toHaveProperty('value', 'Hills')
-    await fireEvent.click(screen.getByText('Ride the Route'))
+    await fireEvent.click(screen.getByText('Ride Now'))
     await screen.findByText('Error: no trainer in tests')
     expect(asked.map((a) => a.route)).toEqual(['Hills'])
   })
@@ -454,7 +454,7 @@ describe('the ride button', () => {
     const screen = await start()
     await choose(screen.getByTestId('trainer'), 'kickr')
     expect(await screen.findByTestId('route-choice')).toHaveProperty('value', '')
-    await fireEvent.click(screen.getByText('Ride from Home'))
+    await fireEvent.click(screen.getByText('Ride Now'))
     await screen.findByText('Error: no trainer in tests')
     expect(asked.map((a) => a.route)).toEqual([undefined])
   })
@@ -576,6 +576,39 @@ describe('routes', () => {
     await fireEvent.click(screen.getByText('Delete for Good'))
     await screen.findByText(/No saved routes yet/)
     expect(saved).toEqual([])
+  })
+
+  it('come first in the Route menu when starred, until the star is taken away or they are deleted', async () => {
+    saved.push('New', 'Pub', 'Hills')
+    const menu = (screen: { getByTestId: (id: string) => HTMLElement }) =>
+      [...screen.getByTestId('route-choice').children].map((e) =>
+        e instanceof HTMLOptGroupElement
+          ? [e.label, ...[...e.children].map((o) => o.textContent)]
+          : e.textContent,
+      )
+    let screen = await start()
+    await screen.findByTestId('route-choice')
+    expect(menu(screen)).toEqual(['New', 'Pub', 'Hills', 'None, Start from Home'])
+    await fireEvent.click(screen.getByText('Import or Open a Route'))
+    await fireEvent.click(await screen.findByLabelText('Favourite Hills'))
+    expect(screen.getByLabelText('Favourite Hills').getAttribute('aria-pressed')).toBe('true')
+    await fireEvent.click(screen.getByText('Back'))
+    const grouped = [['Favourites', 'Hills'], ['Other Routes', 'New', 'Pub'], 'None, Start from Home']
+    expect(menu(screen)).toEqual(grouped)
+    // The star changes the order only, not what is ridden.
+    expect(screen.getByTestId('route-choice')).toHaveProperty('value', 'New')
+    screen.unmount()
+
+    screen = await start()
+    await screen.findByTestId('route-choice')
+    expect(menu(screen)).toEqual(grouped)
+    await fireEvent.click(screen.getByText('Import or Open a Route'))
+    await fireEvent.click(await screen.findByLabelText('Favourite Pub'))
+    await fireEvent.click(screen.getByLabelText('Favourite Pub'))
+    expect(localStorage.getItem('favouriteRoutes')).toBe('["Hills"]')
+    await fireEvent.click(screen.getAllByText('Delete')[2])
+    await fireEvent.click(screen.getByText('Delete for Good'))
+    await vi.waitFor(() => expect(localStorage.getItem('favouriteRoutes')).toBe('[]'))
   })
 
   it('can be renamed, found on the map, and picked up from the browser', async () => {

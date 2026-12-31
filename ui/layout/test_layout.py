@@ -33,6 +33,7 @@ SIZES = [(1920, 1000), (1180, 760), (800, 560)]
 MOCK = """
 localStorage.setItem('trainer', '%s');
 localStorage.setItem('heart', 'strap');
+localStorage.setItem('favouriteRoutes', '["Sunday Loop"]');
 const ride = { file: 'a', started_unix_ms: 0, simulated: false, demo: false, trainer: 'KICKR',
   duration_s: 9000, distance_m: 60000, climbing_m: 900, average_power_w: 180,
   average_heart_rate_bpm: 140, zone_seconds: [600, 2400, 4200, 1500, 300], average_speed_mps: 6, max_speed_mps: 17, max_power_w: 900,

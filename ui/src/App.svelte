@@ -26,6 +26,7 @@
   import RoutePreview from './lib/RoutePreview.svelte'
   import Pins from './lib/Pins.svelte'
   import type { Pin } from './lib/pins'
+  import { readFavourites } from './lib/favourites'
   import { backdrop, picture } from './lib/backdrop'
   import Rides from './lib/Rides.svelte'
   import Routes from './lib/Routes.svelte'
@@ -97,6 +98,10 @@
   let settled = $state<string | null>(null)
   /** Saved routes, newest first. */
   let routes = $state.raw<RouteCard[]>([])
+  /** Names of the starred ones, which come first in the Route menu. */
+  let favourites = $state.raw(readFavourites())
+  const starred = $derived(routes.filter((r) => favourites.includes(r.name)))
+  const others = $derived(routes.filter((r) => !favourites.includes(r.name)))
   /** The route last chosen, on either trainer: '' for none, null if never chosen. */
   let chosen = $state(localStorage.getItem('testRoute'))
   /** What the ride button follows. Until one is chosen, test mode takes the newest route. */
@@ -299,6 +304,12 @@
   }
 </script>
 
+{#snippet choices(some: RouteCard[])}
+  {#each some as { name, title } (name)}
+    <option value={name}>{title}</option>
+  {/each}
+{/snippet}
+
 <svelte:window onkeydown={onKey} />
 
 <main>
@@ -368,6 +379,7 @@
     <Routes
       home={app?.setup?.home ?? null}
       bind:looking
+      bind:favourites
       onClose={closeRoutes}
       onOpen={(r) => (route = r)}
     />
@@ -455,7 +467,7 @@
         {#if busy}
           {real ? 'Finding Trainer…' : 'Loading…'}
         {:else}
-          {following ? 'Ride the Route' : 'Ride from Home'}
+          Ride Now
         {/if}
       </button>
       <label class="row">
@@ -505,9 +517,14 @@
             disabled={busy}
             data-testid="route-choice"
           >
-            {#each routes as { name, title } (name)}
-              <option value={name}>{title}</option>
-            {/each}
+            {#if starred.length}
+              <optgroup label="Favourites">{@render choices(starred)}</optgroup>
+              {#if others.length}
+                <optgroup label="Other Routes">{@render choices(others)}</optgroup>
+              {/if}
+            {:else}
+              {@render choices(routes)}
+            {/if}
             <option value="">None, Start from Home</option>
           </select>
         </label>

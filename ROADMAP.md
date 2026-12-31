@@ -122,7 +122,7 @@ routes directly (partners only, and its terms allow only its own export).
   longer shimmer; the middle of the track is ridden off road.
 - **My Komoot Routes** opens komoot in the browser, and a GPX file downloaded
   there is picked up by itself. Saved routes have readable names, can be
-  renamed, and are shown on a map of where they are
+  renamed and starred, and are shown on a map of where they are
 - A route's own path keeps to the file's line until it meets a road, and a
   building that a road runs right through is not drawn: no more riding through
   houses. A second map job waits its turn, and buildings load in the background

@@ -92,7 +92,7 @@ No trainer, account or sign-in is needed to test this app.
 1. Start Trundle. If the set-up screen opens, press Cancel.
 2. On the start screen, leave Trainer on "Simulated Bike (Test Mode)".
 3. Press Set Up Home, search for "Castleton, Derbyshire", choose the first result, click a road and press Save Home.
-4. Press Ride from Home, then 3 to pedal, and the Up and Down arrow keys to change power. Left and Right choose a way at junctions. Press Finish to end the ride.
+4. Press Ride Now, then 3 to pedal, and the Up and Down arrow keys to change power. Left and Right choose a way at junctions. Press Finish to end the ride.
 
 Step 3 needs an internet connection. It downloads about 3.5 GB the first time: one map of England, and the heights round that place. Maps cover England only.
 

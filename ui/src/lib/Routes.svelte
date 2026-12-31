@@ -11,6 +11,7 @@
     renameRoute,
     stopDownloads,
   } from './bridge'
+  import { setFavourite } from './favourites'
   import { dayOf, formatDistance } from './format'
   import { britain, NO_MAP, whereabouts, type Point } from './places'
   import RouteMap from './RouteMap.svelte'
@@ -21,10 +22,12 @@
     home: { lat: number; lon: number } | null
     /** Looking out for downloads: goes on while one is looked at. */
     looking: boolean
+    /** Names of the starred routes. */
+    favourites: string[]
     onClose: () => void
     onOpen: (route: OpenRoute) => void
   }
-  let { home, looking = $bindable(), onClose, onOpen }: Props = $props()
+  let { home, looking = $bindable(), favourites = $bindable(), onClose, onOpen }: Props = $props()
 
   const LOOK_EVERY_MS = 1500
 
@@ -111,6 +114,8 @@
     doomed = null
     attempt(async () => {
       await deleteRoute(name)
+      // Or a later route of the same name would come with a star.
+      favourites = setFavourite(favourites, name, false)
       if (picked === name) picked = null
       shown = null
       await refresh()
@@ -209,7 +214,19 @@
           </span>
         </div>
         {#if naming?.name !== r.name}
+          {@const starred = favourites.includes(r.name)}
           <span class="buttons">
+            <button
+              class="ghost star"
+              onclick={() => (favourites = setFavourite(favourites, r.name, !starred))}
+              aria-pressed={starred}
+              aria-label="Favourite {r.title}"
+              title={starred ? 'Remove from Favourites' : 'Add to Favourites'}
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M12 2.5l2.9 6.2 6.8.8-5 4.6 1.3 6.7-6-3.3-6 3.3 1.3-6.7-5-4.6 6.8-.8z" />
+              </svg>
+            </button>
             {#if doomed === r.name}
               <button class="ghost" onclick={() => (doomed = null)}>Keep</button>
               <button class="danger" onclick={() => remove(r.name)} disabled={busy}>
@@ -342,6 +359,24 @@
     stroke-width: 2;
     stroke-linejoin: round;
     vector-effect: non-scaling-stroke;
+  }
+  .star {
+    padding: 0.35rem 0.5rem;
+  }
+  .star svg {
+    display: block;
+    width: 1.4rem;
+    height: 1.4rem;
+  }
+  .star path {
+    fill: none;
+    stroke: var(--muted);
+    stroke-width: 1.8;
+    stroke-linejoin: round;
+  }
+  .star[aria-pressed='true'] path {
+    fill: var(--sign-yellow);
+    stroke: var(--sign-yellow);
   }
   .about {
     flex: 1 1 14rem;
