@@ -42,7 +42,7 @@ All built and ridden; version 1.0.0 came out on 31 December 2026.
 ### Not in version 1
 
 - Multiplayer, accounts or any server of ours
-- Structured workouts and ERG mode
+- Structured workouts and ERG mode (planned since: §8, Workouts)
 - Automatic Strava upload (§10 explains why)
 - Free steering across the road, traffic, or collisions
 - Mobile versions
@@ -475,6 +475,59 @@ where it went, as road numbers change when a map is rebuilt; each stretch counts
 once, and skipping ahead leaves a gap. Rides off that map are drawn as they went
 but not counted. Simulated rides show only until there is a real one. Nothing is
 saved: it is worked out from the ride logs each time.
+
+### Workouts (planned, not built; waiting for the rider's yes)
+
+One feature, not two: a workout is ridden in ERG, where the trainer holds the power
+of the step whatever the cadence or gear. Plain ERG is the shortest workout: Hold
+Power, one step of so many watts.
+
+**On the road.** A workout goes over any ride: free, a route, with friends. The hills
+on screen no longer reach the trainer, but speed still comes from the power really
+ridden and the real gradient (§6), so a climb is slow and a descent fast. That keeps
+climb and sprint times honest, and they count as usual. Gradient Feel has no effect
+until the workout ends; then the hills come back over 10 s.
+
+**Steps** are a length, and a power or a ramp from one to another as shares of FTP
+(Hold Power is in watts), with an optional cadence to aim for, which is only shown.
+A free step gives the hills back. No FTP, no workout but Hold Power and the FTP test.
+
+**What ERG must get right**
+- A new target is eased in over 3 s, so that a jump is not a wall.
+- Nothing starts until the rider pedals. Stop, and the step's clock stops and the
+  trainer lets go; pedal again and the power builds back over 5 s.
+- Bogged down (under 50 rpm for 4 s, with power short of the target): the target drops
+  until the legs come back, then builds up again. Otherwise ERG grinds to a halt.
+- A trainer that drops out gets its target again on reconnecting. One that refuses it
+  says so, and the ride goes on with hills and the target on screen to follow.
+- The target stays within 0 W to twice FTP, and within the trainer's own range.
+
+**On the ride:** target and actual power, time left in the step, what comes next, and
+the whole workout as a strip of blocks that fills up. A sound marks the last three
+seconds of a step. Buttons and keys: harder and easier by 5 %, skip a step, end the
+workout. At the end: finish, cool down or keep riding, as now.
+
+**Choosing one:** a Workout menu beside Route on the start screen, None by default. A few
+come with Trundle: Hold Power, Endurance, Tempo, Sweet Spot, Threshold, VO2 Max, and an
+FTP test (a ramp, a minute at a time, until the rider stops; 75 % of the best minute is
+offered as the new FTP). Others come from `.zwo` files, the commonest kind. An editor
+only if those are not enough.
+
+**Afterwards:** the log keeps the workout and the target of each second, so that a
+ride cut short carries on in the same step, and older rides still read. The summary
+draws power against target. The FIT has a lap for each step.
+
+**In the code:** steps, clock, easing and the bogged-down rule in `ride-core::workout`
+(pure, tested without a trainer); FTMS Set Target Power (`0x05`) and Supported Power
+Range (`0x2AD8`) in `ride-trainer`, with `driver.rs` wanting either a gradient or a
+power; the simulated bike learns ERG too, and scripted rides can run a workout.
+
+**Order**
+1. ERG itself, with Hold Power only. **The rider tries it on the KICKR before the rest
+   is built**: the easing and bogged-down figures above are guesses until then.
+2. Steps, the workouts that come with it, and the ride screen.
+3. Log, summary, FIT laps, carrying on after a crash.
+4. The FTP test and `.zwo` files.
 
 ### GPX
 

@@ -3,7 +3,7 @@
 Desktop cycling app: a Tauri 2 + Svelte window that drives a Wahoo KICKR CORE
 over FTMS so trainer resistance follows real road gradient. Windows first,
 home in England, personal use, no server/accounts/multiplayer, no ERG mode
-in v1. Read `README`-style orientation here before changing anything.
+yet (planned: PLAN.md §8, Workouts). Read `README`-style orientation here before changing anything.
 
 ## Plans and precedence
 

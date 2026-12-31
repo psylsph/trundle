@@ -40,6 +40,10 @@ judged by feel and time, not against signed gradients.
 
 Each feature agreed with the rider before it is built.
 
+**Next: workouts in ERG** — one feature, as the rider prefers (2026-12-31). The plan is in
+PLAN.md §8 and waits for the rider's yes. ERG with Hold Power comes first, and is tried
+on the KICKR before the rest is built.
+
 1. **Waypoints on GPX routes** — generated routes have them (Places to Pass);
    a loaded route could be led through picked places the same way.
 3. **Voice junction calls** — spoken turn announcements ("in 150 m, turn left
@@ -56,7 +60,7 @@ Each feature agreed with the rider before it is built.
     yet: as it is outside, from an online service, and wind you can feel.
 11. **TV display with a phone remote.**
 
-Decided out of version 1: ERG mode and structured workouts, multiplayer and
+Decided out of version 1: multiplayer and
 accounts, free steering, traffic, mobile. Rejected: ESP32 handlebar buttons
 (rider's decision, 2026-12-29); reading komoot's
 routes directly (partners only, and its terms allow only its own export).
