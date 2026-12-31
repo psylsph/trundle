@@ -4,7 +4,7 @@ What to do next, in priority order, plus live status. The stable spec — what
 the app is, the decisions behind it, and how it is built — is in
 [PLAN.md](PLAN.md).
 
-Status as of 30 December 2026, version 0.1.11.
+Status as of 31 December 2026, version 0.1.12.
 
 ## Where we are
 
@@ -68,7 +68,7 @@ accounts, free steering, traffic, mobile. Rejected: ESP32 handlebar buttons
 (rider's decision, 2026-12-29); reading komoot's
 routes directly (partners only, and its terms allow only its own export).
 
-## Recently done (29–30 December)
+## Recently done (29–31 December)
 
 - **Life on the road** in the detailed scenery: birds, parked cars, people and
   their dogs on the pavements, other cyclists, who wave, and people on horseback
@@ -190,7 +190,7 @@ routes directly (partners only, and its terms allow only its own export).
 | 9 | Real trainer: `FtmsTrainer` + `BtleLink`, reconnect/fade/auto-pause, feel slider | ✅ (Stage 3 gate met: 56-minute ride) |
 | 10 | v1: recorder + crash recovery, past rides + FIT, heart rate, summary, GPX, take me home, generated routes, friends/ghost | ✅ |
 | 11 | Stage B pitched map live; Stage C built and checked on Windows | ✅ |
-| 12 | Packaging: rename, data-dir migration, release installers | ✅ (v0.1.11) |
+| 12 | Packaging: rename, data-dir migration, release installers | ✅ (v0.1.12) |
 
 ## Validation record (Stage 0 spikes and real rides)
 
