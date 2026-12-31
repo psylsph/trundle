@@ -57,12 +57,13 @@ export function exitStep(junction: JunctionView | null, dir: 1 | -1): RideCmd | 
 
 /**
  * Map one key event to a shell command, `"debug"` for F1, `"skip"` for N,
- * `"display"` for D, or `null` for unmapped / gated keys.
+ * `"display"` for D, `"hold"` for E and `"harder"` or `"easier"` for Page Up and
+ * Page Down, or `null` for unmapped / gated keys.
  */
 export function keyCmd(
   ev: KeyEventLike,
   ctx: KeyContext,
-): RideCmd | 'debug' | 'skip' | 'display' | null {
+): RideCmd | 'debug' | 'skip' | 'display' | 'hold' | 'harder' | 'easier' | null {
   if (isTypingTarget(ev.target)) return null
 
   if (ev.type === 'keyup') {
@@ -111,6 +112,10 @@ export function keyCmd(
     }
   }
 
+  // Holding a power: kept down, it goes on changing.
+  if (ev.code === 'PageUp') return 'harder'
+  if (ev.code === 'PageDown') return 'easier'
+
   // Held down, these must not fire again and again: U would spin the bike.
   if (ev.repeat) return null
 
@@ -128,6 +133,8 @@ export function keyCmd(
       return { kind: 'goHome' }
     case 'KeyN':
       return 'skip'
+    case 'KeyE':
+      return 'hold'
     case 'KeyD':
       return 'display'
     case 'KeyP':

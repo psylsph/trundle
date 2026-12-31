@@ -163,6 +163,8 @@ export interface Frame {
   home_version: number
   company: Companion[]
   stretch: StretchView | null
+  /** The power being held instead of the hills (ERG). */
+  hold: HoldView | null
   debug: DebugInfo
   tel: Telemetry
   trainer_problem: string | null
@@ -202,6 +204,13 @@ export interface StretchMark {
   ends: { at: [number, number, number]; heading: number; cls: string | null }[]
 }
 
+export interface HoldView {
+  target_w: number
+  phase: 'waiting' | 'building' | 'holding' | 'relief' | 'follow'
+  /** Time pedalled. */
+  ridden_s: number
+}
+
 export interface MsgLog {
   at_s: number
   to: boolean
@@ -232,6 +241,8 @@ export type RideCmd =
   | { kind: 'camera' }
   | { kind: 'goHome'; quiet?: boolean }
   | { kind: 'coolDown'; on: boolean }
+  /** Hold this power (ERG); null goes back to the hills. */
+  | { kind: 'holdPower'; watts: number | null }
   | { kind: 'fault'; name: string }
   | { kind: 'override'; pct: number | null }
 

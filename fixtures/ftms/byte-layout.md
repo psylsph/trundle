@@ -154,7 +154,7 @@ backoff retry, re-request control, resend gradient.
 | 0x00 | Request Control | none |
 | 0x01 | Reset | none (also drops our control!) |
 | 0x04 | Set Target Resistance Level | (unused; simulation mode replaces it) |
-| 0x05 | Set Target Power | SINT16, W (unused in v1) |
+| 0x05 | Set Target Power | SINT16, W (ERG; the range is in `0x2AD8`, two SINT16 and a UINT16 step) |
 | 0x07 | Start or Resume | none |
 | 0x08 | Stop or Pause | UINT8: 0x01 stop, 0x02 pause (Table 4.16) |
 | 0x11 | Set Indoor Bike Simulation Parameters | §3 above |

@@ -48,6 +48,13 @@ describe('key map', () => {
     expect(keyCmd(down('KeyC'), realCtx)).toEqual({ kind: 'camera' })
   })
 
+  it('holds a power with E, and Page Up and Down change it, held down or not', () => {
+    expect(keyCmd(down('KeyE'), realCtx)).toBe('hold')
+    expect(keyCmd({ ...down('KeyE'), repeat: true }, realCtx)).toBeNull()
+    expect(keyCmd({ ...down('PageUp'), repeat: true }, realCtx)).toBe('harder')
+    expect(keyCmd(down('PageDown'), realCtx)).toBe('easier')
+  })
+
   it('acts once on a ride key held down, but keeps changing the power', () => {
     const held = (code: string) => ({ ...down(code), repeat: true })
     for (const code of ['KeyU', 'KeyH', 'KeyP', 'KeyC', 'KeyB', 'ArrowLeft'])

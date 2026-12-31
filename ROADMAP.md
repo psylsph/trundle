@@ -41,8 +41,8 @@ judged by feel and time, not against signed gradients.
 Each feature agreed with the rider before it is built.
 
 **Next: workouts in ERG** — one feature, as the rider prefers (2026-12-31). The plan is in
-PLAN.md §8 and waits for the rider's yes. ERG with Hold Power comes first, and is tried
-on the KICKR before the rest is built.
+PLAN.md §8, agreed. Step 1, ERG with Hold Power, is built; **it waits to be tried on the
+KICKR** before the rest is built.
 
 1. **Waypoints on GPX routes** — generated routes have them (Places to Pass);
    a loaded route could be led through picked places the same way.

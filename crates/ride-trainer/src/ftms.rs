@@ -82,6 +82,8 @@ pub enum ControlCommand {
     Stop,
     /// `0x08 0x02` — Pause.
     Pause,
+    /// `0x05` — Set Target Power, watts: the trainer holds it (ERG).
+    SetTargetPower(i16),
     /// `0x11` — Set Indoor Bike Simulation Parameters.
     SetSimulation(SimParams),
 }
@@ -98,6 +100,10 @@ impl ControlCommand {
             ControlCommand::RequestControl => vec![0x00],
             ControlCommand::Reset => vec![0x01],
             ControlCommand::Start => vec![0x07],
+            ControlCommand::SetTargetPower(watts) => {
+                let [low, high] = watts.to_le_bytes();
+                vec![0x05, low, high]
+            }
             ControlCommand::Stop => vec![0x08, 0x01],
             ControlCommand::Pause => vec![0x08, 0x02],
             ControlCommand::SetSimulation(p) => {
@@ -137,6 +143,15 @@ impl ControlCommand {
             0x00 => ControlCommand::RequestControl,
             0x01 => ControlCommand::Reset,
             0x07 => ControlCommand::Start,
+            0x05 => match *rest {
+                [low, high, ..] => ControlCommand::SetTargetPower(i16::from_le_bytes([low, high])),
+                _ => {
+                    return Err(FtmsError::Truncated {
+                        need: 2,
+                        got: rest.len(),
+                    });
+                }
+            },
             0x08 => match rest.first() {
                 Some(0x01) => ControlCommand::Stop,
                 Some(0x02) => ControlCommand::Pause,
@@ -629,6 +644,14 @@ mod tests {
     fn fixture() -> Fixture {
         toml::from_str(include_str!("../../../fixtures/ftms/test-vectors.toml"))
             .expect("fixtures/ftms/test-vectors.toml parses")
+    }
+
+    #[test]
+    fn target_power_is_little_endian_watts() {
+        let hold = ControlCommand::SetTargetPower(300);
+        assert_eq!(hold.encode().unwrap(), [0x05, 0x2C, 0x01]);
+        assert_eq!(ControlCommand::decode(&[0x05, 0x2C, 0x01]), Ok(hold));
+        assert!(ControlCommand::decode(&[0x05, 0x2C]).is_err());
     }
 
     #[test]

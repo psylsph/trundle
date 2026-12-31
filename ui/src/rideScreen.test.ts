@@ -87,6 +87,7 @@ function frame(home?: RouteStatus, along = riding, cooldown_left_s?: number): Fr
     home_version: home ? 1 : 0,
     company: [],
     stretch: null,
+    hold: null,
     debug: { paused: false, braking: false },
     tel: { power_w: 150, cadence_rpm: 80, speed_mps: 5, connected: true },
     trainer_problem: null,
@@ -213,6 +214,33 @@ describe('ride screen', () => {
     await rerender(at({ ...strap, bpm: null, connected: false }, null))
     expect(cell.style.background).toBe('')
     expect(cell.textContent).toContain('Finding Heart')
+  })
+
+  it('holds a power in place of the hills, by button or key', async () => {
+    localStorage.setItem('ftp', '200')
+    const { getByTestId, queryByTestId, rerender } = ride()
+    await fireEvent.click(getByTestId('hold'))
+    expect(seen.sent.pop()).toEqual({ kind: 'holdPower', watts: 120 })
+
+    const now = frame()
+    now.hold = { target_w: 120, phase: 'holding', ridden_s: 65 }
+    await rerender({ frame: now })
+    expect(queryByTestId('hold')).toBeNull()
+    expect(getByTestId('hold-card').textContent).toMatch(/120.*Holding.*1:05/s)
+    // Two quick presses are two steps, though the ride has answered neither.
+    await fireEvent.click(getByTestId('hold-harder'))
+    await fireEvent.keyDown(window, { code: 'PageUp' })
+    expect(seen.sent.pop()).toEqual({ kind: 'holdPower', watts: 130 })
+    await fireEvent.click(getByTestId('hold-easier'))
+    expect(seen.sent.pop()).toEqual({ kind: 'holdPower', watts: 125 })
+
+    await fireEvent.keyDown(window, { code: 'KeyE' })
+    expect(seen.sent.pop()).toEqual({ kind: 'holdPower', watts: null })
+    await rerender({ frame: frame() })
+    // The same again next time.
+    await fireEvent.keyDown(window, { code: 'KeyE' })
+    expect(seen.sent.pop()).toEqual({ kind: 'holdPower', watts: 125 })
+    localStorage.clear()
   })
 
   it('hides a still pointer in full screen, until it moves', () => {

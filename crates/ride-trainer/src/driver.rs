@@ -55,6 +55,31 @@ pub struct LinkInfo {
     pub name: String,
     /// Supported Inclination Range, percent, when the machine reports it.
     pub incline_pct: Option<(f64, f64)>,
+    /// Supported Power Range, watts, likewise.
+    pub power_w: Option<(f64, f64)>,
+}
+
+/// What the trainer is to do: be a hill, or hold a power (ERG).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Want {
+    Hill(SimParams),
+    /// Watts.
+    Power(f64),
+}
+
+impl Want {
+    pub fn command(self) -> ControlCommand {
+        match self {
+            Want::Hill(params) => ControlCommand::SetSimulation(params),
+            Want::Power(watts) => ControlCommand::SetTargetPower(watts.round() as i16),
+        }
+    }
+}
+
+impl From<SimParams> for Want {
+    fn from(params: SimParams) -> Self {
+        Want::Hill(params)
+    }
 }
 
 /// The radio, or a stand-in.
@@ -93,10 +118,12 @@ pub fn faded_power(last_w: f64, since_s: f64) -> f64 {
 }
 
 struct Shared {
-    want: watch::Receiver<SimParams>,
+    want: watch::Receiver<Want>,
     telemetry: watch::Sender<Telemetry>,
     /// What the rider should be told, if anything.
     problem: watch::Sender<Option<String>>,
+    /// It will not hold a power.
+    no_erg: watch::Sender<bool>,
     wire: mpsc::Sender<Wire>,
 }
 
@@ -105,13 +132,13 @@ struct Shared {
 struct Control {
     held: bool,
     started: bool,
-    sent: Option<SimParams>,
+    sent: Option<Want>,
     outstanding: Option<(u8, Instant)>,
     not_before: Option<Instant>,
 }
 
 impl Control {
-    fn next(&self, want: SimParams) -> Option<ControlCommand> {
+    fn next(&self, want: Want) -> Option<ControlCommand> {
         if self.outstanding.is_some() || self.not_before.is_some_and(|t| Instant::now() < t) {
             None
         } else if !self.held {
@@ -119,7 +146,7 @@ impl Control {
         } else if !self.started {
             Some(ControlCommand::Start)
         } else if self.sent != Some(want) {
-            Some(ControlCommand::SetSimulation(want))
+            Some(want.command())
         } else {
             None
         }
@@ -146,14 +173,11 @@ async fn send<L: Link>(
         bytes: bytes.clone(),
     });
     control.outstanding = Some((bytes[0], Instant::now()));
-    if let ControlCommand::SetSimulation(p) = command {
-        control.sent = Some(p);
-    }
     link.write(&bytes).await
 }
 
 /// Act on a Control Point reply. `Err` means control was refused.
-fn answered(control: &mut Control, bytes: &[u8]) -> Result<(), TrainerError> {
+fn answered(shared: &Shared, control: &mut Control, bytes: &[u8]) -> Result<(), TrainerError> {
     // A malformed reply is ignored; the timeout covers it.
     let Ok(resp) = decode_control_response(bytes) else {
         return Ok(());
@@ -178,8 +202,12 @@ fn answered(control: &mut Control, bytes: &[u8]) -> Result<(), TrainerError> {
         // Start on an already-started bike may be refused; anything else the
         // machine will not do is not worth repeating.
         _ => {
-            if resp.request_op == 0x07 {
-                control.started = true;
+            match resp.request_op {
+                0x07 => control.started = true,
+                0x05 => {
+                    let _ = shared.no_erg.send(true);
+                }
+                _ => {}
             }
             Ok(())
         }
@@ -201,10 +229,13 @@ async fn ride<L: Link>(
     let mut tick = tokio::time::interval(TICK);
     loop {
         let want = *shared.want.borrow();
-        if let Some(command) = control.next(want)
-            && send(link, shared, &mut control, command).await.is_err()
-        {
-            return false;
+        if let Some(command) = control.next(want) {
+            if command == want.command() {
+                control.sent = Some(want);
+            }
+            if send(link, shared, &mut control, command).await.is_err() {
+                return false;
+            }
         }
         if control.started
             && let Some(tx) = ready.take()
@@ -246,7 +277,7 @@ async fn ride<L: Link>(
                 }
                 Some(LinkEvent::Response(bytes)) => {
                     let _ = shared.wire.try_send(Wire { to: false, status: false, bytes: bytes.clone() });
-                    match answered(&mut control, &bytes) {
+                    match answered(shared, &mut control, &bytes) {
                         Ok(()) if control.started => {
                             shared.problem.send_if_modified(|p| p.take().is_some());
                         }
@@ -279,15 +310,11 @@ async fn ride<L: Link>(
 /// Leave the trainer flat before letting go (§3, §6).
 async fn park<L: Link>(link: &mut L, shared: &Shared, events: &mut mpsc::Receiver<LinkEvent>) {
     let mut control = Control::default();
-    let flat = SimParams {
-        grade_pct: 0.0,
-        ..*shared.want.borrow()
-    };
     if send(
         link,
         shared,
         &mut control,
-        ControlCommand::SetSimulation(flat),
+        ControlCommand::SetSimulation(SimParams::default()),
     )
     .await
     .is_ok()
@@ -391,19 +418,22 @@ struct Task {
 pub struct FtmsTrainer<L: Link> {
     link: Option<L>,
     task: Option<Task>,
-    want: watch::Sender<SimParams>,
+    want: watch::Sender<Want>,
     telemetry: watch::Receiver<Telemetry>,
     problem: watch::Receiver<Option<String>>,
+    no_erg: watch::Receiver<bool>,
     wire: mpsc::Receiver<Wire>,
     shared: Option<Shared>,
     incline_pct: Option<(f64, f64)>,
+    power_w: Option<(f64, f64)>,
 }
 
 impl<L: Link> FtmsTrainer<L> {
     pub fn new(link: L) -> Self {
-        let (want, want_rx) = watch::channel(SimParams::default());
+        let (want, want_rx) = watch::channel(Want::Hill(SimParams::default()));
         let (telemetry_tx, telemetry) = watch::channel(Telemetry::default());
         let (problem_tx, problem) = watch::channel(None);
+        let (no_erg_tx, no_erg) = watch::channel(false);
         let (wire_tx, wire) = mpsc::channel(64);
         Self {
             link: Some(link),
@@ -411,22 +441,29 @@ impl<L: Link> FtmsTrainer<L> {
             want,
             telemetry,
             problem,
+            no_erg,
             wire,
             shared: Some(Shared {
                 want: want_rx,
                 telemetry: telemetry_tx,
                 problem: problem_tx,
+                no_erg: no_erg_tx,
                 wire: wire_tx,
             }),
             incline_pct: None,
+            power_w: None,
         }
     }
 
-    /// Ask for these parameters; the latest wins.
-    pub fn want(&self, params: SimParams) {
+    /// Ask for a hill or a power; the latest wins.
+    pub fn want(&self, want: impl Into<Want>) {
+        let want = match (want.into(), self.power_w) {
+            (Want::Power(watts), Some((least, most))) => Want::Power(watts.clamp(least, most)),
+            (want, _) => want,
+        };
         self.want.send_if_modified(|current| {
-            let changed = *current != params;
-            *current = params;
+            let changed = *current != want;
+            *current = want;
             changed
         });
     }
@@ -437,6 +474,11 @@ impl<L: Link> FtmsTrainer<L> {
 
     pub fn problem(&self) -> Option<String> {
         self.problem.borrow().clone()
+    }
+
+    /// Asked to hold a power, it said that it cannot.
+    pub fn no_erg(&self) -> bool {
+        *self.no_erg.borrow()
     }
 
     pub fn incline_pct(&self) -> Option<(f64, f64)> {
@@ -466,6 +508,7 @@ impl<L: Link> Trainer for FtmsTrainer<L> {
             }
         };
         self.incline_pct = info.incline_pct;
+        self.power_w = info.power_w;
         Ok(TrainerInfo {
             name: info.name,
             simulated: false,
@@ -519,6 +562,8 @@ mod tests {
         /// Opens that fail before one works, and how.
         bad_opens: u32,
         no_device: bool,
+        /// Answers Set Target Power with "not supported".
+        no_erg: bool,
     }
 
     /// The simulator standing in for the radio.
@@ -565,6 +610,7 @@ mod tests {
                 LinkInfo {
                     name: "stand-in".into(),
                     incline_pct: Some((-10.0, 10.0)),
+                    power_w: Some((0.0, 600.0)),
                 },
                 rx,
             ))
@@ -572,7 +618,11 @@ mod tests {
 
         async fn write(&mut self, bytes: &[u8]) -> Result<(), TrainerError> {
             self.world.lock().unwrap().written.push(bytes.to_vec());
-            let reply = self.bike.lock().unwrap().control_response(bytes)?;
+            let reply = if bytes[0] == 0x05 && self.world.lock().unwrap().no_erg {
+                Some(vec![0x80, 0x05, 0x02])
+            } else {
+                self.bike.lock().unwrap().control_response(bytes)?
+            };
             if let (Some(r), Some(tx)) = (reply, &self.events) {
                 let _ = tx.send(LinkEvent::Response(r)).await;
             }
@@ -694,6 +744,57 @@ mod tests {
         assert!(world.lock().unwrap().opens >= 2);
         assert!(gradients(&world).len() > sends);
         assert_eq!(gradients(&world).last(), Some(&6.0));
+    }
+
+    fn powers(world: &Arc<Mutex<World>>) -> Vec<i16> {
+        let written = &world.lock().unwrap().written;
+        let power = |b: &Vec<u8>| match ControlCommand::decode(b) {
+            Ok(ControlCommand::SetTargetPower(w)) => Some(w),
+            _ => None,
+        };
+        written.iter().filter_map(power).collect()
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn holds_a_power_again_after_a_drop_out_then_goes_back_to_hills() {
+        let (mut t, bike, world) = rig();
+        t.connect().await.unwrap();
+        t.want(Want::Power(250.0));
+        after(5.0).await;
+        assert!((t.latest().power_w - 250.0).abs() < 15.0);
+        assert_eq!(powers(&world), [250]);
+        bike.lock().unwrap().apply_fault(Fault::Disconnect);
+        after(25.0).await;
+        assert_eq!(powers(&world), [250, 250]);
+        // No more than the machine says it can do.
+        t.want(Want::Power(900.0));
+        after(1.0).await;
+        assert_eq!(powers(&world).last(), Some(&600));
+
+        t.want(grade(3.0));
+        after(5.0).await;
+        assert_eq!(gradients(&world).last(), Some(&3.0));
+        assert!((t.latest().power_w - 200.0).abs() < 15.0);
+        t.want(Want::Power(250.0));
+        after(1.0).await;
+        t.disconnect().await.unwrap();
+        let last = world.lock().unwrap().written.last().cloned().unwrap();
+        assert_eq!(last, Want::from(grade(0.0)).command().encode().unwrap());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn says_when_it_cannot_hold_a_power() {
+        let (mut t, _bike, world) = rig();
+        world.lock().unwrap().no_erg = true;
+        t.connect().await.unwrap();
+        assert!(!t.no_erg());
+        t.want(Want::Power(250.0));
+        after(1.0).await;
+        assert!(t.no_erg());
+        assert_eq!((powers(&world).len(), t.problem()), (1, None));
+        t.want(grade(3.0));
+        after(1.0).await;
+        assert_eq!(gradients(&world).last(), Some(&3.0));
     }
 
     #[tokio::test(start_paused = true)]

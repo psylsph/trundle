@@ -78,6 +78,9 @@ impl Fault {
     }
 }
 
+/// How far past its own power the simulated rider can be held.
+const ERG_LEGS: f64 = 1.5;
+
 /// What the app reads off the bike each tick.
 #[derive(Debug, Clone, Copy, Default, PartialEq, serde::Serialize)]
 pub struct Telemetry {
@@ -108,6 +111,8 @@ pub struct SimBike {
     control_held: bool,
     running: bool,
     sent: SimParams,
+    /// The power being held, rather than a hill (ERG).
+    erg_w: Option<f64>,
     last: Telemetry,
     // fault state
     refuse_until: f64,
@@ -143,6 +148,7 @@ impl SimBike {
                 crr: 0.005,
                 cw_kg_per_m: 0.39,
             },
+            erg_w: None,
             last: Telemetry {
                 power_w: 0.0,
                 cadence_rpm: 0.0,
@@ -243,8 +249,17 @@ impl SimBike {
             }
             ControlCommand::Start => self.running = true,
             ControlCommand::Stop | ControlCommand::Pause => self.running = false,
+            ControlCommand::SetTargetPower(watts) => {
+                if self.control_held {
+                    self.erg_w = Some(f64::from(watts));
+                    self.sent.grade_pct = 0.0;
+                } else {
+                    result = ResultCode::ControlNotPermitted;
+                }
+            }
             ControlCommand::SetSimulation(p) => {
                 self.sent = p;
+                self.erg_w = None;
                 if !self.control_held {
                     result = ResultCode::ControlNotPermitted;
                 }
@@ -258,6 +273,7 @@ impl SimBike {
             ControlCommand::Reset => 0x01,
             ControlCommand::Start => 0x07,
             ControlCommand::Stop | ControlCommand::Pause => 0x08,
+            ControlCommand::SetTargetPower(_) => 0x05,
             ControlCommand::SetSimulation(_) => 0x11,
         };
         let resp = vec![0x80, op, result.code()];
@@ -305,6 +321,11 @@ impl SimBike {
                 self.effort * gear_w * (cadence_eff / 90.0)
             }
         };
+        // Held to a power, these legs manage half as much again as they were
+        // asked for. Beyond that they are ground down.
+        let legs = target;
+        let bogged = self.erg_w.is_some_and(|w| w > legs * ERG_LEGS);
+        let target = self.erg_w.map_or(legs, |w| w.min(legs * ERG_LEGS));
         let target = if self.running { target } else { 0.0 };
 
         // Exponential smoothing + slight noise.
@@ -327,8 +348,9 @@ impl SimBike {
         }
 
         // Cadence and wheel speed follow.
-        let cadence_target = if self.running {
+        let cadence_target = if self.running && legs > 0.0 {
             match self.mode {
+                _ if bogged => 40.0,
                 SimulationMode::DirectPower => (60.0 + power * 0.15).clamp(40.0, 130.0),
                 SimulationMode::RiderModel => (self.cadence_target_rpm
                     * (1.0 - CADENCE_DROP_PER_PCT * grade.clamp(-30.0, 30.0)))
@@ -421,6 +443,35 @@ mod tests {
             .unwrap();
         sim.set_direct_power(200.0);
         sim
+    }
+
+    #[test]
+    fn holds_a_power_as_far_as_the_legs_allow() {
+        let mut bike = SimBike::new(1);
+        let ask = |bike: &mut SimBike, command: ControlCommand| {
+            bike.control_response(&command.encode().unwrap()).unwrap();
+            (0..200).for_each(|_| {
+                bike.tick(0.05);
+            });
+            bike.latest()
+        };
+        bike.set_direct_power(180.0);
+        ask(&mut bike, ControlCommand::RequestControl);
+        ask(&mut bike, ControlCommand::Start);
+        let held = ask(&mut bike, ControlCommand::SetTargetPower(230));
+        assert!((held.power_w - 230.0).abs() < 15.0 && held.cadence_rpm > 80.0);
+        let bogged = ask(&mut bike, ControlCommand::SetTargetPower(400));
+        assert!((bogged.power_w - 270.0).abs() < 15.0 && bogged.cadence_rpm < 45.0);
+        bike.set_direct_power(0.0);
+        let still = ask(&mut bike, ControlCommand::SetTargetPower(200));
+        assert!(still.power_w < 15.0 && still.cadence_rpm < 5.0);
+        // A gradient ends it.
+        bike.set_direct_power(180.0);
+        let free = ask(
+            &mut bike,
+            ControlCommand::SetSimulation(SimParams::default()),
+        );
+        assert!((free.power_w - 180.0).abs() < 15.0);
     }
 
     #[test]

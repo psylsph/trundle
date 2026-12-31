@@ -269,6 +269,9 @@ pub struct Engine {
     began: (SegmentId, f64),
     /// Seconds into the cool-down.
     cooling: Option<f64>,
+    /// The share of the hills that reaches the trainer: none while it holds a
+    /// power instead.
+    hills: f64,
     feel: FeelPipeline,
     trainer: TrainerStatus,
     /// Exponential moving average of elevation, seconds-scale; the debug
@@ -334,6 +337,7 @@ impl Engine {
             quiet_home: false,
             began: (start.segment, start.at_m),
             cooling: None,
+            hills: 1.0,
             feel: FeelPipeline::new(),
             trainer: TrainerStatus::default(),
             elev_ema_m,
@@ -588,6 +592,11 @@ impl Engine {
     /// next time a way is looked for.
     pub fn set_quiet_home(&mut self, quiet: bool) {
         self.quiet_home = quiet;
+    }
+
+    /// How much of the hills the trainer gets, 0 to 1. The road is as steep as ever.
+    pub fn set_hills(&mut self, share: f64) {
+        self.hills = share;
     }
 
     /// The way home as planned, and a number that changes when it does.
@@ -1027,7 +1036,7 @@ impl Engine {
         let hills = self
             .cooling
             .map_or(1.0, |s| (1.0 - s / EASE_S).clamp(0.0, 1.0));
-        let target = true_pct * self.cfg.feel.scale() * hills;
+        let target = true_pct * self.cfg.feel.scale() * hills * self.hills;
         if let Some(sent) = self
             .feel
             .step(target, dt, &self.cfg.feel, self.cfg.trainer_range_pct)
@@ -1721,6 +1730,22 @@ mod tests {
 
         let back = ride(&mut e, 10, RideAction::CoolDown(false));
         assert!(back.cooldown_left_s.is_none() && back.trainer.resistance_pct > 2.0);
+    }
+
+    #[test]
+    fn hills_kept_from_the_trainer_still_slow_the_ride() {
+        let ride = |hills| {
+            let mut e = engine(slope_area(), 0, 50.0);
+            e.set_hills(hills);
+            (0..400)
+                .map(|_| e.step(0.05, 200.0, RideAction::Camera))
+                .last()
+                .unwrap()
+        };
+        let (felt, kept) = (ride(1.0), ride(0.0));
+        assert!(felt.trainer.resistance_pct > 2.0);
+        assert_eq!(kept.trainer.resistance_pct, 0.0);
+        assert_eq!((kept.speed, kept.distance), (felt.speed, felt.distance));
     }
 
     #[test]

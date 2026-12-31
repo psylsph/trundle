@@ -32,6 +32,7 @@ use ride_core::graph::Dir;
 use ride_core::ridden;
 use ride_core::stretch::{self, Known, Races};
 use ride_core::surface::Surface;
+use ride_core::workout::{self, Hold};
 use ride_data::cache::{AreaCache, CachedSource};
 use ride_data::coords::{bng_to_wgs84, wgs84_to_bng};
 use ride_data::dem::Ground;
@@ -53,7 +54,7 @@ use ride_record::recorder::Recorder;
 use ride_record::rides::{self, Summary};
 use ride_trainer::ble::{BtleHeart, BtleLink};
 use ride_trainer::driver::Wire;
-use ride_trainer::driver::{FtmsTrainer, faded_power, plausible_power};
+use ride_trainer::driver::{FtmsTrainer, Want, faded_power, plausible_power};
 use ride_trainer::ftms::{
     BikeData, ControlCommand, ResultCode, SimParams, decode_bike_data, decode_control_response,
     decode_machine_status,
@@ -96,6 +97,10 @@ const REJOIN_M: f64 = 50.0;
 const SAME_PLACE_M: f64 = 5.0;
 /// Wait before asking for more map again after a failure.
 const GROW_RETRY: Duration = Duration::from_secs(60);
+/// How long the hills take to come back once a power is no longer held.
+const HILLS_BACK_S: f64 = 10.0;
+/// What the trainer may be asked to hold.
+const HOLD_W: std::ops::RangeInclusive<f64> = 30.0..=1000.0;
 /// Rides shorter than this never got going and are not kept.
 const MIN_RIDE_M: f64 = 1.0;
 /// Left off each end of an export on request, to hide home (build plan §10).
@@ -137,6 +142,8 @@ pub struct Frame {
     pub company: Vec<CompanionView>,
     /// The climb or sprint being raced, about to be, or just done.
     pub stretch: Option<stretch::View>,
+    /// The power being held instead of the hills (ERG).
+    pub hold: Option<workout::View>,
     pub debug: DebugInfo,
     pub tel: ride_trainer::sim::Telemetry,
     /// What the rider should do about the trainer, if anything.
@@ -211,6 +218,8 @@ pub enum RideCmd {
     },
     /// At the end of a route: start winding down, or stop doing so.
     CoolDown { on: bool },
+    /// Hold this power (ERG), or go back to the hills.
+    HoldPower { watts: Option<f64> },
     /// Debug panel fault buttons (§5).
     Fault { name: String },
     /// Debug panel gradient override (§4.4); `None` clears it.
@@ -396,13 +405,62 @@ struct Session {
     elapsed_s: f64,
     /// Control held and the trainer started (build plan §4, steps 3–4).
     controlled: bool,
-    /// Last gradient sent, so only changes go out.
-    last_grade: Option<f64>,
+    /// Last thing asked of the simulator, so only changes go out.
+    last_want: Option<Want>,
+    /// The last reading.
+    tel: Telemetry,
+    /// The power being held instead of the hills.
+    hold: Option<Hold>,
+    /// The share of the hills the trainer gets.
+    hills: f64,
     /// Earliest time to ask for control again after a refusal.
     retry_control_s: f64,
 }
 
 impl Session {
+    /// What the trainer is to do for the next `dt` seconds.
+    fn want(&mut self, dt: f64) -> Want {
+        let mut power = None;
+        if let Some(hold) = &mut self.hold {
+            if let Bike::Real(trainer) = &self.bike
+                && trainer.no_erg()
+            {
+                hold.only_follow();
+            }
+            let riding = self.tel.connected && !self.engine.debug().paused;
+            let watts = hold.step(dt, self.tel.power_w, self.tel.cadence_rpm, riding);
+            power = (!hold.follows_only()).then_some(watts);
+        }
+        self.hills = match power {
+            Some(_) => 0.0,
+            None => (self.hills + dt / HILLS_BACK_S).min(1.0),
+        };
+        self.engine.set_hills(self.hills);
+        power.map_or_else(
+            || {
+                Want::Hill(SimParams {
+                    grade_pct: self.engine.debug().sent_grade_pct,
+                    ..SimParams::default()
+                })
+            },
+            Want::Power,
+        )
+    }
+
+    fn hold_power(&mut self, watts: Option<f64>) {
+        let watts = watts.map(|w| w.clamp(*HOLD_W.start(), *HOLD_W.end()));
+        match (&mut self.hold, watts) {
+            (Some(hold), Some(w)) => hold.set_target(w),
+            (hold, watts) => *hold = watts.map(|w| Hold::new(w, self.tel.power_w)),
+        }
+        self.recorder.note(Note {
+            elapsed_s: self.elapsed_s,
+            text: watts.map_or("no longer holding a power".into(), |w| {
+                format!("holding {w:.0} W")
+            }),
+        });
+    }
+
     fn map_loading(&self) -> bool {
         self.growing
             .as_ref()
@@ -989,6 +1047,7 @@ fn describe_command(bytes: &[u8]) -> String {
         Ok(ControlCommand::Start) => "Start".into(),
         Ok(ControlCommand::Pause) => "Pause".into(),
         Ok(ControlCommand::Stop) => "Stop".into(),
+        Ok(ControlCommand::SetTargetPower(watts)) => format!("SetTargetPower {watts} W"),
         Ok(ControlCommand::SetSimulation(p)) => format!(
             "SetSimulation grade {:.1}% wind {} m/s",
             p.grade_pct, p.wind_mps
@@ -1037,14 +1096,11 @@ async fn run_loop(state: AppState) {
                 continue;
             };
             let dt = 0.05 * TIME_SCALES[s.time_scale_idx];
-            let grade_pct = s.engine.debug().sent_grade_pct;
+            let want = s.want(dt);
             let (tel, trainer_problem) = match &mut s.bike {
-                Bike::Sim(_) => (drive_sim(&state, s, dt, grade_pct), None),
+                Bike::Sim(_) => (drive_sim(&state, s, dt, want), None),
                 Bike::Real(trainer) => {
-                    trainer.want(SimParams {
-                        grade_pct,
-                        ..SimParams::default()
-                    });
+                    trainer.want(want);
                     let at_s = s.elapsed_s;
                     for wire in trainer.drain_wire() {
                         state.log(at_s, wire.to, &wire.bytes, describe(&wire));
@@ -1052,6 +1108,7 @@ async fn run_loop(state: AppState) {
                     (trainer.latest(), trainer.problem())
                 }
             };
+            s.tel = tel;
             let snap = s.engine.step(dt, tel.power_w, RideAction::Camera);
             // Lost trainer: once the bike has rolled to a stop, pause; carry
             // on by ourselves when it is back (§6.3).
@@ -1150,6 +1207,7 @@ async fn run_loop(state: AppState) {
                     })
                     .collect(),
                 stretch,
+                hold: s.hold.as_ref().map(Hold::view),
                 snap,
                 debug,
                 tel,
@@ -1171,7 +1229,7 @@ async fn run_loop(state: AppState) {
 }
 
 /// Advance the simulated bike one step, speaking FTMS bytes to it.
-fn drive_sim(state: &AppState, s: &mut Session, dt: f64, grade_pct: f64) -> Telemetry {
+fn drive_sim(state: &AppState, s: &mut Session, dt: f64, want: Want) -> Telemetry {
     let Bike::Sim(sim) = &mut s.bike else {
         return Telemetry::default();
     };
@@ -1186,7 +1244,7 @@ fn drive_sim(state: &AppState, s: &mut Session, dt: f64, grade_pct: f64) -> Tele
         s.controlled = false;
     } else if !s.controlled && sim.elapsed_s() >= s.retry_control_s {
         s.controlled = true;
-        s.last_grade = None;
+        s.last_want = None;
         s.retry_control_s = sim.elapsed_s() + 1.0;
         send(
             state,
@@ -1196,20 +1254,11 @@ fn drive_sim(state: &AppState, s: &mut Session, dt: f64, grade_pct: f64) -> Tele
         );
         send(state, sim, &mut s.controlled, ControlCommand::Start);
     }
-    // Gradient out as FTMS bytes: the sim speaks the radio's codec, so test
+    // Gradient or power out as FTMS bytes: the sim speaks the radio's codec, so test
     // mode exercises the real message path (§5).
-    if s.controlled && s.last_grade != Some(grade_pct) {
-        s.last_grade = Some(grade_pct);
-        let params = SimParams {
-            grade_pct,
-            ..SimParams::default()
-        };
-        send(
-            state,
-            sim,
-            &mut s.controlled,
-            ControlCommand::SetSimulation(params),
-        );
+    if s.controlled && s.last_want != Some(want) {
+        s.last_want = Some(want);
+        send(state, sim, &mut s.controlled, want.command());
     }
     for resp in sim.poll_responses() {
         receive(state, sim, &mut s.controlled, &resp);
@@ -2528,7 +2577,10 @@ async fn connect(
         sprint_until_s: 0.0,
         elapsed_s,
         controlled: false,
-        last_grade: None,
+        last_want: None,
+        tel: Telemetry::default(),
+        hold: None,
+        hills: 1.0,
         retry_control_s: 0.0,
     };
     state.messages.lock().unwrap().clear();
@@ -2617,7 +2669,14 @@ async fn ride_command(cmd: RideCmd, state: State<'_, AppState>) -> Result<(), St
         RideCmd::Camera => {
             s.engine.press(RideAction::Camera);
         }
-        RideCmd::CoolDown { on } => s.engine.press(RideAction::CoolDown(on)),
+        RideCmd::CoolDown { on } => {
+            // Nobody winds down against a power.
+            if on && s.hold.is_some() {
+                s.hold_power(None);
+            }
+            s.engine.press(RideAction::CoolDown(on));
+        }
+        RideCmd::HoldPower { watts } => s.hold_power(watts),
         RideCmd::GoHome { quiet } => {
             s.engine.set_quiet_home(quiet);
             let going = s.engine.way_home().1.is_some();
@@ -3473,6 +3532,8 @@ mod tests {
             r#"{"kind":"camera"}"#,
             r#"{"kind":"goHome"}"#,
             r#"{"kind":"coolDown","on":true}"#,
+            r#"{"kind":"holdPower","watts":180}"#,
+            r#"{"kind":"holdPower","watts":null}"#,
             r#"{"kind":"fault","name":"x"}"#,
             r#"{"kind":"override","pct":null}"#,
         ] {

@@ -18,6 +18,7 @@
 //! - `area` — `AreaPack` load/save ✅
 //! - `company` — riding friends and the ghost of an earlier ride ✅
 //! - `stretch` — climbs and sprints from earlier rides, and the best times ✅
+//! - `workout` — holding a power instead of feeling the hills (ERG) ✅
 //! - `config` — rider settings, gradient-feel settings, units ✅
 
 pub mod area;
@@ -35,3 +36,4 @@ pub mod physics;
 pub mod ridden;
 pub mod stretch;
 pub mod surface;
+pub mod workout;

@@ -347,6 +347,8 @@ use tokio::sync::mpsc;
 
 /// Supported Inclination Range characteristic.
 const INCLINE_RANGE: u16 = 0x2AD5;
+/// Supported Power Range characteristic.
+const POWER_RANGE: u16 = 0x2AD8;
 
 fn radio(e: btleplug::Error) -> TrainerError {
     TrainerError::Ble(e.to_string())
@@ -438,6 +440,10 @@ impl Link for BtleLink {
             Some(c) => device.read(&c).await.ok().and_then(|b| incline_range(&b)),
             None => None,
         };
+        let power_w = match find(POWER_RANGE) {
+            Some(c) => device.read(&c).await.ok().and_then(|b| range(&b)),
+            None => None,
+        };
         let name = device
             .properties()
             .await
@@ -476,7 +482,14 @@ impl Link for BtleLink {
             }
         }));
         self.control = Some(control);
-        Ok((LinkInfo { name, incline_pct }, rx))
+        Ok((
+            LinkInfo {
+                name,
+                incline_pct,
+                power_w,
+            },
+            rx,
+        ))
     }
 
     async fn write(&mut self, bytes: &[u8]) -> Result<(), TrainerError> {
@@ -615,9 +628,14 @@ impl HeartLink for BtleHeart {
 
 /// Min and max inclination from two little-endian `i16` in 0.1 %.
 fn incline_range(bytes: &[u8]) -> Option<(f64, f64)> {
+    range(bytes).map(|(min, max)| (min / 10.0, max / 10.0))
+}
+
+/// The two little-endian `i16` that a range starts with.
+fn range(bytes: &[u8]) -> Option<(f64, f64)> {
     let at = |i: usize| {
         let pair = bytes.get(i..i + 2)?;
-        Some(f64::from(i16::from_le_bytes([pair[0], pair[1]])) / 10.0)
+        Some(f64::from(i16::from_le_bytes([pair[0], pair[1]])))
     };
     let (min, max) = (at(0)?, at(2)?);
     (min < max).then_some((min, max))
@@ -635,5 +653,10 @@ mod tests {
             Some((-10.0, 20.0))
         );
         assert_eq!(incline_range(&[0x00]), None);
+        // 0 to 2000 W, increment 1 W.
+        assert_eq!(
+            range(&[0x00, 0x00, 0xD0, 0x07, 0x01, 0x00]),
+            Some((0.0, 2000.0))
+        );
     }
 }

@@ -2,6 +2,14 @@
 
 What each version of Trundle brought, newest first.
 
+## Not Yet Released
+
+### New
+
+- **Hold Power** (ERG): the trainer holds a steady power, whatever your gear or cadence,
+  instead of the hills. Press Hold Power or `E` during a ride, and Page Up or Page Down
+  to change it.
+
 ## 2.3.0 (31 December 2026)
 
 The version goes from 1.2.0 to 2.3.0, so that it is the same as in the Microsoft Store,

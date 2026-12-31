@@ -245,7 +245,7 @@ jump to 100–300 W; `0` stop pedalling; `Space` hold to coast; `S` 5 s sprint a
 `,`/`.` time 1×/2×/5×/10×/20×.
 
 Ride keys (any trainer): `←`/`→` junction exit; `B` hold brake; `U` U-turn;
-`H` take me home; `N` skip to the next junction; `P` pause; `C` next view (2D, 3D, 3rd, 1st; a ride starts in 1st); `F1`
+`H` take me home; `E` hold a power, `Page Up`/`Page Down` harder or easier; `N` skip to the next junction; `P` pause; `C` next view (2D, 3D, 3rd, 1st; a ride starts in 1st); `F1`
 debug panel. Window blur releases every held key; shortcuts ignored while
 typing in a text field.
 
@@ -476,7 +476,7 @@ once, and skipping ahead leaves a gap. Rides off that map are drawn as they went
 but not counted. Simulated rides show only until there is a real one. Nothing is
 saved: it is worked out from the ride logs each time.
 
-### Workouts (planned, not built; waiting for the rider's yes)
+### Workouts (agreed 2026-12-31; step 1 built, not yet tried on the KICKR)
 
 One feature, not two: a workout is ridden in ERG, where the trainer holds the power
 of the step whatever the cadence or gear. Plain ERG is the shortest workout: Hold
@@ -523,11 +523,18 @@ Range (`0x2AD8`) in `ride-trainer`, with `driver.rs` wanting either a gradient o
 power; the simulated bike learns ERG too, and scripted rides can run a workout.
 
 **Order**
-1. ERG itself, with Hold Power only. **The rider tries it on the KICKR before the rest
+1. *Built:* ERG itself, with Hold Power only: a button on the ride screen (`E`), 5 W at a
+   time (`Page Up`, `Page Down`), the last power remembered. **The rider tries it on the KICKR before the rest
    is built**: the easing and bogged-down figures above are guesses until then.
 2. Steps, the workouts that come with it, and the ride screen.
 3. Log, summary, FIT laps, carrying on after a crash.
 4. The FTP test and `.zwo` files.
+
+**From other platforms.** TrainingPeaks' API is for partners only, but its site exports
+any planned power workout as a `.zwo`, one at a time from the calendar. So it goes as komoot's
+routes do: a button opens the site in the browser, and Trundle picks up the file from
+Downloads. intervals.icu gives every user a key of their own, and planned workouts
+as `.zwo` through it: a list of the coming days inside Trundle, only if the rider uses it.
 
 ### GPX
 

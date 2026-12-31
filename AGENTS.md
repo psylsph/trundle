@@ -2,8 +2,8 @@
 
 Desktop cycling app: a Tauri 2 + Svelte window that drives a Wahoo KICKR CORE
 over FTMS so trainer resistance follows real road gradient. Windows first,
-home in England, personal use, no server/accounts/multiplayer, no ERG mode
-yet (planned: PLAN.md §8, Workouts). Read `README`-style orientation here before changing anything.
+home in England, personal use, no server/accounts/multiplayer, ERG and
+workouts being built (PLAN.md §8). Read `README`-style orientation here before changing anything.
 
 ## Plans and precedence
 
@@ -22,7 +22,7 @@ identifiers, paths or anything else the app writes. Crates are `ride-*`.
 
 | Path | What it is |
 | --- | --- |
-| `crates/ride-core/` | Physics, road graph, nav, engine, GPX, path search, generated routes, friends/ghost, climbs and sprints to race (`stretch`), area types. Pure: no IO/async/clock/networking/Tauri. |
+| `crates/ride-core/` | Physics, road graph, nav, engine, GPX, path search, generated routes, friends/ghost, climbs and sprints to race (`stretch`), holding a power (`workout`), area types. Pure: no IO/async/clock/networking/Tauri. |
 | `crates/ride-trainer/` | FTMS codec (`ftms`, pure/sync), simulator (`sim`), trainer state machine over a `Link` (`driver`, no radio), heart rate strap (`heart`, no radio), Spike A program + `BtleLink`/`BtleHeart` (`ble`; the only module that touches the radio). |
 | `crates/ride-data/` | Coordinate transforms, DTM sampling, 5 km tile grid, `Source` trait + OpenStreetMap (`extract`)/EA LIDAR sources, persistent cache + SQLite DTM catalogue, edge prefetch, and the graph build (`graphbuild`: OSM→`Graph` topology + §5.4 elevation/gradient + `build_area` → `AreaPack`). |
 | `crates/ride-record/` | Ride log (`log`: one checksummed file per ride), writer thread (`recorder`), past and unfinished rides and summaries (`rides`), FIT export (`fit`). |

@@ -24,6 +24,8 @@
   import ElevationStrip from './ElevationStrip.svelte'
   import { describeHeart, formatDistance, formatDuration, ZONE_COLOURS } from './format'
   import Fps from './Fps.svelte'
+  import { firstHold, nextHold } from './hold'
+  import HoldCard from './HoldCard.svelte'
   import JunctionPanel from './JunctionPanel.svelte'
   import { keyCmd } from './keys'
   import MapView from './MapView.svelte'
@@ -238,6 +240,20 @@
       .catch(report)
   }
 
+  // Holding a power instead of the hills. The last one asked for, so that quick
+  // presses add up before the ride has answered.
+  let hold = $derived(frame?.hold ?? null)
+  let asked = 0
+  function holdPower(on: boolean) {
+    asked = firstHold()
+    send({ kind: 'holdPower', watts: on ? asked : null })
+  }
+  function stepHold(steps: number) {
+    if (!hold) return
+    asked = nextHold(asked || hold.target_w, steps)
+    send({ kind: 'holdPower', watts: asked })
+  }
+
   function onKey(ev: KeyboardEvent) {
     if (ev.code === 'Escape') displayOpen = false
     const cmd = keyCmd(
@@ -255,6 +271,11 @@
       ev.preventDefault()
     } else if (cmd === 'display') {
       displayOpen = !displayOpen
+    } else if (cmd === 'hold') {
+      if (coolDown === null) holdPower(!hold)
+    } else if (cmd === 'harder' || cmd === 'easier') {
+      ev.preventDefault()
+      stepHold(cmd === 'harder' ? 1 : -1)
     } else if (cmd === 'skip') {
       if (canSkip) skip({ kind: 'junction' })
     } else if (cmd) {
@@ -513,6 +534,7 @@
     />
   {/if}
   {#if frame?.stretch}<StretchCard view={frame.stretch} />{/if}
+  {#if hold}<HoldCard view={hold} onStep={stepHold} onStop={() => holdPower(false)} />{/if}
   {#if displayOpen}
     <!-- Focus left in a menu would swallow the ride keys. -->
     <div
@@ -548,6 +570,13 @@
         data-testid="skip"
         title="Skip Ahead Along the Route (N for the Next Junction)"
         >{skipping ? '✕ Stay Here' : '⇥ Skip Ahead'}</button
+      >
+    {/if}
+    {#if !hold && coolDown === null}
+      <button
+        onclick={() => holdPower(true)}
+        data-testid="hold"
+        title="Hold a Steady Power Instead of the Hills (E)">⚡ Hold Power</button
       >
     {/if}
     {#if !home?.done}
