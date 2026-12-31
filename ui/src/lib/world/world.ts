@@ -479,7 +479,7 @@ export class World {
     for (const [name, m] of Object.entries(built.parts)) {
       const mesh = new THREE.Mesh(geometry(m), this.materials.parts[name])
       mesh.receiveShadow = true
-      mesh.castShadow = !['main', 'lined', 'plain', 'track', 'pavement', 'verge', 'path'].includes(name)
+      mesh.castShadow = !['main', 'lined', 'plain', 'corner', 'track', 'pavement', 'verge', 'path'].includes(name)
       if (name === 'pool' || name === 'lamp') mesh.castShadow = mesh.receiveShadow = false
       group.add(mesh)
     }

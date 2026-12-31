@@ -80,7 +80,7 @@
   let mapBusy = $state(false)
   let sceneryProblem = $state<string | null>(null)
   const VIEWS = ['2d', '3d', 'tp', 'fp'] as const
-  let view = $state<(typeof VIEWS)[number]>('3d')
+  let view = $state<(typeof VIEWS)[number]>('fp')
   // The way home comes before the GPX route while being taken there.
   let home = $derived(frame?.snap.home ?? null)
   let progress = $derived(home ?? frame?.snap.route ?? null)

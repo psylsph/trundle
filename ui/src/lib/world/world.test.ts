@@ -8,7 +8,8 @@ import { patch } from './hills'
 import { hourAt, sunAt } from './hour'
 import { along, headings } from './join'
 import { leftOf, Line } from './line'
-import { buildGarden, plotsOf, within, type Garden, type Place } from './gardens'
+import { buildCorner, cornersOf } from './corners'
+import { buildGarden, plotsOf, waysOf, within, type Garden, type Place } from './gardens'
 import { knee } from './riders'
 import { teachShadows } from './shade'
 import type { Companion, Frame } from '../types'
@@ -315,6 +316,129 @@ describe('a pavement', () => {
     expect(kerb[0]).toBeCloseTo(9.1, 0)
     expect(back[0]).toBeCloseTo(10.05, 0)
     for (const end of [kerb, back]) expect(end[1]).toBeLessThan(50.1)
+  })
+})
+
+describe('a corner', () => {
+  // A side road going north from a street that runs east, in two pieces.
+  const pavement: [boolean, boolean] = [true, true]
+  const west = road({ id: 1, pavement, pts: [[-60, 0, 50], [0, 0, 50]] })
+  const east = road({ id: 2, pavement, pts: [[0, 0, 50], [60, 0, 50]] })
+  const side = road({ id: 3, pavement, pts: [[0, 0, 50], [0, 60, 50]] })
+  const rules = { half: () => 2.7, lift: () => 0.05, heading: headings([west, east, side], () => 1) }
+  const { corners, cuts } = cornersOf([west, east, side], rules)
+
+  it('is made on each side of a side road, and not across the street', () => {
+    expect(corners).toHaveLength(2)
+    expect(cuts(east)![1]).toEqual([0, 0])
+    expect(cuts(east)![0][0]).toBeCloseTo(2.7 + 4.5)
+    expect(cuts(side)!.map((c) => c[1])).toEqual([0, 0])
+  })
+
+  it('goes round in a curve from one kerb to the other', () => {
+    const { kerb } = corners.find((c) => c.kerb[3].p[0] > 0)!
+    const [first, last] = [kerb[0].p, kerb.at(-1)!.p]
+    expect([first[0], first[1]].map((v) => +v.toFixed(3))).toEqual([7.2, 2.7])
+    expect([last[0], last[1]].map((v) => +v.toFixed(3))).toEqual([2.7, 7.2])
+    for (const { p, land } of kerb) {
+      expect(Math.hypot(p[0] - 7.2, p[1] - 7.2)).toBeCloseTo(4.5, 1)
+      // The pavement is on the inside of it.
+      expect(land[0] * (7.2 - p[0]) + land[1] * (7.2 - p[1])).toBeGreaterThan(4.3)
+    }
+  })
+
+  it('joins on to the pavements that lead to it, leaving no gap', () => {
+    const meshOf = (build: (m: Mesher) => void) => {
+      const m = new Mesher()
+      build(m)
+      return m.p.flatMap((_, i) => (i % 3 ? [] : [m.p.slice(i, i + 3)]))
+    }
+    const ground = { isIn: () => true, onRoad: () => false, height: () => 49.8 }
+    const straight = meshOf((m) => buildPavement(east, 2.7, 0.05, { ...ground, cuts: cuts(east) }, m, new Mesher()))
+    const round = meshOf((m) => corners.forEach((c) => buildCorner(c, ground, new Mesher(), m, new Mesher())))
+    const ends = straight.filter(([x, y, z]) => z < 0 && x < 7.3 && y > 50.1)
+    expect(ends.length).toBeGreaterThan(2)
+    for (const e of ends) expect(Math.min(...round.map((q) => Math.hypot(...q.map((v, k) => v - e[k]))))).toBeLessThan(0.01)
+  })
+
+  it('faces up', () => {
+    const [tar, paving, grass] = [new Mesher(), new Mesher(), new Mesher()]
+    for (const c of corners) buildCorner(c, { onRoad: () => false, height: () => 49.8 }, tar, paving, grass)
+    for (const m of [tar, paving, grass])
+      for (let i = 0; i < m.i.length; i += 3) {
+        const [a, b, c] = [0, 1, 2].map((k) => m.p.slice(m.i[i + k] * 3, m.i[i + k] * 3 + 3))
+        const n = m.n.slice(m.i[i] * 3, m.i[i] * 3 + 3)
+        const [u, v] = [b, c].map((q) => q.map((w, k) => w - a[k]))
+        const face = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]]
+        expect(face[0] * n[0] + face[1] * n[1] + face[2] * n[2]).toBeGreaterThan(-1e-6)
+      }
+  })
+
+  it('follows the edge of a road that bends away, with no grass between', () => {
+    const bent = { ...side, pts: [[0, 0, 50], [0, 4, 50], [1, 8, 50], [3, 12, 50], [6, 16, 50], [20, 30, 50]] }
+    const all = [west, east, bent]
+    const { corners } = cornersOf(all, { ...rules, heading: headings(all, () => 1) })
+    const { tarmac } = corners.find((c) => c.kerb[3].p[0] < 0)!
+    // Its left edge, a little way up.
+    for (const [x, y] of [[-2.65, 3.5], [-2.3, 6]]) expect(tarmac.some((p) => Math.hypot(p[0] - x, p[1] - y) < 1.2)).toBe(true)
+  })
+
+  it('lies over both roads where they climb and bend', () => {
+    // Up the street, and the side road drops away and turns up again.
+    const up = { ...east, pts: [[0, 0, 50], [6, 0, 50.6], [12, 0, 51.6], [60, 0, 56]] }
+    const down = { ...side, pts: [[0, 0, 50], [0, 5, 49.8], [1, 10, 49.2], [4, 16, 49.4], [20, 40, 50]] }
+    const all = [west, up, down]
+    const { corners } = cornersOf(all, { ...rules, heading: headings(all, () => 1) })
+    const tar = new Mesher()
+    for (const c of corners) buildCorner(c, { onRoad: () => false, height: () => 48 }, tar, new Mesher(), new Mesher())
+    const at = (k: number) => tar.p.slice(tar.i[k] * 3, tar.i[k] * 3 + 3)
+    let looked = 0
+    for (let i = 0; i < tar.i.length; i += 3) {
+      const [x, y, z] = [0, 1, 2].map((k) => (at(i)[k] + at(i + 1)[k] + at(i + 2)[k]) / 3)
+      // The street, as `square.ts` lays it: lower at its edges.
+      if (x < 0 || Math.abs(z) > 2.6) continue
+      // Not the drop under its edges.
+      const [u, v] = [1, 2].map((k) => at(i + k).map((q, n) => q - at(i)[n]))
+      if (Math.abs(u[2] * v[0] - u[0] * v[2]) < 1e-6) continue
+      const [a, b] = [[0, 50], [6, 50.6], [12, 51.6], [60, 56]].flatMap((p, k, l) => (l[k + 1] && x >= p[0] && x < l[k + 1][0] ? [p, l[k + 1]] : []))
+      looked++
+      expect(y).toBeGreaterThan(a[1] + ((b[1] - a[1]) * (x - a[0])) / (b[0] - a[0]) + 0.05 - (0.05 * Math.abs(z)) / 2.7)
+    }
+    expect(looked).toBeGreaterThan(20)
+  })
+
+  it('brings a side road up to the one it joins', () => {
+    // It leaves at a slant, down hill, from a street that climbs.
+    const up = { ...east, pts: [[0, 0, 50], [60, 0, 54]] }
+    const under = { ...side, pts: [[0, 0, 50], [30, 30, 47]] }
+    const all = [{ ...west, pts: [[-60, 0, 46], [0, 0, 50]] }, up, under]
+    const { corners } = cornersOf(all, { ...rules, heading: headings(all, () => 1) })
+    expect(corners).toHaveLength(2)
+    for (const { mouth, level } of corners) {
+      // From the street's edge down to the side road, never in a step.
+      const lines = mouth[0].map((_, m) => mouth.map((row) => level(row[m][0], row[m][1])))
+      for (const line of lines) for (let k = 1; k < line.length; k++) expect(Math.abs(line[k] - line[k - 1])).toBeLessThan(0.25)
+      for (const [x, y] of mouth[0]) expect(level(x, y)).toBeGreaterThanOrEqual(50 + (x * 4) / 60)
+    }
+  })
+
+  it('has a short road to itself, unless there is another at its far end', () => {
+    const link = { ...east, pts: [[0, 0, 50], [8, 0, 50]] }
+    const on = { ...east, id: 4, pts: [[8, 0, 50], [60, 0, 50]] }
+    const taken = (y: number) => {
+      const all = [west, link, on, side, { ...side, id: 5, pts: [[8, 0, 50], [8, y, 50]] }]
+      return cornersOf(all, { ...rules, heading: headings(all, () => 1) }).cuts(link)![0][0]
+    }
+    expect(taken(-60)).toBeGreaterThan(7)
+    expect(taken(60)).toBeLessThan(4)
+  })
+
+  it('comes down to a road with no pavement, and leaves a short one alone', () => {
+    const bare = { ...side, pavement: [false, false] as [boolean, boolean] }
+    const one = cornersOf([west, east, bare], { ...rules, heading: headings([west, east, bare], () => 1) })
+    for (const { kerb } of one.corners) expect(kerb.map((s) => s.paved).sort()[0]).toBe(0)
+    const stub = { ...side, pts: [[0, 0, 50], [0, 3.5, 50]] }
+    expect(cornersOf([west, east, stub], { ...rules, heading: headings([west, east, stub], () => 1) }).corners).toEqual([])
   })
 })
 
@@ -782,6 +906,7 @@ describe('gardens', () => {
       ...place,
       height: () => 10,
       onHouse: (x, y) => rings.some((r) => within(r, x, y)),
+      onPath: () => false,
       part: (name) => (parts[name] ??= new Mesher()),
       fenced: new Set(),
       pave: () => {},
@@ -792,7 +917,7 @@ describe('gardens', () => {
     }
     const plots = plotsOf(rings, place)
     const doors = [24, 33, 54].map((x) => ({ at: [x, 12], out: [0, -1] }))
-    plots.forEach((p, i) => buildGarden({ ...p, edge: 'wall' }, [doors[i]], garden))
+    plots.forEach((p, i) => buildGarden({ ...p, edge: 'wall' }, waysOf(p, [doors[i]], garden), garden))
     expect(parts.path.i.length).toBeGreaterThan(0)
     // What faces up is the right way out: its corners go anticlockwise.
     for (const { p, n, i } of Object.values(parts))
@@ -802,6 +927,10 @@ describe('gardens', () => {
         const up = (p[b + 2] - p[a + 2]) * (p[c] - p[a]) - (p[b] - p[a]) * (p[c + 2] - p[a + 2])
         expect(up).toBeGreaterThan(0)
       }
+    // The paths and drives reach the road all across, and go in under its edge.
+    const near = parts.path.p.filter((_, k) => k % 3 === 2).map((z) => -z).filter((y) => y < 3)
+    expect(near.length % 3).toBe(0)
+    expect(near.length).toBeGreaterThanOrEqual(9)
     const { p } = parts.walls
     expect(p.length).toBeGreaterThan(0)
     for (let i = 0; i < p.length; i += 3) {

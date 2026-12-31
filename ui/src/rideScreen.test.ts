@@ -113,13 +113,13 @@ beforeEach(() => {
 describe('ride screen', () => {
   it('marks the climbs and sprints to race on the map and the road', async () => {
     seen.stretches = [{ name: 'Mill Lane Climb', kind: 'climb', line: [], ends: [] }]
-    ride()
+    const { getByTestId } = ride()
     await vi.waitFor(() => expect(seen.map.stretches).toEqual(seen.stretches))
-    await fireEvent.keyDown(window, { code: 'KeyC' })
+    await fireEvent.click(getByTestId('view-tp'))
     await vi.waitFor(() => expect(seen.world.stretches).toEqual(seen.stretches))
   })
 
-  it('goes round the views with C', async () => {
+  it('starts from the saddle, and goes round the views with C', async () => {
     const { getByTestId } = ride()
     const chosen = () =>
       ['2d', '3d', 'tp', 'fp'].filter((v) => getByTestId(`view-${v}`).className === 'chosen')
@@ -128,7 +128,7 @@ describe('ride screen', () => {
       await fireEvent.keyDown(window, { code: 'KeyC' })
       views.push(chosen())
     }
-    expect(views).toEqual([['3d'], ['tp'], ['fp'], ['2d'], ['3d']])
+    expect(views).toEqual([['fp'], ['2d'], ['3d'], ['tp'], ['fp']])
     expect(seen.sent).toEqual([])
   })
 

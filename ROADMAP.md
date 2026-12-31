@@ -22,14 +22,10 @@ What is left is mostly verification on the bike, small gaps, and a backlog.
 
 ### P0 — verify on the bike (the open gates)
 
-These need the rider and the trainer, not code. Until they pass, the app is
-"built and believed to work"; after them it is verified.
-
-1. **Home-hill reality check** (PLAN.md §7): compare three known local hills
-   against a GPS ride or signed gradient via the debug panel. Gates any deeper
-   3D work. First signs are good — on the 24 km long ride the steepest 200 m
-   was 7.0 % against 7.2 % in the route's own GPX heights, and the climbing
-   240 m against 231 m.
+None open. The **home-hill reality check** (PLAN.md §7) passed on 31 December:
+over a route the rider knows well, the hills at the default 50 % felt right
+and the times matched real rides, so the simulated speed holds too. It was
+judged by feel and time, not against signed gradients.
 
 ### P1 — close the small gaps
 
@@ -70,6 +66,10 @@ routes directly (partners only, and its terms allow only its own export).
 
 ## Recently done (29–31 December)
 
+- **Corners and drives** in the detailed scenery: kerbs go round where roads
+  meet, side roads ramp up to the road they join, and drives and paths reach
+  the road over a dropped kerb with no hedge in the way (PLAN.md §9). A ride
+  now starts in 1st person.
 - **Life on the road** in the detailed scenery: birds, parked cars, people and
   their dogs on the pavements, other cyclists, who wave, and people on horseback
   (PLAN.md §9); not yet seen on the Windows computer
@@ -185,7 +185,7 @@ routes directly (partners only, and its terms allow only its own export).
 | 4 | `ride-trainer`: FTMS both ways, simulator, `Trainer` trait, scripted rides | ✅ |
 | 5 | Stage 1: `src-tauri` shell + full UI (connection screen, debug panel, map) | ✅ |
 | 6 | `ride-data`: sources, tile grid, cache, prefetch | ✅ |
-| 7 | Graph build + elevation + `AreaPack` | ✅ (home-hill check open) |
+| 7 | Graph build + elevation + `AreaPack` | ✅ (home-hill check passed) |
 | 8 | First run, loader, offline relaunch, 2D ride UI, junction panel, live area extension | ✅ (cached-area viewer open) |
 | 9 | Real trainer: `FtmsTrainer` + `BtleLink`, reconnect/fade/auto-pause, feel slider | ✅ (Stage 3 gate met: 56-minute ride) |
 | 10 | v1: recorder + crash recovery, past rides + FIT, heart rate, summary, GPX, take me home, generated routes, friends/ghost | ✅ |
@@ -220,7 +220,8 @@ Hardknott Pass — DTM summit 393.4 m vs published 393 m; cleaned max grade
 +25.3 % vs BBC's 25 %; raw per-metre LiDAR strip-seam sawtooth (±0.5 m at
 1–2 m period) fully removed by the cleaning pipeline; zero consecutive grade
 jumps >15 pp in output. Profile in `fixtures/dtm/hardknott-profile.svg`. The
-±0.5 pp sign/GPS half of the pass criteria **needs a home hill (open)**.
+±0.5 pp sign/GPS half of the pass criteria was never measured; the rider judged
+known hills by feel and time instead, and they passed (2026-12-31).
 
 **Spike C — Tauri + WebGL on Windows:** never formally run; the app has since
 run on Windows daily (rides, crash checks), which is de-facto evidence the

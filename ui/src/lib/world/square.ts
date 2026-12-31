@@ -6,8 +6,9 @@
 // x is east and y north, in metres from the square's south-west corner; in the
 // meshes, as in Three.js, y is up and z is south.
 import { buildBridge, type BridgePart } from './bridges'
-import { buildGarden, lawnOf, plotsOf, type Door, type Place, type Plot } from './gardens'
+import { buildGarden, lawnOf, plotsOf, waysOf, type Door, type Place, type Plot, type Way } from './gardens'
 import { offRoad, SOLID, sweep } from './clear'
+import { buildCorner, CAMBER, cornersOf, lengthOf, type Corner } from './corners'
 import { buildHouses } from './houses'
 import { along, headings } from './join'
 import { buildLamps } from './lamps'
@@ -256,7 +257,7 @@ function strokePavements(g: Pen, roads: Road[], heading: Heading) {
 }
 
 /** Yes or no for every half metre, painted once and looked up. */
-function stencils({ roads, shapes }: Source, heading: Heading) {
+function stencils({ roads, shapes }: Source, heading: Heading, corners: Corner[], ways: Way[]) {
   const size = (SQUARE + 2 * MARGIN) * 2
   const g = new OffscreenCanvas(size, size).getContext('2d', { willReadFrequently: true })
   if (!g) throw new Error('no canvas to draw on')
@@ -267,7 +268,20 @@ function stencils({ roads, shapes }: Source, heading: Heading) {
     g.setTransform(2, 0, 0, 2, 2 * MARGIN, 2 * MARGIN)
     g.fillStyle = g.strokeStyle = '#fff'
     g.lineJoin = g.lineCap = 'round'
-    if (kind === 'pavement') strokePavements(g, roads, heading)
+    if (kind === 'pavement') {
+      strokePavements(g, roads, heading)
+      for (const { kerb, pavement } of corners) {
+        if (!pavement) continue
+        trace(g, kerb.map(({ p, land }) => [p[0] + (land[0] * PAVED) / 2, p[1] + (land[1] * PAVED) / 2]), false)
+        g.stroke()
+      }
+    }
+    else if (kind === 'path')
+      for (const { from, to, wide } of ways) {
+        g.lineWidth = wide + outline
+        trace(g, [from, to], false)
+        g.stroke()
+      }
     else if (kind) {
       g.lineWidth = outline
       for (const s of shapes) {
@@ -276,7 +290,15 @@ function stencils({ roads, shapes }: Source, heading: Heading) {
         g.fill()
         if (outline) g.stroke()
       }
-    } else strokeRoads(g, roads, outline)
+    } else {
+      strokeRoads(g, roads, outline)
+      g.lineWidth = outline * 2
+      for (const { tarmac } of corners) {
+        trace(g, tarmac)
+        g.fill()
+        g.stroke()
+      }
+    }
     const px = g.getImageData(0, 0, size, size).data
     const out = new Uint8Array(size * size)
     for (let i = 0; i < out.length; i++) out[i] = px[i * 4]
@@ -426,7 +448,10 @@ export function buildSquare(source: Source, ox: number, oy: number, day: number)
   const { roads, shapes } = source
   const { H, height } = levelled(source)
   const heading = headings(roads, rankOf)
-  const stencil = stencils(source, heading)
+  const { corners, cuts } = cornersOf(roads, { half: halfOf, lift: liftOf, heading })
+  // Every way in to a house, once they are known.
+  const ways: Way[] = []
+  const stencil = stencils(source, heading, corners, ways)
   const isWood = stencil('wood', 0)
   const isTown = stencil('urban', 0)
   const isWater = stencil('water', 0)
@@ -453,6 +478,38 @@ export function buildSquare(source: Source, ox: number, oy: number, day: number)
   const parts: Record<string, Mesher> = {}
   const part = (name: string) => (parts[name] ??= new Mesher())
 
+  // Each belongs to the square its middle is in, so that it hangs over the
+  // edge, where heights run out, as little as can be.
+  const middle = (ring: Point[], k: number) => {
+    const all = ring.map((p) => p[k])
+    return (Math.min(...all) + Math.max(...all)) / 2
+  }
+  const houses = shapes.filter(
+    (s) => s.kind === 'building' && isIn(middle(s.ring, 0), middle(s.ring, 1)),
+  )
+  const doors = new Map<Point[], Door[]>()
+  const fenced = new Set<string>()
+  const paved = new Set<string>()
+  const cars: number[] = []
+  const walks: number[] = []
+  const metre = (x: number, y: number) => `${Math.round(x)},${Math.round(y)}`
+  const tooNear = stencil(null, CLEAR)
+  buildHouses(
+    houses.map((s) => s.ring),
+    [ox, oy],
+    height,
+    part,
+    (x, y) => nearestOf(roads, x, y),
+    (which, at, out) => doors.set(houses[which].ring, [...(doors.get(houses[which].ring) ?? []), { at, out }]),
+    tooNear,
+  )
+  // Those of the houses next door too: they may come out on to a road here.
+  const waysIn = new Map(plots.map((p) => [p, waysOf(p, doors.get(p.house) ?? [], { ...place, onHouse })]))
+  for (const all of waysIn.values()) ways.push(...all)
+  /** On a drive or a path; and too near one for anything to grow. */
+  const onPath = stencil('path', -0.3)
+  const nearPath = stencil('path', 1.4)
+
   // ---- Roads: each piece belongs to the square its middle is in ----
   const lists = Array.from({ length: CELLS * CELLS }, () => ({
     trees: [] as number[],
@@ -473,6 +530,8 @@ export function buildSquare(source: Source, ox: number, oy: number, day: number)
     const surface = part(skinOf(road))
     const verge = part('verge')
     const lift = liftOf(road)
+    const taken = cuts(road)
+    const whole = lengthOf(pts)
     const row = (i: number, far: number) => {
       const [ux, uy] = heading(road, i)
       // A touch past each end, so that no light shows through where two meet.
@@ -488,9 +547,9 @@ export function buildSquare(source: Source, ox: number, oy: number, day: number)
       const tint = [0.92 + v * 0.16, 0.95 + v * 0.1, 0.9]
       const up = [0, 1, 0]
       const across = [
-        [half, 0.05, 0],
+        [half, CAMBER, 0],
         [0, 0, 0.5],
-        [-half, 0.05, 1],
+        [-half, CAMBER, 1],
       ]
       return {
         road: across.map(([o, drop, u]) => surface.vert(at(o, drop), up, [u, far / 12])),
@@ -519,8 +578,13 @@ export function buildSquare(source: Source, ox: number, oy: number, day: number)
         // along this piece.
         const o = (k ? -1 : 1) * (half + 0.7)
         const count = Math.ceil(l / 0.6)
+        const [first, end] = taken?.[k ? 1 : 0] ?? [0, 0]
         const open = Array.from({ length: count + 1 }, (_, n) =>
-          onRoad(a[0] + ux * l * (n / count) - uy * o, a[1] + uy * l * (n / count) + ux * o),
+          // Nor where a corner has its own.
+          far - l + (l * n) / count < first - 0.3 ||
+          far - l + (l * n) / count > whole - end + 0.3 ||
+          onRoad(a[0] + ux * l * (n / count) - uy * o, a[1] + uy * l * (n / count) + ux * o) ||
+          onPath(a[0] + ux * l * (n / count) - uy * o, a[1] + uy * l * (n / count) + ux * o),
         )
         const at = (n: number) =>
           n === 0
@@ -569,10 +633,13 @@ export function buildSquare(source: Source, ox: number, oy: number, day: number)
         road,
         halfOf(road),
         liftOf(road),
-        { isIn, onRoad, height, heading: (i) => heading(road, i) },
+        { isIn, onRoad, height, heading: (i) => heading(road, i), cuts: cuts(road), onPath },
         part('pavement'),
         part('verge'),
       )
+  for (const corner of corners)
+    if (isIn(corner.at[0], corner.at[1]))
+      buildCorner(corner, { onRoad, height }, part('corner'), part('pavement'), part('verge'))
 
   // ---- Street lamps, where people live ----
   for (const road of roads)
@@ -585,6 +652,7 @@ export function buildSquare(source: Source, ox: number, oy: number, day: number)
           isIn(x, y) &&
           !onRoad(x, y) &&
           !isBridge(x, y) &&
+          !nearPath(x, y) &&
           (isTown(x, y) || (road.pavement.some(Boolean) && isLived(x, y))),
         height,
         part,
@@ -596,6 +664,15 @@ export function buildSquare(source: Source, ox: number, oy: number, day: number)
   const free = ([x, y]: Point, run: number) =>
     [-3, 0, 3].every((i) =>
       [-3, 0, 3].every((j) => (taken.get(spot(x + i, y + j)) ?? run) === run),
+    )
+  /** On the pavement round a corner, or hanging over it. */
+  const roundCorner = (x: number, y: number) =>
+    corners.some(
+      ({ at, kerb, pavement }) =>
+        pavement &&
+        Math.abs(at[0] - x) < 25 &&
+        Math.abs(at[1] - y) < 25 &&
+        kerb.some(({ p }) => Math.hypot(p[0] - x, p[1] - y) < PAVED + 0.6),
     )
   const hedges: HedgePiece[] = []
   let runs = 0
@@ -614,7 +691,7 @@ export function buildSquare(source: Source, ox: number, oy: number, day: number)
           const mid = [(at[0] + b[0]) / 2, (at[1] + b[1]) / 2]
           const blocked = [at, mid, b].some(
             ([x, y]) =>
-              nearRoad(x, y) || nearHouse(x, y) || isTown(x, y) || isWater(x, y) || isBridge(x, y),
+              nearRoad(x, y) || nearHouse(x, y) || nearPath(x, y) || roundCorner(x, y) || isTown(x, y) || isWater(x, y) || isBridge(x, y),
           )
           const [x, y] = [mid[0] + ox, mid[1] + oy]
           if (!blocked && !open(mid[0], mid[1]) && free(mid, run))
@@ -706,7 +783,7 @@ export function buildSquare(source: Source, ox: number, oy: number, day: number)
       const luck = (salt: number) => hash(i, j, salt)
       const x = i * GRID - ox + (luck(1) - 0.5) * 5.4
       const y = j * GRID - oy + (luck(2) - 0.5) * 5.4
-      if (!isIn(x, y) || nearRoad(x, y) || nearHouse(x, y) || isWater(x, y)) continue
+      if (!isIn(x, y) || nearRoad(x, y) || nearHouse(x, y) || nearPath(x, y) || isWater(x, y)) continue
       if (isBridge(x, y)) continue
       let [kind, scale] = [-1, 0]
       if (isWood(x, y)) {
@@ -719,42 +796,16 @@ export function buildSquare(source: Source, ox: number, oy: number, day: number)
         cellOf(x, y).trees.push(x, y, height(x, y) - 0.15, scale, luck(9) * 6.28, kind)
     }
 
-  // Each belongs to the square its middle is in, so that it hangs over the
-  // edge, where heights run out, as little as can be.
-  const middle = (ring: Point[], k: number) => {
-    const all = ring.map((p) => p[k])
-    return (Math.min(...all) + Math.max(...all)) / 2
-  }
-  const houses = shapes.filter(
-    (s) => s.kind === 'building' && isIn(middle(s.ring, 0), middle(s.ring, 1)),
-  )
-  const doors = new Map<Point[], Door[]>()
-  const fenced = new Set<string>()
-  const paved = new Set<string>()
-  const cars: number[] = []
-  const walks: number[] = []
-  const drives = new Set<string>()
-  const metre = (x: number, y: number) => `${Math.round(x)},${Math.round(y)}`
-  const tooNear = stencil(null, CLEAR)
-  buildHouses(
-    houses.map((s) => s.ring),
-    [ox, oy],
-    height,
-    part,
-    (x, y) => nearestOf(roads, x, y),
-    (which, at, out) => doors.set(houses[which].ring, [...(doors.get(houses[which].ring) ?? []), { at, out }]),
-    tooNear,
-  )
   for (const p of plots)
     if (isIn(middle(p.house, 0), middle(p.house, 1)))
-      buildGarden(p, doors.get(p.house) ?? [], {
+      buildGarden(p, waysIn.get(p) ?? [], {
         ...place,
         height,
         onHouse,
+        onPath,
         part,
         fenced,
         pave: (x, y) => paved.add(metre(x, y)),
-        drive: (x, y) => drives.add(metre(x, y)),
         car: (x, y, turn) => {
           if (tooNear(x, y)) return
           const [ex, ey] = [Math.cos(turn), Math.sin(turn)]
@@ -778,7 +829,7 @@ export function buildSquare(source: Source, ox: number, oy: number, day: number)
           corner: [ox, oy],
           wanted: lived,
           onRoad,
-          isDrive: (x, y) => [-1, 0, 1].some((i) => [-1, 0, 1].some((j) => drives.has(metre(x + i, y + j)))),
+          isDrive: nearPath,
         }),
       )
     walks.push(...walksAlong(street, lived, onRoad))

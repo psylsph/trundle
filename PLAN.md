@@ -236,7 +236,7 @@ jump to 100–300 W; `0` stop pedalling; `Space` hold to coast; `S` 5 s sprint a
 `,`/`.` time 1×/2×/5×/10×/20×.
 
 Ride keys (any trainer): `←`/`→` junction exit; `B` hold brake; `U` U-turn;
-`H` take me home; `N` skip to the next junction; `P` pause; `C` next view (2D, 3D, 3rd, 1st); `F1`
+`H` take me home; `N` skip to the next junction; `P` pause; `C` next view (2D, 3D, 3rd, 1st; a ride starts in 1st); `F1`
 debug panel. Window blur releases every held key; shortcuts ignored while
 typing in a text field.
 
@@ -615,6 +615,15 @@ at 1920x1000:
   mostly alike), tall fences behind, a path to each front door, a drive where
   there is room, lawn, beds, bushes and small trees. Grass shows its blades
   within 32 m. About 2 ms a frame on a street full of houses.
+- **Corners** (31 December 2026; `corners.ts`): where two roads meet the kerb
+  goes round in a curve (4.5 m, 2.3 m into service roads, less where the map
+  has short pieces), with its pavement. Its tarmac is laid in 1 m pieces over
+  the heights of the roads there, which differ by up to 30 cm on a slope: a
+  side road ramps up to the one it joins, and the edges reach down, or the
+  ground shows underneath from the saddle.
+- **Ways in** (31 December 2026; `gardens.ts`): drives and paths rise to the
+  road and run in under its edge; the kerb is dropped there, and fences, hedges
+  and plants keep off them.
 - **Nothing solid on a road** (30 December 2026; `clear.ts`): houses draw their
   own walls in and leave out a porch with no room (`clearOf`); then, last of
   all, `sweep` takes any wall, step, fence or hedge still in a rider's way out

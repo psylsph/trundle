@@ -82,7 +82,7 @@ function bladesPicture(): THREE.Texture {
 
 function roadPicture(
   seed: number,
-  { lines = false, edge = false, track = false },
+  { lines = false, edge = false, track = false, corner = false },
 ): THREE.Texture {
     const r = rng(seed)
   const [c, a] = canvas(256, 1024)
@@ -94,7 +94,7 @@ function roadPicture(
     a.fillRect(r() * 256, r() * 1024, 1 + r() * 1.6, 1 + r() * 1.6)
   }
   // Paler where the wheels run.
-  for (const x of [62, 194]) {
+  for (const x of corner ? [] : [62, 194]) {
     const s = a.createLinearGradient(x - 34, 0, x + 34, 0)
     s.addColorStop(0, 'rgba(170,168,162,0)')
     s.addColorStop(0.5, 'rgba(170,168,162,.2)')
@@ -116,7 +116,7 @@ function roadPicture(
     a.fillRect(237, 0, 5, 1024)
   }
   // Broken edges, with a little grass creeping in.
-  for (const side of [0, 1])
+  for (const side of corner ? [] : [0, 1])
     for (let y = 0; y < 1024; y += 2) {
       const w = 2 + 7 * noise((y / 1024) * 24 * (y < 1022 ? 1 : 0), side * 9, seed) + r() * 2.5
       a.clearRect(side ? 256 - w : 0, y, w, 2)
@@ -127,6 +127,7 @@ function roadPicture(
     }
   const t = picture(c)
   t.wrapT = THREE.RepeatWrapping
+  if (corner) t.wrapS = THREE.RepeatWrapping
   return t
 }
 
@@ -233,6 +234,7 @@ export function createMaterials(look: Look) {
     main: tarmac(roadPicture(1, { lines: true, edge: true })),
     lined: tarmac(roadPicture(2, { lines: true })),
     plain: tarmac(roadPicture(3, {})),
+    corner: tarmac(roadPicture(3, { corner: true })),
     track: road(roadPicture(4, { track: true })),
     pavement: paving(),
     path: new THREE.MeshLambertMaterial({

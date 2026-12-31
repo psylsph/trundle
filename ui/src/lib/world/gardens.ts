@@ -15,6 +15,9 @@ const SHALLOW = 1.3
 /** One panel of fence, metres. */
 const PANEL = 1.8
 const STEP = 0.5
+const DRIVE = 2.7
+/** A way in rises to the road over its last few metres, by this much. */
+const [RAMP, RISE] = [2.4, 0.14]
 
 type Edge = 'wall' | 'picket' | 'hedge' | 'rail' | 'open'
 
@@ -181,15 +184,28 @@ export interface Door {
   out: Point
 }
 
+/** A path to a door, or a drive: from the house to the road or pavement. */
+export interface Way {
+  from: Point
+  to: Point
+  wide: number
+  drive: boolean
+  /** Where it goes through the front of the garden, in the house's frame, and
+   * half the width of the gap for it. */
+  u: number
+  half: number
+}
+
 export interface Garden extends Place {
   height: (x: number, y: number) => number
   /** Against or in a building. */
   onHouse: (x: number, y: number) => boolean
+  /** On anybody's drive or path. */
+  onPath: (x: number, y: number) => boolean
   part: (name: string) => Mesher
   /** Told of the ground under paths, where no grass grows. */
   pave: (x: number, y: number) => void
-  /** Told where a drive meets the road, and of a car standing on one. */
-  drive?: (x: number, y: number) => void
+  /** Told of a car standing on a drive. */
   car?: (x: number, y: number, turn: number) => void
   /** Where fences are already, so that neighbours share one. */
   fenced: Set<string>
@@ -208,41 +224,18 @@ const FENCES = [
 ]
 const WALLS: Wall[] = ['red', 'old', 'buff', 'brown', 'flint']
 
-export function buildGarden(p: Plot, doors: Door[], g: Garden) {
-  const { luck } = p
+/** From side to side of a garden, this far towards the road. */
+function spanOf(p: Plot, v: number): [number, number] {
   const own = p.ring.map(([x, y]) => p.into(x, y))
-  /** From side to side, this far towards the road. */
-  const span = (v: number): [number, number] => {
-    const hits = own.flatMap((a, i) => {
-      const b = own[(i + 1) % own.length]
-      return a[1] <= v !== b[1] <= v ? [a[0] + ((b[0] - a[0]) * (v - a[1])) / (b[1] - a[1])] : []
-    })
-    return hits.length > 1 ? [Math.min(...hits), Math.max(...hits)] : [p.u[0], p.u[1]]
-  }
-  const back = Math.min(...own.map((a) => a[1]))
-  const trim = g.part('trim')
-  const free = (x: number, y: number) => !g.onWay(x, y) && !g.isWild(x, y) && !g.onHouse(x, y)
+  const hits = own.flatMap((a, i) => {
+    const b = own[(i + 1) % own.length]
+    return a[1] <= v !== b[1] <= v ? [a[0] + ((b[0] - a[0]) * (v - a[1])) / (b[1] - a[1])] : []
+  })
+  return hits.length > 1 ? [Math.min(...hits), Math.max(...hits)] : [p.u[0], p.u[1]]
+}
 
-  const strip = (mesh: Mesher, a: Point, b: Point, wide: number, tint: Point) => {
-    const l = Math.hypot(b[0] - a[0], b[1] - a[1])
-    if (l < 0.3) return
-    const [ux, uy] = [(b[0] - a[0]) / l, (b[1] - a[1]) / l]
-    const count = Math.max(1, Math.ceil(l))
-    let last: number[] | null = null
-    for (let i = 0; i <= count; i++) {
-      const d = (l * i) / count
-      const row = [-0.5, 0, 0.5].map((k) => {
-        const [x, y] = [a[0] + ux * d - uy * wide * k, a[1] + uy * d + ux * wide * k]
-        g.pave(x, y)
-        return mesh.vert([x, g.height(x, y) + 0.05, -y], [0, 1, 0], [(k * wide) / 1.8, d / 1.8], tint)
-      })
-      if (last) for (const k of [0, 1]) mesh.quad(last[k], row[k], row[k + 1], last[k + 1])
-      last = row
-    }
-  }
-
-  // ---- Ways in: a path to each door, and a drive down the wider side ----
-  const ways: { u: number; half: number }[] = []
+/** The ways in: a path to each door, and a drive down the wider side. */
+export function waysOf(p: Plot, doors: Door[], g: Pick<Garden, 'onWay' | 'isWild' | 'onHouse'>): Way[] {
   /** On from `from` towards the road; null if something is in the way. */
   const toRoad = (from: Point, way: Point): Point | null => {
     for (let d = 0.6; d < FRONT + 4; d += 0.25) {
@@ -252,41 +245,80 @@ export function buildGarden(p: Plot, doors: Door[], g: Garden) {
     }
     return null
   }
+  const ways: Way[] = []
+  for (const { at, out } of doors) {
+    const to = toRoad(at, out)
+    const from = [at[0] + out[0] * 0.4, at[1] + out[1] * 0.4]
+    if (to) ways.push({ from, to, wide: 1.1, drive: false, u: p.into(at[0], at[1])[0], half: 0.75 })
+  }
+  const beside = spanOf(p, p.v[1] - 0.5)
+  const [roomL, roomR] = [p.u[0] - beside[0], beside[1] - p.u[1]]
+  if (Math.max(roomL, roomR) > 3 && p.front - p.v[1] > 3.5 && p.luck(84) < 0.8) {
+    const u = roomR >= roomL ? p.u[1] + 1.65 : p.u[0] - 1.65
+    const from = p.out(u, p.v[1] - 2)
+    const to = toRoad(from, [p.out(0, 1)[0] - p.out(0, 0)[0], p.out(0, 1)[1] - p.out(0, 0)[1]])
+    if (to) ways.push({ from, to, wide: DRIVE, drive: true, u, half: 1.6 })
+  }
+  return ways
+}
+
+export function buildGarden(p: Plot, ways: Way[], g: Garden) {
+  const { luck } = p
+  const own = p.ring.map(([x, y]) => p.into(x, y))
+  const span = (v: number) => spanOf(p, v)
+  const back = Math.min(...own.map((a) => a[1]))
+  const trim = g.part('trim')
+  const free = (x: number, y: number) => !g.onWay(x, y) && !g.isWild(x, y) && !g.onHouse(x, y) && !g.onPath(x, y)
+
+  /** `joins`: its far end runs on to the edge of the road, however that lies. */
+  const strip = (mesh: Mesher, a: Point, b: Point, wide: number, tint: Point, joins = false) => {
+    const l = Math.hypot(b[0] - a[0], b[1] - a[1])
+    if (l < 0.3) return
+    const [ux, uy] = [(b[0] - a[0]) / l, (b[1] - a[1]) / l]
+    const count = Math.max(1, Math.ceil(l))
+    let last: number[] | null = null
+    const across = [-0.5, 0, 0.5]
+    const at = (k: number, d: number) => [a[0] + ux * d - uy * wide * k, a[1] + uy * d + ux * wide * k]
+    // Each side of it to the road, and in under the edge.
+    const ends = across.map((k) => {
+      if (!joins) return l
+      for (let d = Math.max(0.3, l - 2); d < l + 3; d += 0.1) {
+        const [x, y] = at(k, d)
+        if (g.onWay(x, y)) return d + 0.4
+      }
+      return l
+    })
+    for (let i = 0; i <= count; i++) {
+      const row = across.map((k, n) => {
+        const d = (ends[n] * i) / count
+        const [x, y] = at(k, d)
+        g.pave(x, y)
+        const up = joins ? RISE * clamp(1 - (ends[n] - 0.4 - d) / RAMP, 0, 1) : 0
+        return mesh.vert([x, g.height(x, y) + 0.05 + up, -y], [0, 1, 0], [(k * wide) / 1.8, d / 1.8], tint)
+      })
+      if (last) for (const k of [0, 1]) mesh.quad(last[k], row[k], row[k + 1], last[k + 1])
+      last = row
+    }
+  }
+
+  // ---- Ways in ----
   const stone = [
     [0.62, 0.6, 0.56],
     [0.5, 0.36, 0.28],
     [0.68, 0.62, 0.5],
     [0.42, 0.42, 0.42],
   ][Math.floor(luck(83) * 4)]
-  for (const { at, out } of doors) {
-    const end = toRoad(at, out)
-    if (!end) continue
-    const start = [at[0] + out[0] * 0.4, at[1] + out[1] * 0.4]
-    strip(g.part('path'), start, end, 1.1, stone)
-    ways.push({ u: p.into(at[0], at[1])[0], half: 0.75 })
+  for (const { from, to, wide, drive } of ways) {
+    strip(g.part('path'), from, to, wide, stone, true)
+    const long = Math.hypot(to[0] - from[0], to[1] - from[1])
+    if (!drive || long < 5.6 || luck(87) >= 0.55) continue
+    const [ux, uy] = [(to[0] - from[0]) / long, (to[1] - from[1]) / long]
+    const d = Math.min(long - 2.6, 2.7 + 1.5 * luck(88))
+    // Driven in forwards, more often than not.
+    const turn = Math.atan2(uy, ux) + (luck(89) < 0.7 ? Math.PI : 0)
+    g.car?.(from[0] + ux * d, from[1] + uy * d, turn)
   }
-  const beside = span(p.v[1] - 0.5)
-  const [roomL, roomR] = [p.u[0] - beside[0], beside[1] - p.u[1]]
   const deep = p.front - p.v[1]
-  const onRight = roomR >= roomL
-  if (p.front > p.v[1] && Math.max(roomL, roomR) > 3 && deep > 3.5 && luck(84) < 0.8) {
-    const u = onRight ? p.u[1] + 1.65 : p.u[0] - 1.65
-    const start = p.out(u, p.v[1] - 2)
-    const end = toRoad(start, [p.out(0, 1)[0] - p.out(0, 0)[0], p.out(0, 1)[1] - p.out(0, 0)[1]])
-    if (end) {
-      strip(g.part('path'), start, end, 2.7, stone)
-      g.drive?.(end[0], end[1])
-      const long = Math.hypot(end[0] - start[0], end[1] - start[1])
-      if (long > 5.6 && luck(87) < 0.55) {
-        const [ux, uy] = [(end[0] - start[0]) / long, (end[1] - start[1]) / long]
-        const d = Math.min(long - 2.6, 2.7 + 1.5 * luck(88))
-        // Driven in forwards, more often than not.
-        const turn = Math.atan2(uy, ux) + (luck(89) < 0.7 ? Math.PI : 0)
-        g.car?.(start[0] + ux * d, start[1] + uy * d, turn)
-      }
-      ways.push({ u, half: 1.6 })
-    }
-  }
   const isWay = (u: number, wide = 0) => ways.some((w) => Math.abs(w.u - u) < w.half + wide)
 
   // ---- Round the outside ----

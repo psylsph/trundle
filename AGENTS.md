@@ -170,8 +170,8 @@ incomplete checks.
 
 All v1 features are built and ridden (v0.1.3). `ROADMAP.md` carries the
 stage table, the priority order (P0 bike gates → P1 gaps → P2 backlog) and
-the spike validation record. Open right now: the home-hill reality check
-(P0); Stage C (Three.js scenery, `ui/src/lib/world/`
+the spike validation record. The home-hill reality check (P0) passed on
+2026-12-31; Stage C (Three.js scenery, `ui/src/lib/world/`
 + `ride-data::scene`) is finished, its Windows check included.
 
 Never commit the rider's home location: it lives in the app data dir
