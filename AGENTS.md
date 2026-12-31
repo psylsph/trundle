@@ -150,6 +150,9 @@ incomplete checks.
   one in the GPX, tidied). Never rename the file.
 - komoot's API is for partners only and its terms allow only its own export: never sign in
   to it or read it from the app. `routes::Downloads` waits for the browser's GPX file.
+- On Linux the app picks the graphics card itself (`src-tauri/src/gpu.rs` sets `DRI_PRIME`
+  at start): a monitor on the motherboard otherwise means the slow built-in graphics.
+  `DRI_PRIME=0` turns that off.
 - `ui/src/lib/britain.json` (coast, roads, towns) is made by `scripts/britain.py`.
 - Settings the screens remember go through `keep()` (`ui/src/lib/choices.ts`), not
   `localStorage` alone: dev, installed and release copies each have their own web storage.

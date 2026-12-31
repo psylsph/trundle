@@ -5,6 +5,8 @@
 //! 20 Hz; the UI subscribes with a `tauri::ipc::Channel` and sends keys as
 //! [`RideCmd`] messages.
 
+#[cfg(target_os = "linux")]
+mod gpu;
 mod migrate;
 mod naming;
 mod routes;
@@ -2817,6 +2819,8 @@ fn messages(state: State<'_, AppState>) -> Vec<MsgLog> {
 }
 
 pub fn run() {
+    #[cfg(target_os = "linux")]
+    gpu::use_best_card();
     let context = tauri::generate_context!();
     // Both bases: on Windows the webview's storage is apart from the app data.
     for base in [dirs::data_dir(), dirs::data_local_dir()]
