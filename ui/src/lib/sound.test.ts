@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import { bandOf, heard, mixOf, ratchet, type Heard } from './sound'
 import type { Frame } from './types'
+import { AIR } from './world/weather'
 
 const at = (speed: number, over: Partial<Heard> = {}) =>
-  mixOf({ speed, coasting: false, surface: 'paved', rain: 0, ...over })
+  mixOf({ speed, coasting: false, surface: 'paved', rain: 0, snow: 0, ...over })
 
 describe('ride sounds', () => {
   it('are silent standing still', () => {
@@ -25,7 +26,13 @@ describe('ride sounds', () => {
     expect(at(8, { rain: 1 }).tyreHz).toBeGreaterThan(2 * at(8).tyreHz)
     const frame = (paused: boolean) =>
       ({ snap: { speed: 7, surface: 'paved' }, tel: { power_w: 180 }, debug: { paused } }) as unknown as Frame
-    expect([heard(frame(false), 1).rain, heard(frame(true), 1).rain]).toEqual([1, 0])
+    expect([heard(frame(false), AIR.rain).rain, heard(frame(true), AIR.rain).rain]).toEqual([1, 0])
+  })
+
+  it('are softer on snow, which crunches', () => {
+    expect(at(6, { snow: 1 }).loose).toBeGreaterThan(0)
+    expect(at(6, { snow: 1 }).tyre).toBeLessThan(at(6).tyre)
+    expect(at(6, { snow: 1 }).rain).toBe(0)
   })
 
   it('crunch on loose ground only', () => {
@@ -48,7 +55,7 @@ describe('ride sounds', () => {
   it('come from the frame, and stop with a pause', () => {
     const frame = (power_w: number, paused: boolean) =>
       ({ snap: { speed: 7, surface: 'paved' }, tel: { power_w }, debug: { paused } }) as unknown as Frame
-    expect(heard(frame(180, false))).toEqual({ speed: 7, coasting: false, surface: 'paved', rain: 0 })
+    expect(heard(frame(180, false))).toEqual({ speed: 7, coasting: false, surface: 'paved', rain: 0, snow: 0 })
     expect(heard(frame(0, false)).coasting).toBe(true)
     expect(heard(frame(0, true)).speed).toBe(0)
   })

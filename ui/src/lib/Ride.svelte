@@ -65,7 +65,7 @@
     }
   })
   $effect(() => {
-    if (frame) sounds?.play(heard(frame, inWorld ? AIR[display.weather].rain : 0), display.sounds)
+    if (frame) sounds?.play(heard(frame, AIR[inWorld ? display.weather : 'clear']), display.sounds)
   })
 
   let msgs = $state<MsgLog[]>([])

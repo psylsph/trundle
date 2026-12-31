@@ -422,6 +422,17 @@ describe('a corner', () => {
     }
   })
 
+  it('starts a side road at the edge of the one it joins, under its ramp', () => {
+    const all = [west, east, side]
+    const { hidden, corners } = cornersOf(all, { ...rules, heading: headings(all, () => 1) })
+    expect(hidden(east)).toEqual([0, 0])
+    const [from, to] = hidden(side)
+    expect(to).toBe(0)
+    // Out from under it, and the ramp goes on past there on both sides.
+    expect(from).toBeGreaterThan(2)
+    expect(corners.map((c) => c.mouth.at(-1)![0][1] > from + 0.4)).toEqual([true, true])
+  })
+
   it('has a short road to itself, unless there is another at its far end', () => {
     const link = { ...east, pts: [[0, 0, 50], [8, 0, 50]] }
     const on = { ...east, id: 4, pts: [[8, 0, 50], [60, 0, 50]] }

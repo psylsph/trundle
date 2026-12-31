@@ -448,7 +448,7 @@ export function buildSquare(source: Source, ox: number, oy: number, day: number)
   const { roads, shapes } = source
   const { H, height } = levelled(source)
   const heading = headings(roads, rankOf)
-  const { corners, cuts } = cornersOf(roads, { half: halfOf, lift: liftOf, heading })
+  const { corners, cuts, hidden } = cornersOf(roads, { half: halfOf, lift: liftOf, heading })
   // Every way in to a house, once they are known.
   const ways: Way[] = []
   const stencil = stencils(source, heading, corners, ways)
@@ -532,11 +532,19 @@ export function buildSquare(source: Source, ox: number, oy: number, day: number)
     const lift = liftOf(road)
     const taken = cuts(road)
     const whole = lengthOf(pts)
+    const under = hidden(road)
     const row = (i: number, far: number) => {
       const [ux, uy] = heading(road, i)
       // A touch past each end, so that no light shows through where two meet.
       const past = i === 0 ? -LAP : i === pts.length - 1 ? LAP : 0
-      const p = [pts[i][0] + ux * past, pts[i][1] + uy * past, pts[i][2]]
+      let p = [pts[i][0] + ux * past, pts[i][1] + uy * past, pts[i][2]]
+      const short = i === 0 ? under[0] : i === pts.length - 1 ? under[1] : 0
+      if (short) {
+        // Not in under the road it joins, or it might show through that.
+        const [a, b] = [pts[i], pts[i ? i - 1 : 1]]
+        const t = Math.min(0.9, short / (Math.hypot(b[0] - a[0], b[1] - a[1]) || 1))
+        p = a.map((w, k) => lerp(w, b[k], t))
+      }
       const y = p[2] + lift
       const at = (o: number, drop = 0): Point => [p[0] - uy * o, y - drop, -(p[1] + ux * o)]
       const side = (o: number) => {

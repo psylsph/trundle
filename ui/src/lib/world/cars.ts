@@ -1,6 +1,7 @@
 // Parked cars, standing where `parking.ts` put them.
 import * as THREE from 'three'
 import { MIRROR_ONLY } from './shade'
+import { snowy } from './snow'
 import { mergeGeometries, toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js'
 import { CAR, CARS, PAINTS, type CarKind } from './parking'
 import { clamp, lerp, type Point } from './util'
@@ -316,10 +317,13 @@ export function createCars() {
         `#include <lights_physical_fragment>
         // No lacquer on rubber; and glass is a better mirror than paint.
         if (vOwn > .5) material.clearcoat = vOwn < 1.5 ? 0. : 1.;
-        if (vOwn > 1.5) material.clearcoatF0 = vec3(.08);`,
+        if (vOwn > 1.5) material.clearcoatF0 = vec3(.08);
+        material.clearcoat *= 1. - lie;`,
       )
       .replace('#include <lights_fragment_maps>', MIRROR_ONLY)
   }
+  // Wipers have been over the glass.
+  snowy(material, 'smoothstep(.55, .85, skyward + (clump - .5) * .2)')
   return {
     material,
     /** Those of one square, a mesh for each kind there is. */

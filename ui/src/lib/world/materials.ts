@@ -3,8 +3,9 @@ import * as THREE from 'three'
 import { canvas, middle, picture } from './draw'
 import { facades } from './facades'
 import { paving, slabs } from './paving'
-import { tarmac } from './road'
+import { SNOWED, tarmac } from './road'
 import { sward, type Look } from './season'
+import { FLAT, snowy } from './snow'
 import { soak, WET } from './weather'
 import { clamp, hash, lerp, noise, rng } from './util'
 
@@ -221,7 +222,8 @@ export function ground(map: THREE.Texture, [detail, blades]: THREE.Texture[], fa
       )
   }
   m.customProgramCacheKey = () => `ground${far}`
-  return m
+  // Not on water, the only thing down there that is blue.
+  return snowy(m, '(.86 + .14 * smoothstep(.2, .5, clump)) * (1. - smoothstep(1.05, 1.25, diffuseColor.b / max(diffuseColor.r, .001)))')
 }
 
 /** One for each name `square.ts` gives a mesh. */
@@ -234,10 +236,10 @@ export function createMaterials(look: Look) {
   const sheet = sheetPicture()
   const glow = { color: 0xffa24f, transparent: true, depthWrite: false, fog: false }
   const parts: Record<string, THREE.Material> = {
-    main: tarmac(roadPicture(1, { lines: true, edge: true })),
-    lined: tarmac(roadPicture(2, { lines: true })),
-    plain: tarmac(roadPicture(3, {})),
-    corner: tarmac(roadPicture(3, { corner: true })),
+    main: tarmac(roadPicture(1, { lines: true, edge: true }), SNOWED.busy),
+    lined: tarmac(roadPicture(2, { lines: true }), SNOWED.busy),
+    plain: tarmac(roadPicture(3, {}), SNOWED.quiet),
+    corner: tarmac(roadPicture(3, { corner: true }), SNOWED.corner),
     track: road(roadPicture(4, { track: true })),
     pavement: paving(),
     path: new THREE.MeshLambertMaterial({
@@ -266,5 +268,14 @@ export function createMaterials(look: Look) {
     ...facades(),
     barnRoof: cloth(sheet, { color: 0xb8bcb8, vertexColors: true }),
   }
+  // Hedges have it blown in among the leaves as well.
+  const lying: Record<string, string> = {
+    pavement: `${FLAT} * (.5 + .5 * smoothstep(.25, .6, clump))`,
+    hedge: `max(${FLAT}, .3 + .4 * smoothstep(.35, .7, clump))`,
+    clipped: `max(${FLAT}, .12 + .45 * smoothstep(.4, .75, clump))`,
+  }
+  const own = ['main', 'lined', 'plain', 'corner', 'lamp', 'pool']
+  for (const [name, m] of Object.entries(parts))
+    if (!own.includes(name)) snowy(m as THREE.Material, lying[name])
   return { parts, detail: [detailPicture(), bladesPicture()] }
 }

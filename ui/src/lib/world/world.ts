@@ -25,17 +25,18 @@ import { CELL, HEDGE, TREE, TUFT, type Built, type Cell } from './square'
 import { TRAIL } from '../trail'
 import type { StretchMark } from '../types'
 import { createPost } from './post'
-import { createRain } from './rain'
+import { createFalling } from './falling'
 import { buildRibbon, type Way } from './ribbon'
 import { hash, SQUARE } from './util'
-import { AIR, WET, type Weather } from './weather'
+import { SNOW } from './snow'
+import { AIR, RAIN, WET, type Weather } from './weather'
 
 /** `glow`: round bright things, when it is dark enough to need it. `corners`:
  * shade in them. `soft`: how blurred the edges of shadows are.
  * `pixels`: the most drawn at once, however big the window.
  * `grass`: how far it is whole, and gone. It sinks into the ground between, which
  * looks like growing unless it is far off and slow; `tufts`, the share of them
- * drawn, pays for the distance. `drops`: of rain in the air. */
+ * drawn, pays for the distance. `drops`: of rain in the air, or flakes of snow. */
 export const LEVELS = {
   low: { glow: false, corners: false, soft: 1, ratio: 0.8, pixels: 1.1e6, shadow: 1024, radius: 30, far: 150, tree: [28, 42], hedge: [22, 34], grass: [20, 65], tufts: 0.3, drops: 1800 },
   medium: { glow: true, corners: false, soft: 1, ratio: 1, pixels: 2.2e6, shadow: 2048, radius: 48, far: 240, tree: [36, 54], hedge: [34, 50], grass: [28, 80], tufts: 0.5, drops: 3500 },
@@ -150,7 +151,7 @@ export class World {
   private beyond: THREE.Material
   private treeShade: THREE.ShaderMaterial
   private leaves: ReturnType<typeof createLeaves>
-  private rain = createRain()
+  private falling = { rain: createFalling('rain'), snow: createFalling('snow') }
   private riders = createRiders(this.scene)
   private marks = createMarks(this.scene)
   private squares: Builder
@@ -202,7 +203,7 @@ export class World {
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping
     host.append(this.renderer.domElement)
     this.sky = createSky(this.scene, this.renderer)
-    this.scene.add(this.leaves.mesh, this.rain.mesh, this.torch, this.torch.target)
+    this.scene.add(this.leaves.mesh, this.falling.rain.mesh, this.falling.snow.mesh, this.torch, this.torch.target)
     this.plants = createPlants(this.renderer, this.look)
     this.behind = treeMaterial(this.plants, this.look, false)
     this.beyond = treeMaterial(this.plants, this.look, true)
@@ -235,7 +236,7 @@ export class World {
     this.weather = weather
     const { lamps, exposure } = lightOn(hour, this.look.winter, air)
     const sky = this.sky.setHour(hour, this.look.winter, air)
-    this.soak(air.rain, sky.street)
+    this.soak(sky.street)
     for (const [name, m] of Object.entries(this.materials.parts))
       if (name === 'walls' && m instanceof THREE.MeshStandardMaterial) m.envMap = sky.open
     this.cars.material.envMap = sky.street
@@ -252,10 +253,17 @@ export class World {
     this.paint.color.set(TRAIL).multiplyScalar(lamps === 1 ? 0.45 : Math.min(1, 1.25 / exposure))
   }
 
+  /** As much rain and snow in the air as this level has. */
+  private fall() {
+    const { drops } = LEVELS[this.level]
+    for (const kind of ['rain', 'snow'] as const) this.falling[kind].set(Math.round(drops * AIR[this.weather][kind]))
+  }
+
   /** Everything out in the rain is darker, and the roads are mirrors. */
-  private soak(wet: number, street: THREE.Texture) {
-    WET.value = wet
-    this.rain.set(Math.round(LEVELS[this.level].drops * wet))
+  private soak(street: THREE.Texture) {
+    const { rain, snow, wet } = AIR[this.weather]
+    ;[RAIN.value, SNOW.value, WET.value] = [rain, snow, wet]
+    this.fall()
     const parts = this.materials.parts as Record<string, THREE.MeshStandardMaterial | undefined>
     // Not while it is dry: mirrors take time to draw.
     for (const name of ['main', 'lined', 'plain', 'corner']) {
@@ -276,7 +284,7 @@ export class World {
     this.plants.HEDGE.value.fromArray(q.hedge)
     this.plants.GRASS.value.fromArray(q.grass)
     this.sky.shadows(q.shadow, q.radius, q.soft, q.far)
-    this.rain.set(Math.round(q.drops * AIR[this.weather].rain))
+    this.fall()
     // Its smoothing is fixed when it is made.
     this.post?.dispose()
     this.post = null
@@ -343,13 +351,13 @@ export class World {
     this.camera.position.set(x, eye.up, z)
     this.camera.lookAt(x + cos, eye.up + Math.tan(eye.pitch), z - sin)
     this.sky.follow(this.camera.position, ahead)
-    this.rain.follow(this.camera.position, ahead, dt)
+    for (const f of Object.values(this.falling)) f.follow(this.camera.position, ahead, dt)
     this.tend(e, n)
     this.paintWay(left)
     this.riders.draw(company, dt, WINDOWS.lit.value > 0, this.spotOf)
     this.marks.draw(eye, this.spotOf)
     const { value: t } = wind
-    const people = drawPeople(this.people(), t, eye, this.spotOf, (this.asleep ? 0.2 : 1 - 0.35 * this.look.winter) * (1 - 0.6 * WET.value))
+    const people = drawPeople(this.people(), t, eye, this.spotOf, (this.asleep ? 0.2 : 1 - 0.35 * this.look.winter) * (WET.value > 0 ? 0.4 : 1))
     for (const kind of ['man', 'woman', 'dog'] as const) this.figures.draw(kind, people[kind])
     this.figures.draw('horse', horses())
     this.birds.draw(eye, eye.up - 2, t, this.asleep || WET.value > 0, this.spotOf)
@@ -368,7 +376,7 @@ export class World {
     this.paint.dispose()
     this.sky.dispose()
     this.leaves.dispose()
-    this.rain.dispose()
+    for (const f of Object.values(this.falling)) f.dispose()
     this.animals.dispose()
     this.cars.dispose()
     this.figures.dispose()

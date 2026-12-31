@@ -5,14 +5,15 @@ import colourUrl from './asphalt.jpg'
 import reliefUrl from './asphalt-normal.jpg'
 import { wind } from './draw'
 import { MIRROR_ONLY } from './shade'
-import { WET } from './weather'
+import { snowy } from './snow'
+import { RAIN, WET } from './weather'
 
 /** How bright the picture is on average, so that it changes grain and not tone. */
 const MEAN = 0.128
 
 /** Water lying on it, and the rings of drops falling in, near enough to see. */
 const WATER = `
-  uniform float wet, uTime; varying vec2 vLies;
+  uniform float wet, raining, uTime; varying vec2 vLies;
   float speck(vec2 p){ p = fract(p * vec2(.1031, .1130)); p += dot(p, p.yx + 33.33); return fract((p.x + p.y) * p.x); }
   float lump(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f); return mix(mix(speck(i), speck(i + vec2(1., 0.)), f.x), mix(speck(i + vec2(0., 1.)), speck(i + 1.), f.x), f.y); }
   vec2 rings(vec2 p){
@@ -23,7 +24,20 @@ const WATER = `
     return off / max(d, .001) * sin(ring) * exp(-ring * ring * .12) * (1. - age);
   }`
 
-export function tarmac(map: THREE.Texture): THREE.MeshStandardMaterial {
+/** 0 in the middle of the road and 1 at its edges; and 1 where wheels run, half
+ * way out on each side. */
+const ACROSS = '(abs(vMapUv.x - .5) * 2.)'
+const RUT = `(1. - smoothstep(.1, .3, abs(${ACROSS} - .5) + (clump - .5) * .16))`
+/** How snow lies on a road that wheels keep open. */
+export const SNOWED = {
+  /** Salted: only slush at the sides, and a little down the middle. */
+  busy: `max(smoothstep(.74, .97, ${ACROSS} + (clump - .5) * .3), .3 * (1. - ${RUT}) * smoothstep(.35, .7, clump))`,
+  quiet: `(1. - ${RUT} * .92) * (.72 + .28 * smoothstep(.2, .6, clump))`,
+  /** Where they cross, every way at once. */
+  corner: '.3 + .5 * smoothstep(.3, .7, clump)',
+}
+
+export function tarmac(map: THREE.Texture, lying: string): THREE.MeshStandardMaterial {
   const load = (url: string) => {
     const t = new THREE.TextureLoader().load(url)
     t.wrapS = t.wrapT = THREE.RepeatWrapping
@@ -50,6 +64,7 @@ export function tarmac(map: THREE.Texture): THREE.MeshStandardMaterial {
   m.onBeforeCompile = (s) => {
     s.uniforms.grain = { value: grain }
     s.uniforms.wet = WET
+    s.uniforms.raining = RAIN
     s.uniforms.uTime = wind
     s.vertexShader = s.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec2 vLies;')
@@ -63,7 +78,7 @@ export function tarmac(map: THREE.Texture): THREE.MeshStandardMaterial {
         float pool = 0.;
         if (wet > 0.) {
           float lies = lump(vLies * .23) * .62 + lump(vLies * .9 + 7.) * .28 + lump(vLies * 3.1) * .1;
-          pool = wet * smoothstep(.61, .72, lies);
+          pool = raining * smoothstep(.61, .72, lies);
           diffuseColor.rgb *= mix(1., mix(.5, .34, pool), wet);
         }`,
       )
@@ -83,5 +98,5 @@ export function tarmac(map: THREE.Texture): THREE.MeshStandardMaterial {
       .replace('#include <lights_fragment_maps>', MIRROR_ONLY)
   }
   m.customProgramCacheKey = () => 'tarmac'
-  return m
+  return snowy(m, lying)
 }

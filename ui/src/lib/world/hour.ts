@@ -62,7 +62,7 @@ export const LIGHTS: Record<Hour, Light> = {
 
 /** The same light through cloud and rain: grey, from all over the sky, with
  * hardly a shadow, and not as far to see. */
-function under(l: Light, { cover, rain }: Air): Light {
+function under(l: Light, { cover, rain, snow }: Air): Light {
   if (!cover) return l
   const mix = (a: Rgb, b: Rgb) => a.map((v, i) => lerp(v, b[i], cover)) as Rgb
   const bright = (l.rim[0] + l.rim[1] + l.rim[2]) / 3
@@ -71,12 +71,13 @@ function under(l: Light, { cover, rain }: Air): Light {
     ...l,
     sun: mix(l.sun, [0.95, 0.98, 1]),
     power: l.power * lerp(1, 0.14, cover),
-    zenith: mix(l.zenith, grey(bright * 0.42)),
-    rim: mix(l.rim, grey(bright * 0.66)),
+    zenith: mix(l.zenith, grey(bright * lerp(0.42, 0.6, snow))),
+    rim: mix(l.rim, grey(bright * lerp(0.66, 0.84, snow))),
     sky: mix(l.sky, [0.8, 0.9, 1]),
-    soil: mix(l.soil, [0.24, 0.24, 0.21]),
+    // Snow throws the light back up.
+    soil: mix(l.soil, [lerp(0.24, 0.6, snow), lerp(0.24, 0.65, snow), lerp(0.21, 0.72, snow)]),
     ambient: l.ambient * lerp(1, 1.3, cover),
-    haze: l.haze + 0.0004 * cover + 0.0015 * rain,
+    haze: l.haze + 0.0004 * cover + 0.0015 * rain + 0.0024 * snow,
     clouds: l.clouds * (1 - cover),
     cover,
   }

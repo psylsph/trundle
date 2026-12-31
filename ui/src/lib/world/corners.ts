@@ -171,6 +171,8 @@ export function cornersOf(roads: Road[], rules: Rules) {
     })
   }
   const corners: Corner[] = []
+  // Where a side road comes out from under the one it joins, by the half.
+  const outs = new Map<Road, [Point, Point]>()
   for (const { a, b, turn, all } of found) {
     const [ka, kb] = sides(a, b)
     const [ha, hb] = [half(a.road), half(b.road)]
@@ -257,11 +259,15 @@ export function cornersOf(roads: Road[], rules: Rules) {
         mouth.push(
           Array.from({ length: across + 1 }, (_, m) => {
             const o = lerp(0, own - LAP + 0.1, m / across)
-            const edge = Math.max(0, (other - LAP + o * Math.cos(turn)) / Math.sin(turn))
-            const far = Math.min(edge + (RAMP * k) / 4, Math.max(edge, arm.length * 0.6))
+            const from = Math.max(0, (other - LAP + o * Math.cos(turn)) / Math.sin(turn))
+            const far = Math.min(from + (RAMP * k) / 4, Math.max(from, arm.length * 0.6))
             return beside(out(arm, far, heading), side * o, 0)
           }),
         )
+      const edge = (o: number) => Math.max(0, (other - LAP + o * Math.cos(turn)) / Math.sin(turn))
+      if (!outs.has(arm.road)) outs.set(arm.road, [[], []])
+      // As far as the ramp is sure to cover it, and no more than it needs.
+      outs.get(arm.road)![arm.end].push(Math.min(Math.max(edge(0), edge(own)), Math.min(edge(0), edge(own)) + RAMP - 0.6, arm.length * 0.4))
     }
     corners.push({ at, kerb, tarmac, mouth, after: a.through === true, level, paint, pavement: pa || pb })
     for (const [arm, k, cut] of [[a, ka, sa + reach], [b, kb, sb + reach]] as const) {
@@ -269,7 +275,16 @@ export function cornersOf(roads: Road[], rules: Rules) {
       cuts.get(arm.road)![k][arm.end] = cut
     }
   }
-  return { corners, cuts: (road: Road) => cuts.get(road) }
+  return {
+    corners,
+    cuts: (road: Road) => cuts.get(road),
+    /** How much of each end of a road lies hidden under another, metres: only
+     * where there is a ramp on both sides of it to hide where it starts. */
+    hidden: (road: Road) => [0, 1].map((end) => {
+      const halves = outs.get(road)?.[end] ?? []
+      return halves.length === 2 ? Math.min(...halves) : 0
+    }),
+  }
 }
 
 /** The tarmac, kerb, paving and grass of one corner. */

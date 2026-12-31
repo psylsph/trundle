@@ -643,13 +643,22 @@ at 1920x1000:
   shadows, darker ground at the foot of walls, light through leaves. 1-2 ms a
   frame more on medium.
 - **Weather** (31 December 2026; `weather.ts`, a display setting, Clear by
-  default): looks and sounds only, never the ride's feel. Rain so far: one grey
+  default): looks and sounds only, never the ride's feel. Rain: one grey
   cloud and a weak sun (`hour.ts`), streaks in a box round the rider that slant
-  with their speed (`rain.ts`; 1,800, 3,500 or 7,000 by level), roads that
+  with their speed (`falling.ts`; 1,800, 3,500 or 7,000 by level), roads that
   mirror the sky, with puddles and rings where drops fall (`road.ts`), darker
   ground and walls, no birds, fewer people, rain and hissing tyres to hear.
   Mirrors and drops are left out altogether when dry. On high at 4K it drew as
-  fast as in the dry, on a busy computer. It also falls under bridges.
+  fast as in the dry, on a busy computer; the rider saw 60 fps on high. It also
+  falls under bridges.
+- **Snow** (31 December 2026; `snow.ts`): one rule for every material lays it on
+  what faces the sky, so nothing is built differently; `snowy` takes how much
+  lies where. Wheels keep tracks open: two on quiet roads, all but the sides on
+  busy ones (`SNOWED` in `road.ts`). Grass is pressed down, light comes back up
+  off the ground, and tyres crunch. 57-60 fps on high. Any season can have it.
+  A side road starts at the edge of the one it joins (`hidden` in `corners.ts`):
+  its end used to show through, which only snow made plain. `patch` is a
+  reserved word in shaders, and one that does not compile only goes missing.
 - **Left out:** sunbeams through trees (costly) and houses mirrored in puddles.
 
 ## 10. Recording, storage, privacy, Strava

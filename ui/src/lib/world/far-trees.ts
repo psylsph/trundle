@@ -6,6 +6,7 @@ import type { createPlants } from './plants'
 import { CLOUDS, isWide, SUNWARD } from './shade'
 import { type Look, shadeOf } from './season'
 import { LIT } from './sky'
+import { SNOW, WHITE } from './snow'
 import { TREE } from './square'
 import { hash } from './util'
 
@@ -16,7 +17,7 @@ export function treeMaterial(plants: ReturnType<typeof createPlants>, look: Look
   return new THREE.ShaderMaterial({
     side: THREE.DoubleSide,
     alphaToCoverage: true,
-    uniforms: { ...LIT, samples: SAMPLES, shots: { value: plants.shots }, fade: plants.FADE, near: NEAR, bare: { value: plants.bare.map(Number) } },
+    uniforms: { ...LIT, snow: SNOW, samples: SAMPLES, shots: { value: plants.shots }, fade: plants.FADE, near: NEAR, bare: { value: plants.bare.map(Number) } },
     vertexShader: `
       attribute vec4 at; attribute vec3 look; uniform vec3 near; uniform vec2 fade; varying vec2 vUv, vAt; varying vec3 vRight, vToward; varying float vDepth, vTint; varying vec2 vRoot; flat varying vec2 vCell;
       void main(){
@@ -36,7 +37,7 @@ export function treeMaterial(plants: ReturnType<typeof createPlants>, look: Look
         vec4 mv = viewMatrix * vec4(p, 1.); vDepth = -mv.z; gl_Position = projectionMatrix * mv;
       }`,
     fragmentShader: `
-      uniform sampler2D shots; uniform vec3 sunDir, sunCol, skyCol, soilCol, fogCol; uniform float haze; uniform vec3 drift; varying vec2 vRoot; uniform float bare[${plants.kinds.length}];
+      uniform sampler2D shots; uniform vec3 sunDir, sunCol, skyCol, soilCol, fogCol; uniform float haze, snow; uniform vec3 drift; varying vec2 vRoot; uniform float bare[${plants.kinds.length}];
       ${CLOUDS}
       ${COVER}
       flat varying vec2 vCell; varying vec2 vUv, vAt; varying vec3 vRight, vToward; varying float vDepth, vTint;
@@ -50,6 +51,8 @@ export function treeMaterial(plants: ReturnType<typeof createPlants>, look: Look
         if (a < mix(.5, .1, samples)) discard;
         vec3 albedo = t.rgb / max(t.a, .001) * vTint * (1. + (vTint - 1.) / .16 * vec3(${own.join(', ')}));
         vec3 n = normalize(vRight * vAt.x + vec3(0., vAt.y * .9 + .3, 0.) + vToward * sqrt(max(.05, 1. - dot(vAt, vAt))));
+        // Lumps of it, the brighter leaves being those on top.
+        albedo = mix(albedo, ${WHITE}, snow * .85 * smoothstep(-.1, .75, n.y + (t.g / max(t.a, .001) - .12) * 3.));
         vec3 light = sunCol * underCloud(vRoot, drift) * (max(dot(n, sunDir), 0.) + ${THROUGH}) + mix(soilCol, skyCol, n.y * .5 + .5) * (1. + ${SUNWARD} * dot(n, sunDir));
         vec3 c = albedo * light / 3.14159265;
         float f = haze * vDepth; c = mix(c, fogCol, 1. - exp(-f * f));

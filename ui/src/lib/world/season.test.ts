@@ -70,6 +70,13 @@ describe('the time of year', () => {
     }
   })
 
+  it('snow makes it lighter than rain, with less to see', () => {
+    const [wet, white] = [lightOn('day', 1, AIR.rain), lightOn('day', 1, AIR.snow)]
+    expect(white.rim[1]).toBeGreaterThan(wet.rim[1])
+    expect(white.soil[1]).toBeGreaterThan(wet.soil[1])
+    expect(white.haze).toBeGreaterThan(wet.haze)
+  })
+
   it('fields are ploughed, green, gold, then stubble', () => {
     const stages = year.map((day) => cropOn(day, 0, 0.5))
     const order = stages.filter((s, i) => s !== stages[i - 1])

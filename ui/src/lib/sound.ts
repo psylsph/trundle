@@ -2,6 +2,7 @@
 // following the speed. Off unless asked for, and the ride never waits for it.
 import type { Frame } from './types'
 import { clamp, rng } from './world/util'
+import { AIR, type Air } from './world/weather'
 
 export type Loudness = 'off' | 'quiet' | 'normal' | 'loud'
 const MASTER: Record<Loudness, number> = { off: 0, quiet: 0.3, normal: 0.65, loud: 1.3 }
@@ -12,8 +13,9 @@ export interface Heard {
   speed: number
   coasting: boolean
   surface: Frame['snap']['surface']
-  /** How hard it rains, 0 to 1. */
+  /** How hard it rains, and how much snow lies, 0 to 1. */
   rain: number
+  snow: number
 }
 
 /** How loud each sound is, 0 to 2 or so, and how high, hertz. */
@@ -37,12 +39,13 @@ const CLICKS_A_METRE = 24 / 2.1
 /** Slower than this the freewheel cannot be heard. */
 const ROLLING = 0.8
 
-export function heard({ snap, tel, debug }: Pick<Frame, 'snap' | 'tel' | 'debug'>, rain = 0): Heard {
+export function heard({ snap, tel, debug }: Pick<Frame, 'snap' | 'tel' | 'debug'>, { rain, snow }: Air = AIR.clear): Heard {
   return {
     speed: debug.paused ? 0 : snap.speed,
     coasting: tel.power_w < COASTING_W,
     surface: snap.surface,
     rain: debug.paused ? 0 : rain,
+    snow,
   }
 }
 
@@ -53,16 +56,17 @@ const LOOSE = {
   ground: [0.8, 800],
 } as const
 
-export function mixOf({ speed, coasting, surface, rain }: Heard): Mix {
+export function mixOf({ speed, coasting, surface, rain, snow }: Heard): Mix {
   const v = clamp(speed, 0, 25)
-  const [loose, looseHz] = LOOSE[surface]
+  // Snow creaks and crunches under the tyres, and dulls all the rest.
+  const [loose, looseHz] = snow && surface === 'paved' ? [0.45 * snow, 950] : LOOSE[surface]
   const rolling = clamp(v / 8, 0, 1.3)
   return {
     // Hardly there at walking pace, and most of what is heard downhill.
-    wind: 0.75 * clamp(v / 16, 0, 1.2) ** 1.5,
+    wind: 0.75 * (1 - 0.3 * snow) * clamp(v / 16, 0, 1.2) ** 1.5,
     windHz: 180 + 65 * v,
     // Hissing, on a wet road.
-    tyre: (surface === 'paved' ? 0.5 * (1 + 0.5 * rain) : 0.25) * rolling,
+    tyre: (surface === 'paved' ? 0.5 * (1 + 0.5 * rain) * (1 - 0.6 * snow) : 0.25) * rolling,
     tyreHz: (220 + 38 * v) * (surface === 'paved' ? 1 + 2.2 * rain : 1),
     loose: loose * rolling,
     looseHz,

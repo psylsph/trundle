@@ -1,5 +1,6 @@
 // Pictures painted at the start, and the way plants are drawn.
 import * as THREE from 'three'
+import { FLAT, SNOW, snowy } from './snow'
 import type { Mesh } from './util'
 
 export type Pen = CanvasRenderingContext2D
@@ -89,10 +90,11 @@ export function plant(
   material.onBeforeCompile = (s) => {
     s.uniforms.uTime = wind
     s.uniforms.fade = fade
+    s.uniforms.snow = SNOW
     s.uniforms.samples = SAMPLES
     s.uniforms.clearing = CLEARING
     s.vertexShader = s.vertexShader
-      .replace('#include <common>', '#include <common>\nuniform float uTime; uniform vec2 fade;')
+      .replace('#include <common>', '#include <common>\nuniform float uTime, snow; uniform vec2 fade;')
       .replace(
         '#include <begin_vertex>',
         `#include <begin_vertex>
@@ -103,6 +105,7 @@ export function plant(
         float far = distance(root.xz, cameraPosition.xz);
         float gone = clamp((far - fade.x) / (fade.y - fade.x)${pictured ? ' * 2. - 1.' : ''}, 0., 1.);
         ${GOING[going]}
+        ${going === 'sink' ? '// Weighed down.\n        transformed.y *= 1. - .6 * snow;' : ''}
         float gust = sin(uTime * 1.3 + root.x * .13 + root.z * .09) * .6 + sin(uTime * 2.7 + root.x * .5 + position.x * 2.) * .4;
         transformed.xz += vec2(.8, .5) * gust * ${sway.toFixed(3)} * position.y;`,
       )
@@ -129,7 +132,9 @@ export function plant(
   }
   material.alphaToCoverage = material.alphaTest > 0
   material.customProgramCacheKey = () => `plant${sway}${going}${pictured}`
-  return material
+  // Blades all count as facing up, but only the tips have any on them. Leaves
+  // have it on the top of the plant, and here and there below.
+  return snowy(material, going === 'sink' ? '.62 + .36 * smoothstep(.1, .6, vMapUv.y + (clump - .5) * .5)' : going === 'thin' ? `${FLAT} * .8` : 'smoothstep(-.1, .75, skyward + (clump - .5) * .9) * .92')
 }
 
 /** The solid middle of a hedge. Close by it is the dark behind the leaves; from
