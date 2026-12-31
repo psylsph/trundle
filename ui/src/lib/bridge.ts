@@ -116,6 +116,8 @@ export interface RideOptions {
   heart: HeartChoice
   /** The rider's highest heart rate, for the zones. */
   maxHeartBpm?: number | null
+  /** The rider's FTP, kept with the ride for its training load. */
+  ftpW?: number | null
   /** An unfinished ride to carry on with; it decides `real`. */
   resume: string | null
   /** The name of a saved GPX route to follow. */

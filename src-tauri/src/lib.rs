@@ -243,6 +243,8 @@ struct RideOptions {
     heart: HeartChoice,
     #[serde(default)]
     max_heart_bpm: Option<u8>,
+    #[serde(default)]
+    ftp_w: Option<u16>,
     resume: Option<String>,
     /// The name of a saved GPX route to follow.
     #[serde(default)]
@@ -2323,6 +2325,7 @@ async fn connect(
         feel_pct,
         heart,
         max_heart_bpm,
+        ftp_w,
         resume,
         route,
         from_home,
@@ -2475,6 +2478,7 @@ async fn connect(
                 from_home,
                 ghost,
                 max_heart_bpm,
+                ftp_w,
             },
         ),
     };
@@ -3272,6 +3276,7 @@ mod tests {
                 from_home: false,
                 ghost: None,
                 max_heart_bpm: None,
+                ftp_w: None,
             };
             let mut log = RideLog::create(dir.path(), &header).unwrap();
             for i in 1..=seconds {
@@ -3364,6 +3369,7 @@ mod tests {
             from_home: false,
             ghost: None,
             max_heart_bpm: None,
+            ftp_w: None,
         };
         let recorder = Recorder::start(RideLog::create(dir.path(), &header).unwrap());
         recorder.push(sample(&demo_area().unwrap(), 1, 60.0));
@@ -3417,6 +3423,7 @@ mod tests {
             from_home: false,
             ghost: None,
             max_heart_bpm: None,
+            ftp_w: None,
         };
         let still = Recorder::start(RideLog::create(dir.path(), &header).unwrap());
         assert_eq!(save_ride(still).unwrap(), None);

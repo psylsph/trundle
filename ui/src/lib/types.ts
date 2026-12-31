@@ -303,6 +303,9 @@ export interface RideDetail extends RideSummary {
   average_speed_mps: number
   max_speed_mps: number
   max_power_w: number
+  weighted_power_w: number
+  /** The FTP they had set when they rode it. */
+  ftp_w: number | null
   average_cadence_rpm: number
   max_heart_rate_bpm: number | null
   /** Seconds in each of the five heart rate zones. */

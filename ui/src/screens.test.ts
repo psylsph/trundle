@@ -216,6 +216,8 @@ const detail = vi.hoisted(() => ({
   average_speed_mps: 5.6,
   max_speed_mps: 14,
   max_power_w: 640,
+  weighted_power_w: 180,
+  ftp_w: null as number | null,
   average_cadence_rpm: 82,
   max_heart_rate_bpm: 171,
   line: [
@@ -377,6 +379,25 @@ describe('ride summary', () => {
     await fireEvent.click(screen.getByText('Done'))
     expect(screen.getByText('View')).toBeTruthy()
   })
+
+  it('gives the training load for the FTP of the day, else for the one set now', async () => {
+    const screen = await start()
+    await fireEvent.click(screen.getByText('Past Rides'))
+    const note = async () => {
+      await fireEvent.click(await screen.findByText('View'))
+      const text = (await screen.findByTestId('ftp-note')).textContent
+      const load = screen.queryByText('Training Load')?.nextElementSibling?.textContent
+      await fireEvent.click(screen.getByText('Done'))
+      return [load, text?.match(/FTP of \d+ W|Rider and Home/)?.[0]]
+    }
+    expect(await note()).toEqual([undefined, 'Rider and Home'])
+    localStorage.setItem('ftp', '200')
+    expect(await note()).toEqual(['81', 'FTP of 200 W'])
+    detail.ftp_w = 180
+    expect(await note()).toEqual(['100', 'FTP of 180 W'])
+    detail.ftp_w = null
+    localStorage.removeItem('ftp')
+  })
 })
 
 describe('exporting a ride', () => {
@@ -506,6 +527,7 @@ describe('rider and home', () => {
       const box = screen.getByTestId('max-heart') as HTMLInputElement
       await fireEvent.input(box, { target: { value: heart } })
       await fireEvent.change(box)
+      await fireEvent.input(screen.getByTestId('ftp'), { target: { value: '240' } })
       await fireEvent.input(screen.getByTestId('feel'), { target: { value: '80' } })
       await fireEvent.change(screen.getByTestId('home-by'), { target: { value: 'quiet' } })
       return box
@@ -523,6 +545,7 @@ describe('rider and home', () => {
     await fireEvent.click(screen.getByTestId('save-changes'))
     await screen.findByTestId('settled')
     expect(localStorage.getItem('maxHeart')).toBe('185')
+    expect(localStorage.getItem('ftp')).toBe('240')
     expect(localStorage.getItem('homeBy')).toBe('quiet')
     expect(feels).toEqual([80])
     display.homeBy = 'short'

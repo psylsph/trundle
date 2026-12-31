@@ -36,7 +36,7 @@ localStorage.setItem('heart', 'strap');
 localStorage.setItem('favouriteRoutes', '["Sunday Loop"]');
 const ride = { file: 'a', started_unix_ms: 0, simulated: false, demo: false, trainer: 'KICKR',
   duration_s: 9000, distance_m: 60000, climbing_m: 900, average_power_w: 180,
-  average_heart_rate_bpm: 140, zone_seconds: [600, 2400, 4200, 1500, 300], average_speed_mps: 6, max_speed_mps: 17, max_power_w: 900,
+  average_heart_rate_bpm: 140, zone_seconds: [600, 2400, 4200, 1500, 300], average_speed_mps: 6, max_speed_mps: 17, max_power_w: 900, weighted_power_w: 215, ftp_w: 240,
   average_cadence_rpm: 85, max_heart_rate_bpm: 175,
   line: [[-1, 51], [-1.02, 51.01], [-1.01, 51.03]], profile: [[0, 90], [900, 150], [2000, 110]] };
 const route = { distance_m: 42000, climbing_m: 500, matched_pct: 90, line: ride.line,

@@ -1,4 +1,4 @@
-# Microsoft Store Listing (Version 1.2.0)
+# Microsoft Store Listing (Version 2.3.0)
 
 Each part matches a box on the Store listing page in Partner Center.
 
@@ -57,7 +57,7 @@ One per box.
 - Gradient Feel: choose how much of each hill you get
 - Ride with simulated friends, or race the ghost of a past ride
 - Bluetooth heart rate, with zones
-- Ride summaries with power, speed, cadence, climbing and heart rate
+- Ride summaries with power, speed, cadence, climbing, heart rate and training load
 - Roads Ridden: a map of every road you have covered
 - Export rides as FIT files, with an option to hide where you live
 - Downloaded areas work offline

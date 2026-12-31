@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { areaName, closestBearing, dataSize, describeHeart, describeRide, fileLabel, formatDistance, formatSpeed, mToKm, mpsToKmh, readMaxHeart } from './format'
+import { areaName, closestBearing, dataSize, describeHeart, describeRide, fileLabel, formatDistance, formatSpeed, mToKm, mpsToKmh, readFtp, readMaxHeart, trainingLoad } from './format'
 
 describe('describeRide', () => {
   it('sums a ride up in one line', () => {
@@ -76,6 +76,17 @@ describe('formatDistance', () => {
   it('formats with two decimals and unit', () => {
     expect(formatDistance(1234)).toBe('1.23 km')
     expect(formatDistance(500)).toBe('0.50 km')
+  })
+})
+
+describe('training load', () => {
+  it('is 100 for an hour at FTP, and grows with the square of the power', () => {
+    expect(trainingLoad(3600, 200, 200)).toBeCloseTo(100)
+    expect(trainingLoad(7200, 100, 200)).toBeCloseTo(50)
+  })
+  it('takes a believable FTP and nothing else', () => {
+    expect(['240', 199.6].map(readFtp)).toEqual([240, 200])
+    expect([null, '', 'lots', 20, 2400].map(readFtp)).toEqual([null, null, null, null, null])
   })
 })
 

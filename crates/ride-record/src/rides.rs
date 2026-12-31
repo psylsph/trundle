@@ -60,6 +60,18 @@ pub fn zone_seconds(ride: &Ride) -> Option<[u32; 5]> {
     (seconds != [0; 5]).then_some(seconds)
 }
 
+/// Weighted power: the steady power that would have been as hard as the ride.
+/// Half-minute means, to the fourth power so that hard efforts count for more.
+pub fn weighted_power_w(samples: &[Sample]) -> f64 {
+    // A sample is a second. A ride shorter than that is one window.
+    let window = samples.len().clamp(1, 30);
+    let fourths: Vec<f64> = samples
+        .windows(window)
+        .map(|w| (w.iter().map(|s| s.power_w).sum::<f64>() / window as f64).powi(4))
+        .collect();
+    (fourths.iter().sum::<f64>() / fourths.len().max(1) as f64).powf(0.25)
+}
+
 /// The figures for one ride.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Summary {
@@ -242,6 +254,29 @@ mod tests {
         // 140 bpm, bar every fifth second without a reading.
         ride.header.max_heart_bpm = Some(200);
         assert_eq!(zone_seconds(&ride), Some([0, 0, 80, 0, 0]));
+    }
+
+    #[test]
+    fn hard_efforts_raise_the_weighted_power() {
+        let ride = |watts: &dyn Fn(u32) -> f64, seconds: u32| {
+            let samples: Vec<_> = (0..seconds)
+                .map(|i| Sample {
+                    power_w: watts(i),
+                    ..sample(i + 1)
+                })
+                .collect();
+            weighted_power_w(&samples)
+        };
+        assert!((ride(&|_| 200.0, 3600) - 200.0).abs() < 1e-9);
+        assert!((ride(&|_| 200.0, 10) - 200.0).abs() < 1e-9);
+        assert_eq!(ride(&|_| 200.0, 0), 0.0);
+        // Ten minutes at 100 W and ten at 300 W: the fourth root of the mean
+        // of the fourth powers is 253 W, where the plain average is 200 W.
+        let mixed = ride(&|i| if i / 600 % 2 == 0 { 100.0 } else { 300.0 }, 7200);
+        assert!((mixed - 253.0).abs() < 2.0, "{mixed}");
+        // Swings of a few seconds are smoothed away.
+        let quick = ride(&|i| if i % 2 == 0 { 100.0 } else { 300.0 }, 3600);
+        assert!((quick - 200.0).abs() < 0.1, "{quick}");
     }
 
     #[test]

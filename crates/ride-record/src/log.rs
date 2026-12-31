@@ -51,6 +51,9 @@ pub struct Header {
     /// The rider's highest heart rate, which sets their zones.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_heart_bpm: Option<u8>,
+    /// The power the rider could hold for an hour, which training load is measured against.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ftp_w: Option<u16>,
 }
 
 /// One second of riding.
@@ -335,6 +338,7 @@ pub(crate) mod tests {
             from_home: false,
             ghost: None,
             max_heart_bpm: None,
+            ftp_w: None,
         }
     }
 

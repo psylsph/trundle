@@ -7,7 +7,9 @@
     formatDistance,
     formatDuration,
     formatSpeed,
+    readFtp,
     rideDate,
+    trainingLoad,
     ZONE_COLOURS,
   } from './format'
   import RouteShape from './RouteShape.svelte'
@@ -47,6 +49,9 @@
       .catch(report)
   })
 
+  /** The FTP of the day, or for a ride without one, today's. */
+  const ftp = $derived(ride?.ftp_w ?? readFtp(localStorage.getItem('ftp')))
+
   const figures = $derived(
     ride
       ? [
@@ -57,6 +62,10 @@
           ['Top Speed', formatSpeed(ride.max_speed_mps)],
           ['Average Power', `${Math.round(ride.average_power_w)} W`],
           ['Top Power', `${Math.round(ride.max_power_w)} W`],
+          ['Weighted Power', `${Math.round(ride.weighted_power_w)} W`],
+          ...(ftp
+            ? [['Training Load', `${Math.round(trainingLoad(ride.duration_s, ride.weighted_power_w, ftp))}`]]
+            : []),
           ['Average Cadence', `${Math.round(ride.average_cadence_rpm)} rpm`],
           ...(ride.average_heart_rate_bpm
             ? [
@@ -97,6 +106,11 @@
         </div>
       {/each}
     </dl>
+    <p class="muted" data-testid="ftp-note">
+      {ftp
+        ? `Training load is for an FTP of ${ftp} W: an hour at that power is 100.`
+        : 'To see the training load of your rides, set your FTP under Rider and Home.'}
+    </p>
     {#if ride.zone_seconds}
       <div class="zones" data-testid="zones">
         <h2>Heart Rate Zones</h2>

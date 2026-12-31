@@ -4,7 +4,7 @@
   import { areaBlocks, homeNow, prepareArea, savedAreas, saveFeel, saveMass, saveSetup, searchPlace, snapRoad } from './bridge'
   import { keep } from './choices'
   import { display, keepDisplay } from './display.svelte'
-  import { areaDownload, closestBearing, compassName, parseLatLon, readMaxHeart } from './format'
+  import { areaDownload, closestBearing, compassName, parseLatLon, readFtp, readMaxHeart } from './format'
   import Downloading from './Downloading.svelte'
   import MapView from './MapView.svelte'
   import RideSettings from './RideSettings.svelte'
@@ -38,6 +38,7 @@
   // svelte-ignore state_referenced_locally
   let mass = $state(previous?.mass_kg ?? draft?.mass_kg ?? 85)
   let maxHeart = $state(readMaxHeart(localStorage.getItem('maxHeart')))
+  let ftp = $state(readFtp(localStorage.getItem('ftp')))
   let feel = $state(display.feel)
   let homeBy = $state(display.homeBy)
 
@@ -47,6 +48,7 @@
     Object.assign(display, { feel, homeBy })
     keepDisplay()
     keep('maxHeart', String(maxHeart ?? ''))
+    keep('ftp', String(ftp ?? ''))
   }
 
   /** Of the map being made, for when home on it is saved. */
@@ -193,7 +195,6 @@
           type="number"
           min="100"
           max="230"
-          placeholder="Only With a Heart Rate Strap"
           bind:value={maxHeart}
           onchange={() => {
             // Anything that cannot be one is cleared, not quietly ignored.
@@ -203,6 +204,23 @@
           data-testid="max-heart"
         />
       </label>
+      <label>
+        FTP in Watts, for Training Load
+        <input
+          type="number"
+          min="50"
+          max="600"
+          bind:value={ftp}
+          onchange={() => {
+            ftp = readFtp(ftp)
+          }}
+          disabled={busy}
+          data-testid="ftp"
+        />
+      </label>
+      <p class="muted small">
+        Zones need a heart rate strap. FTP is the most power you can hold for an hour.
+      </p>
       <RideSettings bind:feel bind:homeBy disabled={busy} />
       <p class="muted small">100% is the real hill. It changes only what the trainer pushes back.</p>
     </section>

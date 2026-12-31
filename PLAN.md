@@ -516,7 +516,7 @@ log says which.
 Screens: first run (home, weight, trainer or sim); start (Free ride / Load
 GPX, trainer status, recent rides, crash-recovery offer); ride (world,
 essential figures, elevation strip, junction panel); summary (map, distance,
-time, climbing, average power, export); settings; Saved Maps (where they
+time, climbing, average power, training load, export); settings; Saved Maps (where they
 are, delete, move home to one offline: `ride-data::areas`). The ride screen must be
 readable from two metres: power, speed, gradient largest.
 
@@ -558,7 +558,7 @@ Visual stages:
     or D. The start screen is a picture of one bend in the Peak District, never
     of home, in the rider's season and weather (`backdrop.ts`), with the ride on
     the left and new routes on the right. It asks only what a ride has to know first. Weight,
-    highest heart rate, gradient feel and take me home are under Rider and Home. F11 fills the screen. Automatic
+    highest heart rate, FTP, gradient feel and take me home are under Rider and Home. F11 fills the screen. Automatic
     detail steps down when slow; a chosen level stays.
   - `ride-data::scene` cuts the map into 240 m squares aligned to BNG metres
     (roads, shapes, heights on a 4 m grid); a web worker (`ui/src/lib/world/`)

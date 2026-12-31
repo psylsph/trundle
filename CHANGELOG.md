@@ -2,10 +2,20 @@
 
 What each version of Trundle brought, newest first.
 
-## Not Yet Released
+## 2.3.0 (31 December 2026)
 
 The version goes from 1.2.0 to 2.3.0, so that it is the same as in the Microsoft Store,
 where 1.2.0 is called 2.2.0. Nothing was missed in between.
+
+### New
+
+- **Training Load** and **Weighted Power** in the ride summary: how hard the ride was,
+  where an hour at your FTP is 100. Set your FTP under Rider and Home; it is kept with
+  each ride. Rides from before that use the FTP you have set now.
+
+### Fixed
+
+- The hint for Maximum Heart Rate under Rider and Home was cut off.
 
 ## 1.2.0 (31 December 2026)
 

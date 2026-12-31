@@ -17,7 +17,7 @@
   } from './lib/bridge'
   import { FRIENDS, pacesOf } from './lib/company'
   import { display, fillScreen } from './lib/display.svelte'
-  import { describeRide, rideDate, readMaxHeart } from './lib/format'
+  import { describeRide, rideDate, readFtp, readMaxHeart } from './lib/format'
   import Areas from './lib/Areas.svelte'
   import Downloading from './lib/Downloading.svelte'
   import Generate from './lib/Generate.svelte'
@@ -163,6 +163,7 @@
           feelPct: display.feel,
           heart,
           maxHeartBpm: heart === 'off' ? null : readMaxHeart(localStorage.getItem('maxHeart')),
+          ftpW: readFtp(localStorage.getItem('ftp')),
           resume: resume ?? null,
           route: along,
           fromHome,

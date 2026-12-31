@@ -60,6 +60,17 @@ export function readMaxHeart(typed: unknown): number | null {
   return bpm >= 100 && bpm <= 230 ? bpm : null
 }
 
+/** An FTP in watts as typed, or null if it cannot be one. */
+export function readFtp(typed: unknown): number | null {
+  const watts = Math.round(Number(typed))
+  return watts >= 50 && watts <= 600 ? watts : null
+}
+
+/** Training load: an hour at FTP is 100. */
+export function trainingLoad(seconds: number, weightedW: number, ftpW: number): number {
+  return (seconds / 3600) * (weightedW / ftpW) ** 2 * 100
+}
+
 /** When a ride started, e.g. "29 Dec 2026, 10:48". */
 export function rideDate(unixMs: number): string {
   return new Date(unixMs).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })

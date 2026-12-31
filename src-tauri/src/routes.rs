@@ -51,6 +51,9 @@ pub struct RideDetail {
     pub average_speed_mps: f64,
     pub max_speed_mps: f64,
     pub max_power_w: f64,
+    pub weighted_power_w: f64,
+    /// The rider's FTP when they rode it, if they had set one.
+    pub ftp_w: Option<u16>,
     pub average_cadence_rpm: f64,
     pub max_heart_rate_bpm: Option<u8>,
     /// Seconds in each heart rate zone.
@@ -569,6 +572,8 @@ pub fn detail(summary: Summary, ride: &Ride) -> RideDetail {
         average_speed_mps: summary.distance_m / summary.duration_s.max(1.0),
         max_speed_mps: max(|s| s.speed_mps),
         max_power_w: max(|s| s.power_w),
+        weighted_power_w: rides::weighted_power_w(samples),
+        ftp_w: ride.header.ftp_w,
         average_cadence_rpm: pedalled.iter().sum::<f64>() / pedalled.len().max(1) as f64,
         zone_seconds: rides::zone_seconds(ride),
         max_heart_rate_bpm: samples.iter().filter_map(|s| s.heart_rate_bpm).max(),
