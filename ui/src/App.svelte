@@ -94,6 +94,8 @@
   let feel = $state(50)
   let err = $state<string | null>(null)
   let saved = $state<RideSummary | null>(null)
+  /** That setup was saved, until something else is done. */
+  let settled = $state<string | null>(null)
   /** Saved routes, newest first. */
   let routes = $state.raw<RouteCard[]>([])
   /** The route last chosen for test mode: '' for none, null if never chosen. */
@@ -145,6 +147,7 @@
     busy = true
     err = null
     saved = null
+    settled = null
     try {
       if (!resume) keep('trainer', real ? 'kickr' : 'sim')
       keep('heart', heart)
@@ -196,6 +199,7 @@
     busy = true
     err = null
     saved = null
+    settled = null
     try {
       wish = { ...wish, seed: wish.seed + 1 }
       keep('wish', JSON.stringify(wish))
@@ -308,7 +312,11 @@
       previous={app?.setup ?? null}
       draft={app?.draft ?? null}
       {opened}
-      onDone={load}
+      hasMap={app?.has_area ?? false}
+      onDone={(said) => {
+        settled = said
+        load()
+      }}
       onCancel={cancelSetup}
     />
   {:else if viewing}
@@ -389,6 +397,17 @@
       {#if saved}
         <p class="note" data-testid="ride-saved">Ride saved: {describeRide(saved)}.</p>
       {/if}
+      {#if settled}
+        <p class="note" data-testid="settled">{settled}</p>
+      {/if}
+      {#if app && !(app.setup && app.has_area)}
+        <!-- Why most of the buttons below cannot be pressed. -->
+        <p class="note" data-testid="no-area">
+          {app.setup
+            ? 'The map round your home has been deleted. Make it again to ride or open a route.'
+            : 'Set up home to ride or open a route.'}
+        </p>
+      {/if}
       {#if unfinished}
         <div class="note" data-testid="unfinished">
           <p>
@@ -436,8 +455,11 @@
       >
         Import or Open a Route
       </button>
-      <button class="ghost" onclick={() => (settingUp = true)} disabled={busy}>
-        {app?.setup ? 'Change Home, Weight or Area' : 'Set Up Home'}
+      <button class="ghost" onclick={() => {
+        settled = null
+        settingUp = true
+      }} disabled={busy}>
+        {!app?.setup ? 'Set Up Home' : app.has_area ? 'Change Home or Weight' : 'Make the Map Again'}
       </button>
       <button class="ghost" onclick={() => ride({ demo: true })} disabled={busy} data-testid="connect-sim">
         Try the Demo Village
@@ -446,7 +468,7 @@
         Past Rides
       </button>
       <button class="ghost" onclick={() => (showAreas = true)} disabled={busy}>
-        Downloaded Maps
+        Saved Maps
       </button>
       {#if display.full}
         <!-- The window's own close button is out of sight. -->

@@ -67,7 +67,7 @@
       if (mine !== turn) return
       ground = kept.geojson
       if (kept.missing) {
-        wanting = 'Downloading woods, water and buildings. You can carry on meanwhile.'
+        wanting = 'Finding woods, water and buildings. You can carry on meanwhile.'
         kept = await planGround(from, true)
         if (mine !== turn) return
         ground = kept.geojson

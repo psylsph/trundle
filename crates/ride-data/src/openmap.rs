@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 
 use crate::cache::AreaCache;
 use crate::coords::bng_to_wgs84;
-use crate::overpass::HOUSE_HEIGHT_M;
+use crate::osm::HOUSE_HEIGHT_M;
 use crate::source::DataError;
 use crate::tiles::TileId;
 

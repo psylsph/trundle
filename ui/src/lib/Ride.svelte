@@ -171,10 +171,10 @@
 
   // A map that is still filling in looks broken unless it says so.
   let doing = $derived.by(() => {
-    if (frame?.map_loading) return 'Downloading More Map…'
+    if (frame?.map_loading) return 'Adding More Map…'
     if (overlays === 'loading' || (mapBusy && !inWorld)) return 'Loading the Map…'
     if (view !== '2d' && hills === 'drawing') return 'Drawing the Hills, Once for Each Map…'
-    if (overlays === 'downloading') return 'Downloading Buildings and Woods…'
+    if (overlays === 'downloading') return 'Adding Buildings and Woods…'
     return null
   })
 
@@ -391,8 +391,8 @@
 {#if frame?.end_of_map}
   <div class="banner" data-testid="end-of-map">
     {frame.map_loading
-      ? 'The road ahead is still downloading.'
-      : 'The road ahead leaves the downloaded map.'}
+      ? 'The map of the road ahead is still being made.'
+      : 'The road ahead leaves your map.'}
     <button onclick={() => send({ kind: 'uturn' })}>U-Turn (U)</button>
   </div>
 {/if}

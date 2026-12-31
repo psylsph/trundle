@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 
 use async_trait::async_trait;
 
-use crate::overpass::parse_overpass;
+use crate::osm::parse_overpass;
 use crate::source::{DataError, ElevationRaster, RoadWay, Source};
 use crate::tiles::Bbox;
 

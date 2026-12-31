@@ -64,6 +64,8 @@ pub struct RideDetail {
 pub struct Blocks {
     pub total: usize,
     pub missing: usize,
+    /// The map of England has to come as well.
+    pub england: bool,
 }
 
 /// A route from a file, or a saved one opened again.

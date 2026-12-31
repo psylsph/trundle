@@ -1,27 +1,28 @@
 //! The `Source` trait — the seam between ride code and map/elevation services.
 //!
 //! Ride code never calls a service directly; it goes through this trait, so the
-//! backend can change (Overpass → a Geofabrik extract → prepared area packs)
-//! without touching ride code (implementation-plan §5.2, build plan §7).
+//! backend can change without touching ride code (implementation-plan §5.2, build plan §7).
 //!
-//! Implementations: [`crate::overpass::OverpassSource`] (roads),
+//! Implementations: [`crate::live::LiveSource`] (the real services),
 //! [`crate::ealidar::EaLidarSource`] (England 1 m DTM), [`crate::cache::CachedSource`]
 //! (persistent cache wrapper) and [`crate::fixture::FixtureSource`] (tests).
 //!
 //! Bounding boxes are in BNG metres — the tile frame everything else is built
 //! on. Implementations convert to whatever the upstream service wants
-//! (Overpass takes WGS84 lat/lon; the EA WCS takes BNG `E`/`N` directly).
+//! (the EA WCS takes BNG `E`/`N` directly).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use async_trait::async_trait;
 use thiserror::Error;
 
+use crate::cache::AreaCache;
 use crate::coords::CoordError;
-use crate::tiles::Bbox;
+use crate::loader::Progress;
+use crate::tiles::{Bbox, TileId};
 
 /// One road polyline with its OSM tags. Vertices are WGS84 `[lon, lat]` pairs
-/// in document order (the order Overpass returns them); the graph build
+/// in document order (the order OpenStreetMap has them); the graph build
 /// (task 7) converts to BNG and splits them at junctions.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct RoadWay {
@@ -51,16 +52,14 @@ pub enum DataError {
     /// The HTTP request itself failed (network, TLS, timeout).
     #[error("{service}: request failed: {message}")]
     Request { service: String, message: String },
-    /// None of the road map servers could be reached.
+    /// The map of England stopped coming, however often it was asked for.
     #[error(
-        "the road map service can't be reached: check your internet connection, or try again later"
+        "the map of England can't be downloaded: check your internet connection, or try again later (what has already downloaded is kept)"
     )]
-    RoadsUnreachable,
-    /// A road map server answered that it is overloaded.
-    #[error(
-        "the road map service is too busy right now: try again in a few minutes (what has already downloaded is kept)"
-    )]
-    RoadsBusy,
+    MapUnreachable,
+    /// The map of England is here but cannot be read.
+    #[error("the map of England is damaged: delete {file} to download it again ({message})")]
+    MapDamaged { file: String, message: String },
     /// The service replied with a non-2xx status.
     #[error("{service}: HTTP {status}")]
     Status { service: String, status: u16 },
@@ -174,6 +173,18 @@ impl RoadFilter {
 pub trait Source: Send + Sync {
     /// Human-readable name, recorded in the DTM catalogue.
     fn name(&self) -> &'static str;
+
+    /// Put the roads of all `tiles` in the cache at once, where that is quicker
+    /// than [`Source::roads`] for each. False if this source does not.
+    async fn prepare(
+        &self,
+        _cache: &AreaCache,
+        _tiles: &BTreeSet<TileId>,
+        _refresh: bool,
+        _progress: &mut (dyn FnMut(Progress) + Send),
+    ) -> Result<bool, DataError> {
+        Ok(false)
+    }
 
     /// All highway ways intersecting `bbox`, unfiltered.
     async fn roads(&self, bbox: &Bbox) -> Result<Vec<RoadWay>, DataError>;

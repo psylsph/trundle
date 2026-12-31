@@ -205,7 +205,7 @@
             <span class="muted">This file cannot be read.</span>
           {/if}
           <span class="muted small">
-            Added {dayOf(r.saved_unix_ms)}{r.line.length && !r.ready ? '. Needs a map downloaded.' : ''}
+            Added {dayOf(r.saved_unix_ms)}{r.line.length && !r.ready ? '. Needs a map made.' : ''}
           </span>
         </div>
         {#if naming?.name !== r.name}

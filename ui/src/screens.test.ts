@@ -3,26 +3,45 @@ import { fireEvent, render } from '@testing-library/svelte'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import App from './App.svelte'
+import Areas from './lib/Areas.svelte'
 import type { RideOptions } from './lib/bridge'
 import type { OpenRoute, Progress, RouteWish } from './lib/types'
 
 vi.mock('./lib/bridge', async (original) => ({
   ...(await original<typeof import('./lib/bridge')>()),
   appInfo: async () => ({
-    setup: { mass_kg: 95, radius_km: home.radius, home: { lat: 51, lon: -1, bearing_deg: 0 } },
+    setup: { mass_kg: 95, radius_km: 5, home: { lat: 51, lon: -1, bearing_deg: 0 } },
     // An unfinished try at a bigger area.
-    draft: { name: 'Bigger', lat: 51, lon: -1, mass_kg: 90, radius_km: 25 },
-    has_area: true,
+    draft: { name: 'Bigger', lat: 51.5, lon: -1, mass_kg: 90, radius_km: 25 },
+    has_area: home.map,
     feel_pct: 50,
     unfinished: [],
   }),
+  saveMass: async () => {},
+  prepareArea: async () => {
+    home.made += 1
+    return roads
+  },
+  saveSetup: async () => {
+    home.map = home.made > 0
+  },
+  homeNow: async () => ({ road: 'Mill Lane', near: 'Ashby', position: [-1, 51], roads }),
   areaBlocks: async (_lat: number, _lon: number, km: number) => ({
     total: 66,
     missing: km > 5 ? 40 : 0,
+    england: false,
   }),
   connect: async (options: RideOptions) => {
     asked.push(options)
     throw new Error('no trainer in tests')
+  },
+  savedAreas: async () => ({
+    areas: [],
+    home: null,
+    england: kept.england ? { bytes: 1.7e9, fetched_at: 1.79e9, whole: true } : null,
+  }),
+  deleteEngland: async () => {
+    kept.england = false
   },
   listRides: async () => [ride],
   exportRide: async (file: string, _: string, trim: boolean) => {
@@ -69,9 +88,9 @@ vi.mock('./lib/bridge', async (original) => ({
   nextDownload: async () => downloads.shift() ?? null,
   addRoute: async (file: string, gpx: string) => {
     const name = file.replace('.gpx', '')
-    if (name === 'Far') return { name, title: name, preview: null, map: { total: 9, missing: 8 }, gpx }
+    if (name === 'Far') return { name, title: name, preview: null, map: { total: 9, missing: 8, england: false }, gpx }
     saved.push(name)
-    return { name, title: name, preview, map: name === 'Edge' ? { total: 9, missing: 0 } : null }
+    return { name, title: name, preview, map: name === 'Edge' ? { total: 9, missing: 0, england: false } : null }
   },
   fetchRouteMap: async (route: OpenRoute, onProgress: (p: Progress) => void) => {
     if (fetched.length) {
@@ -103,7 +122,7 @@ vi.mock('./lib/bridge', async (original) => ({
   planGround: async (_: boolean, download: boolean) => ({
     geojson: { features: [] },
     missing: download ? 0 : 3,
-    problem: download ? 'too busy' : null,
+    problem: download ? 'no internet' : null,
   }),
   searchPlace: async (name: string) => [{ name: `${name}, England`, lat: name === 'Hill' ? 51.1 : 52.7, lon: name === 'Hill' ? -0.95 : -1.55 }],
   makeRoutes: async (wish: RouteWish, via: [number, number][], away: boolean) => {
@@ -145,7 +164,8 @@ vi.stubGlobal(
     disconnect() {}
   },
 )
-const home = vi.hoisted(() => ({ radius: 5 }))
+const home = vi.hoisted(() => ({ map: true, made: 0 }))
+const kept = vi.hoisted(() => ({ england: true }))
 const turn = vi.hoisted(() => ({ come: () => {} }))
 const fetched = vi.hoisted((): (string | undefined)[] => [])
 const quits = vi.hoisted((): number[] => [])
@@ -234,13 +254,13 @@ function labels(root: HTMLElement): string[] {
 
 async function start() {
   const screen = render(App)
-  await screen.findByText('Change Home, Weight or Area')
+  await screen.findByText('Change Home or Weight')
   return screen
 }
 
 async function setup() {
   const screen = await start()
-  await fireEvent.click(screen.getByText('Change Home, Weight or Area'))
+  await fireEvent.click(screen.getByText('Change Home or Weight'))
   return screen
 }
 
@@ -274,31 +294,55 @@ describe('setup screen', () => {
     expect(controls.slice(-2)).toEqual([getByTestId('cancel'), getByTestId('save-changes')])
   })
 
-  it('shows the saved area, and what a bigger one would download', async () => {
-    const { getByText, findByText, getByRole } = await setup()
-    expect(getByText(/Area Radius: 5 km/)).toBeTruthy()
-    await findByText(/nothing to download/)
-    await fireEvent.input(getByRole('slider'), { target: { value: '10' } })
-    await findByText(/About 1.0 GB still to download; 0.7 GB is already here/)
+  it('says where home is, whatever other place was begun', async () => {
+    const { findByText, getByTestId, getByText } = await setup()
+    await findByText('Mill Lane')
+    expect(getByTestId('home-now').textContent).toMatch(/Mill Lane, near Ashby, setting\s+off North/)
+    expect(getByText('Move Home on the Map')).toBeTruthy()
+    expect(getByTestId('known-place').textContent).toContain('Carry On with Bigger')
   })
 
-  it('offers no more than 10 km, even where more was saved before', async () => {
-    home.radius = 25
+  it('closes when saved, and says so', async () => {
+    const screen = await setup()
+    await fireEvent.click(screen.getByTestId('save-changes'))
+    expect((await screen.findByTestId('settled')).textContent).toBe('Saved.')
+    expect(screen.queryByTestId('no-area')).toBeNull()
+    expect(home.made).toBe(0)
+  })
+
+  it('makes a deleted map again, and until then says why there is no riding', async () => {
+    home.map = false
     try {
-      const { getByText, getByRole, getByTestId } = await setup()
-      expect(getByText(/Area Radius: 10 km/)).toBeTruthy()
-      expect(getByRole('slider').getAttribute('max')).toBe('10')
-      expect(getByTestId('save-changes').textContent?.trim()).toBe('Save and Download the Map')
+      const screen = render(App)
+      await fireEvent.click(await screen.findByTestId('cancel'))
+      expect((await screen.findByTestId('no-area')).textContent).toContain('has been deleted')
+      expect(screen.getByTestId('ride-home')).toHaveProperty('disabled', true)
+      await fireEvent.click(screen.getByText('Make the Map Again'))
+      expect(screen.getByTestId('no-map')).toBeTruthy()
+      await fireEvent.click(screen.getByText('Save and Make the Map'))
+      expect((await screen.findByTestId('settled')).textContent).toContain('map round home is ready')
+      expect(home.made).toBe(1)
+      await vi.waitFor(() => expect(screen.getByTestId('ride-home')).toHaveProperty('disabled', false))
     } finally {
-      home.radius = 5
+      Object.assign(home, { map: true, made: 0 })
     }
   })
 
+  it('speaks of downloading a new home only once one is looked for', async () => {
+    const screen = await setup()
+    await screen.findByText('Mill Lane')
+    expect(screen.queryByTestId('new-home')).toBeNull()
+    await fireEvent.input(screen.getByTestId('home-query'), { target: { value: 'Derby' } })
+    await fireEvent.click(screen.getByText('Search'))
+    expect((await screen.findByTestId('new-home')).textContent).toContain('1.7 GB of height data')
+  })
+
   it('says when saving will download the map', async () => {
-    const { getByTestId, getByRole } = await setup()
+    const { getByTestId, getByRole, getByText } = await setup()
     expect(getByTestId('save-changes').textContent?.trim()).toBe('Save')
     await fireEvent.click(getByRole('checkbox'))
-    expect(getByTestId('save-changes').textContent?.trim()).toBe('Save and Download the Map')
+    expect(getByTestId('save-changes').textContent?.trim()).toBe('Save and Make the Map')
+    await vi.waitFor(() => expect(getByText(/of height data to download again/)).toBeTruthy())
   })
 })
 
@@ -509,9 +553,9 @@ describe('routes', () => {
     expect(screen.queryByText('Use the Part on My Map')).toBeNull()
     expect(saved).toEqual([])
     // A download that fails can be tried again.
-    await fireEvent.click(screen.getByText('Download Its Map'))
+    await fireEvent.click(screen.getByText('Make Its Map'))
     expect((await screen.findByTestId('route-map-error')).textContent).toContain('no internet')
-    await fireEvent.click(screen.getByText('Download Its Map'))
+    await fireEvent.click(screen.getByText('Make Its Map'))
     expect((await screen.findByTestId('progress')).textContent).toContain('Finishing other work')
     turn.come()
     await screen.findByText('Ride This Route')
@@ -602,7 +646,7 @@ describe('routes', () => {
     }
     await open()
     // Said, but nothing to wait for.
-    expect((await screen.findByTestId('wanting')).textContent).toContain('too busy')
+    expect((await screen.findByTestId('wanting')).textContent).toContain('no internet')
     const shown = () => (map.props.landmarks as { name: string }[]).map((l) => l.name)
     expect(shown()).toEqual(['Tea Pot'])
     await fireEvent.click(screen.getByLabelText('Stations'))
@@ -685,5 +729,19 @@ describe('routes', () => {
     expect((await screen.findByTestId('connect-error')).textContent).toContain('no trainer')
     expect(asked.at(-1)).toMatchObject({ route: '30 km hilly North 4' })
     saved.length = 0
+  })
+})
+
+describe('saved maps', () => {
+  it('counts the map of England, and deletes it once that is confirmed', async () => {
+    const screen = render(Areas, { props: { onClose: () => {}, onMove: () => {} } })
+    expect((await screen.findByTestId('england')).textContent).toContain('1.7 GB')
+    expect(screen.getByText('1.7 GB kept on this computer.')).toBeTruthy()
+    await fireEvent.click(screen.getByText('Delete'))
+    expect(kept.england).toBe(true)
+    await fireEvent.click(screen.getByText('Delete for Good'))
+    await vi.waitFor(() => expect(screen.queryByTestId('england')).toBeNull())
+    expect(kept.england).toBe(false)
+    kept.england = true
   })
 })

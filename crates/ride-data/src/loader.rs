@@ -320,8 +320,6 @@ fn is_busy(e: &DataError) -> bool {
             status: 429 | 502 | 503 | 504,
             ..
         } | DataError::Request { .. }
-            | DataError::RoadsUnreachable
-            | DataError::RoadsBusy
     )
 }
 
@@ -355,6 +353,10 @@ pub async fn fetch<S: Source>(
     mut progress: impl FnMut(Progress) + Send,
 ) -> Result<Fetched, LoadError> {
     let tiles = coverage.road_tiles();
+    let ready = source
+        .inner()
+        .prepare(source.cache(), &tiles, refresh, &mut progress)
+        .await?;
     let mut ways: BTreeMap<i64, RoadWay> = BTreeMap::new();
     for (done, &tile) in tiles.iter().enumerate() {
         progress(Progress {
@@ -363,7 +365,7 @@ pub async fn fetch<S: Source>(
             total: tiles.len(),
         });
         let found = patiently(async || {
-            if refresh {
+            if refresh && !ready {
                 source.refresh_roads(tile).await
             } else {
                 source.roads(&tile.bbox()).await

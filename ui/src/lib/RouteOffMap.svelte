@@ -43,7 +43,7 @@
         route.preview.distance_m,
       )}. The rest needs a map of the ground along it.
     {:else}
-      None of it is on your map. Trundle can fetch a map of the ground along it.
+      None of it is on your map. Trundle can make a map of the ground along it.
     {/if}
   </p>
   <p data-testid="route-download"><b>{areaDownload(0, route.map, false)}</b></p>
@@ -65,7 +65,7 @@
       <button class="ghost" onclick={onAsItIs} disabled={busy}>Use the Part on My Map</button>
     {/if}
     <button onclick={download} disabled={busy} data-testid="fetch-route-map">
-      {busy ? 'Downloading…' : route.map?.missing ? 'Download Its Map' : 'Make Its Map'}
+      {busy ? 'Making Its Map…' : 'Make Its Map'}
     </button>
   </div>
 </section>

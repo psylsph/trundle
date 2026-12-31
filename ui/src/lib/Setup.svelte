@@ -1,39 +1,51 @@
 <script lang="ts">
-  // First run (implementation-plan §5.1): weight and area size, find home,
-  // download the roads round it, click your own road and pick a direction.
-  import { areaBlocks, prepareArea, saveMass, saveSetup, searchPlace, snapRoad } from './bridge'
+  // First run (implementation-plan §5.1): weight, find home,
+  // make a map round it, click your own road and pick a direction.
+  import { areaBlocks, homeNow, prepareArea, savedAreas, saveMass, saveSetup, searchPlace, snapRoad } from './bridge'
   import { areaDownload, closestBearing, compassName, parseLatLon } from './format'
   import Downloading from './Downloading.svelte'
   import MapView from './MapView.svelte'
-  import type { OpenArea, Place, Progress, Setup, SetupDraft, Snap } from './types'
+  import type { Blocks, HomeNow, OpenArea, Place, Progress, Setup, SetupDraft, Snap } from './types'
 
   interface Props {
     previous: Setup | null
+    /** Home's map is there: it can have been deleted. */
+    hasMap: boolean
     /** An earlier go at this that was not finished. */
     draft: SetupDraft | null
     /** A map already kept, to pick home on straight away. */
     opened?: OpenArea | null
-    onDone: () => void
+    /** With what to tell the rider. */
+    onDone: (said: string) => void
     onCancel: () => void
   }
 
-  let { previous, draft, opened = null, onDone, onCancel }: Props = $props()
+  let { previous, hasMap, draft, opened = null, onDone, onCancel }: Props = $props()
 
-  /** The map grows by itself, and a much bigger one is slow to draw. Earlier
-   * versions offered up to 25. */
-  const MOST_KM = 10
+  /** How far round a new home the map reaches. It grows by itself from there,
+   * and a much bigger one is slow to draw. */
+  const REACH_KM = 10
+  // svelte-ignore state_referenced_locally
+  const home = previous?.home ?? null
+  const isHome = (place: { lat: number; lon: number }) =>
+    home !== null && place.lat === home.lat && place.lon === home.lon
 
   // The form starts from the saved values and is the rider's from then on. An
   // unfinished try at another area must not look like what is saved.
   // svelte-ignore state_referenced_locally
   let mass = $state(previous?.mass_kg ?? draft?.mass_kg ?? 85)
+  /** Of the map being made, for when home on it is saved. */
+  let radius = REACH_KM
+  /** Another home begun but never saved. */
   // svelte-ignore state_referenced_locally
-  let radius = $state(Math.min(MOST_KM, previous?.radius_km ?? draft?.radius_km ?? MOST_KM))
-  // The place to offer again: the one under way, else the saved home.
-  // svelte-ignore state_referenced_locally
-  let known = $state<Place | null>(
-    draft ?? (previous && { name: 'Your Saved Home', lat: previous.home.lat, lon: previous.home.lon }),
-  )
+  let begun = $state<Place | null>(draft && !isHome(draft) ? draft : null)
+  let now = $state.raw<HomeNow | null>(null)
+  if (home) {
+    homeNow().then(
+      (found) => (now = found),
+      () => {},
+    )
+  }
   let query = $state('')
   let places = $state<Place[]>([])
   let refresh = $state(false)
@@ -48,17 +60,22 @@
   let snap = $state<Snap | null>(null)
   let bearing = $state(0)
 
-  let blocks = $state.raw<{ total: number; missing: number } | null>(null)
-  $effect(() => {
-    if (!known || busy) return
-    let current = true
-    areaBlocks(known.lat, known.lon, radius)
-      .then((b) => current && (blocks = b))
-      .catch(() => current && (blocks = null))
-    return () => {
-      current = false
-    }
-  })
+  /** What home's own map would take to download again. */
+  let blocks = $state.raw<Blocks | null>(null)
+  /** The first map of all: the map of England comes with it. */
+  let noEngland = $state(false)
+  savedAreas().then(
+    (kept) => (noEngland = !kept.england?.whole),
+    () => {},
+  )
+  // svelte-ignore state_referenced_locally
+  const homeReach = Math.min(REACH_KM, previous?.radius_km ?? REACH_KM)
+  if (home) {
+    areaBlocks(home.lat, home.lon, homeReach).then(
+      (b) => (blocks = b),
+      () => {},
+    )
+  }
 
   async function attempt(work: () => Promise<void>) {
     busy = true
@@ -87,6 +104,7 @@
   }
 
   function fetchArea({ name, lat, lon }: Place) {
+    radius = isHome({ lat, lon }) ? homeReach : REACH_KM
     const chosen = { name, lat, lon, mass_kg: mass, radius_km: radius }
     return prepareArea(chosen, refresh, (p) => {
       progress = p
@@ -94,12 +112,11 @@
   }
 
   function download(place: Place) {
-    known = place
+    if (!isHome(place)) begun = place
     attempt(async () => {
       const area = await fetchArea(place)
       snap = null
-      const home = previous?.home
-      if (home && home.lat === place.lat && home.lon === place.lon) {
+      if (home && isHome(place)) {
         // Already confirmed once: ready to save, or click to move it.
         snap = await snapRoad(home.lon, home.lat)
         bearing = closestBearing(snap.bearings, home.bearing_deg)
@@ -109,17 +126,17 @@
     })
   }
 
-  /** Keep the saved home and change the weight, and the area if it differs. */
+  /** Keep the saved home and change the weight; its map again if asked, or gone. */
   function saveChanges(saved: Setup) {
     attempt(async () => {
-      if (radius === saved.radius_km && !refresh) {
+      if (hasMap && !refresh) {
         await saveMass(mass)
       } else {
         const { lat, lon } = saved.home
         await fetchArea({ name: 'Your Saved Home', lat, lon })
         await saveSetup({ mass_kg: mass, radius_km: radius, home: saved.home })
       }
-      onDone()
+      onDone(hasMap && !refresh ? 'Saved.' : 'Saved, and the map round home is ready.')
     })
   }
 
@@ -139,7 +156,7 @@
         radius_km: radius,
         home: { lon: s.position[0], lat: s.position[1], bearing_deg: bearing },
       })
-      onDone()
+      onDone('Home is saved. Ready to ride.')
     })
   }
 </script>
@@ -148,46 +165,77 @@
   <section class="form">
     <h1>Set Up Your Rides</h1>
     <section class="card">
-      <h2>You and Your Area</h2>
+      <h2>You</h2>
       <label>
         Rider Plus Bike, kg
         <input type="number" min="30" max="250" bind:value={mass} disabled={busy} />
       </label>
-      <label>
-        Area Radius: {radius} km
-        <input type="range" min="5" max={MOST_KM} bind:value={radius} disabled={busy} />
-      </label>
-      <p class="muted small">
-        {areaDownload(radius, blocks, refresh)} The map also grows by itself as you ride, so a small
-        area is enough to start with. England only.
-      </p>
-      <label class="check">
-        <input type="checkbox" bind:checked={refresh} disabled={busy} />
-        Download Map Data Again, Ignoring the Saved Copy
-      </label>
     </section>
     <section class="card">
       <h2>Home</h2>
-      {#if known}
+      {#if home}
+        <p data-testid="home-now">
+          {#if now}
+            <strong>{now.road ?? 'Unnamed Road'}</strong>{now.near ? `, near ${now.near}` : ''}, setting
+            off {compassName(home.bearing_deg)}
+          {:else}
+            Set at {home.lat.toFixed(4)}, {home.lon.toFixed(4)}
+          {/if}
+        </p>
+        {#if !hasMap}
+          <p data-testid="no-map">
+            Its map has been deleted. Save makes it again. {areaDownload(homeReach, blocks, false)}
+          </p>
+        {/if}
+        {#if now}
+          <div class="where">
+            <MapView
+              geojson={now.roads}
+              centre={now.position}
+              position={now.position}
+              bearing={home.bearing_deg}
+            />
+          </div>
+        {/if}
         <button
-          class={{ ghost: previous !== null }}
+          class="ghost"
           disabled={busy}
-          onclick={() => known && download(known)}
+          onclick={() => download({ name: 'Your Saved Home', lat: home.lat, lon: home.lon })}
+        >
+          Move Home on the Map
+        </button>
+        {#if hasMap}
+          <label class="check">
+            <input type="checkbox" bind:checked={refresh} disabled={busy} />
+            Download Its Height Data Again
+          </label>
+          {#if refresh}
+            <p class="muted small">{areaDownload(homeReach, blocks, true)}</p>
+          {/if}
+        {/if}
+      {/if}
+      {#if begun}
+        <p class="muted small">
+          {home ? 'You began to move home here, and did not finish:' : 'You began with this place:'}
+        </p>
+        <button
+          class={{ ghost: home !== null }}
+          disabled={busy}
+          onclick={() => begun && download(begun)}
           data-testid="known-place"
         >
-          {known.lat === previous?.home.lat && known.lon === previous.home.lon
-            ? 'Move Home on the Map'
-            : `Carry On with ${known.name}`}
+          Carry On with {begun.name}
         </button>
-        <p class="muted small">Map data already downloaded is kept. Or search for somewhere else:</p>
       {/if}
-      {#if !previous}
+      {#if !home}
         <p class="muted small">
           Next you'll click the road outside your door on the map, then press Save Home.
         </p>
       {/if}
       <form onsubmit={search}>
-        <label for="home-query">Home Postcode, Place, or "lat, lon"</label>
+        <label for="home-query">
+          {home ? 'Somewhere Else' : 'Home'}: Postcode, Place, or "lat, lon"
+        </label>
         <div class="search">
           <input
             id="home-query"
@@ -204,6 +252,12 @@
           {place.name}
         </button>
       {/each}
+      {#if !home || places.length}
+        <p class="muted small" data-testid="new-home">
+          A new home needs the height of the ground round it. {areaDownload(REACH_KM, null, false, noEngland)}
+          England only.
+        </p>
+      {/if}
       <p class="muted small">
         A search goes to OpenStreetMap's Nominatim. Home itself is stored only on this computer.
       </p>
@@ -222,7 +276,7 @@
           onclick={() => previous && saveChanges(previous)}
           data-testid="save-changes"
         >
-          {radius === previous.radius_km && !refresh ? 'Save' : 'Save and Download the Map'}
+          {hasMap && !refresh ? 'Save' : 'Save and Make the Map'}
         </button>
       {/if}
     </div>
@@ -305,6 +359,12 @@
   }
   .place {
     text-align: left;
+  }
+  .where {
+    display: flex;
+    height: 12rem;
+    border-radius: 8px;
+    overflow: hidden;
   }
   .map {
     flex: 1;

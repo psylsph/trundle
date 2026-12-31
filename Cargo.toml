@@ -10,7 +10,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.1.12"
+version = "1.0.0"
 edition = "2024"
 license = "GPL-3.0-only"
 
@@ -31,6 +31,7 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 georaster = "0.2"
 image = { version = "0.25", default-features = false, features = ["png"] }
 lonlat_bng = "0.9"
+osmpbf = "0.3"
 proptest = "1"
 rand = "0.9"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }

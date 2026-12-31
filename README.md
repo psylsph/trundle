@@ -68,7 +68,8 @@ cargo tauri build             # or: ./scripts/install-desktop.sh on Linux, scrip
 
 - App data (saved areas, DTM tiles, ride logs) lives in the per-user app data
   directory; the `TRUNDLE_DATA` env var overrides it.
-- Map data comes from OpenStreetMap (via Overpass) and Environment Agency
+- Map data comes from OpenStreetMap (one 1.7 GB file of England from
+  Geofabrik, downloaded once) and Environment Agency
   LIDAR, with Ordnance Survey's OpenMap Local for buildings OpenStreetMap
   lacks, cached locally; rides then work fully offline.
 - The map of saved routes: coast and main roads from Natural Earth (public

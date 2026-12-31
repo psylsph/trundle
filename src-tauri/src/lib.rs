@@ -32,16 +32,17 @@ use ride_core::surface::Surface;
 use ride_data::cache::{AreaCache, CachedSource};
 use ride_data::coords::{bng_to_wgs84, wgs84_to_bng};
 use ride_data::dem::Ground;
+use ride_data::extract;
 use ride_data::geocode::{Geocoder, Place};
 use ride_data::graphbuild::ElevationSource;
 use ride_data::live::LiveSource;
 use ride_data::loader::{self, Coverage, Progress, Snap, compass};
-use ride_data::overpass::{Landmark, OverpassSource};
+use ride_data::osm::Landmark;
 use ride_data::scene::{Hills, Scene};
 use ride_data::source::DataError;
 use ride_data::store::{HomeChoice, Setup, SetupDraft, Store};
 use ride_data::tiles::Bbox;
-use ride_data::tiles::TileId;
+use ride_data::tiles::{TileId, tiles_in_radius};
 use ride_data::{areas, openmap, overlays};
 use ride_record::fit;
 use ride_record::log::{Header, Note, Ride, RideLog, Sample};
@@ -586,6 +587,8 @@ async fn grow_map(state: &AppState, wanted: Coverage, line: Option<Line>) -> Res
 #[derive(Serialize)]
 struct SavedAreas {
     areas: Vec<SavedAreaInfo>,
+    /// The map of England that they are cut from.
+    england: Option<extract::Kept>,
     /// Home, in 5 km tiles from the grid's corner.
     home: Option<[f64; 2]>,
 }
@@ -655,10 +658,38 @@ async fn saved_areas(state: State<'_, AppState>) -> Result<SavedAreas, String> {
             }
         })
         .collect();
+    let cache = AreaCache::open(state.data_dir.join("areas")).map_err(|e| e.to_string())?;
     Ok(SavedAreas {
         areas,
+        england: extract::kept(&cache),
         home: home.map(|p| p.map(|v| v / ride_data::tiles::TILE_M)),
     })
+}
+
+/// Delete the map of England. The maps made from it stay.
+#[tauri::command]
+async fn delete_england(state: State<'_, AppState>) -> Result<(), String> {
+    let cache = AreaCache::open(state.data_dir.join("areas")).map_err(|e| e.to_string())?;
+    extract::remove(&cache).await.map_err(|e| e.to_string())
+}
+
+/// Delete what stopped downloads left, once it can be cut again without one.
+async fn tidy_downloads(state: &AppState) -> Result<(), String> {
+    let _one_at_a_time = state.preparing.lock().await;
+    let cache = AreaCache::open(state.data_dir.join("areas")).map_err(|e| e.to_string())?;
+    if !extract::is_here(&cache) {
+        return Ok(());
+    }
+    let mut in_use = BTreeSet::new();
+    if state.has_area() {
+        // Not knowing what the map stands on is a reason to delete nothing.
+        let home = loader::coverage(&state.area_dir()).map_err(|e| e.to_string())?;
+        in_use.extend(home.road_tiles());
+    }
+    for (_, map) in state.route_maps() {
+        in_use.extend(map.road_tiles());
+    }
+    areas::tidy(&cache, &in_use).map_err(|e| e.to_string())
 }
 
 fn area_named(state: &AppState, id: &str) -> Result<areas::SavedArea, String> {
@@ -1459,11 +1490,8 @@ struct Landmarks {
 async fn plan_landmarks(away: bool, state: State<'_, AppState>) -> Result<Landmarks, String> {
     let tiles = state.plan_coverage(away)?.road_tiles();
     let cache = AreaCache::open(state.data_dir.join("areas")).map_err(|e| e.to_string())?;
-    let asked = async {
-        let source = OverpassSource::new()?;
-        overlays::download_landmarks(&cache, &tiles, &source).await
-    };
-    let problem = asked.await.err().map(|e| e.to_string());
+    let asked = extract::fill(&cache, &tiles, false, &mut |_| {}).await;
+    let problem = asked.err().map(|e| e.to_string());
     let landmarks = overlays::saved_landmarks(&cache, &tiles).map_err(|e| e.to_string())?;
     Ok(Landmarks { landmarks, problem })
 }
@@ -1703,12 +1731,13 @@ async fn ride_name(state: &AppState, header: &Header, kept: &[Sample]) -> String
     let tiles = line.iter().map(|p| TileId::from_bng(p[0], p[1])).collect();
     let landmarks = async {
         let cache = AreaCache::open(state.data_dir.join("areas"))?;
-        let asked = async {
-            let source = OverpassSource::new()?;
-            overlays::download_landmarks(&cache, &tiles, &source).await
-        };
-        // Without them the ride is named after its roads.
-        let _ = tokio::time::timeout(NAMING, asked).await;
+        // Without them the ride is named after its roads: nobody waits for the
+        // whole map of England for that.
+        if extract::is_here(&cache) {
+            let mut quietly = |_| {};
+            let asked = extract::fill(&cache, &tiles, false, &mut quietly);
+            let _ = tokio::time::timeout(NAMING, asked).await;
+        }
         overlays::saved_landmarks(&cache, &tiles)
     };
     let landmarks = landmarks.await.unwrap_or_default();
@@ -1864,6 +1893,7 @@ fn blocks_of(coverage: &Coverage, cache: &AreaCache) -> routes::Blocks {
     routes::Blocks {
         total: coverage.blocks.len(),
         missing: coverage.missing(cache),
+        england: extract::needs_download(cache, &coverage.road_tiles()),
     }
 }
 
@@ -1932,7 +1962,8 @@ async fn download_map(
     Ok((pack, coverage))
 }
 
-/// Fetch whatever the 3D map still lacks for an area; with `refresh`, all of it.
+/// Fetch whatever the 3D map still lacks for an area; with `refresh`, all of
+/// Ordnance Survey's part again.
 async fn download_overlays(
     state: &AppState,
     map_dir: &Path,
@@ -1944,28 +1975,11 @@ async fn download_overlays(
     let tiles = coverage.road_tiles();
     // Neither service being out keeps the other's from the rider.
     let os = openmap::download(&cache, &tiles, refresh).await;
-    download_osm(map_dir, &cache, &tiles, refresh).await?;
-    os
-}
-
-async fn download_osm(
-    map_dir: &Path,
-    cache: &AreaCache,
-    tiles: &BTreeSet<TileId>,
-    refresh: bool,
-) -> Result<(), DataError> {
-    let source = OverpassSource::new()?;
-    overlays::download_rail_bridges(cache, tiles, &source, refresh).await?;
-    // To name rides after; the map does without.
-    let _ = overlays::download_landmarks(cache, tiles, &source).await;
-    let one_file = map_dir.join("overlays_v2");
-    if one_file.exists() && !refresh {
-        return Ok(());
-    }
-    overlays::download(cache, tiles, &source, refresh).await?;
+    // With `refresh`, building the map has just fetched all of this again.
+    extract::fill(&cache, &tiles, false, &mut |_| {}).await?;
     // What was just fetched takes its place.
-    let _ = std::fs::remove_file(one_file);
-    Ok(())
+    let _ = std::fs::remove_file(map_dir.join("overlays_v2"));
+    os
 }
 
 /// Buildings, woodland, water and landuse for the pitched map.
@@ -2128,6 +2142,60 @@ fn kept_choices(state: State<'_, AppState>) -> Result<Option<String>, String> {
 #[tauri::command]
 fn keep_choices(json: String, state: State<'_, AppState>) -> Result<(), String> {
     state.store.put("choices", &json).map_err(|e| e.to_string())
+}
+
+/// Where home is, to say and to show.
+#[derive(Serialize)]
+struct HomeNow {
+    /// The road it is on, if that has a name.
+    road: Option<String>,
+    /// The town or village nearest to it.
+    near: Option<String>,
+    /// `[lon, lat]`.
+    position: [f64; 2],
+    roads: serde_json::Value,
+}
+
+/// Home as it is set; `None` before there is one with a map.
+#[tauri::command]
+async fn home_now(state: State<'_, AppState>) -> Result<Option<HomeNow>, String> {
+    let state = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let Some(Setup { home, .. }) = state.store.setup().map_err(|e| e.to_string())? else {
+            return Ok(None);
+        };
+        // Not the one still being chosen, which `current_area` would give.
+        let Ok((pack, _)) = loader::load(&state.area_dir()) else {
+            return Ok(None);
+        };
+        let snap = loader::snap(&pack, home.lat, home.lon).map_err(|e| e.to_string())?;
+        let (e, n) = wgs84_to_bng(home.lat, home.lon).map_err(|e| e.to_string())?;
+        Ok(Some(HomeNow {
+            road: snap.name,
+            near: nearest_town(&state.data_dir.join("areas"), e, n),
+            position: snap.position,
+            roads: geojson_of(&pack),
+        }))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// The town or village nearest to a place, of those saved with the map.
+fn nearest_town(areas: &Path, e: f64, n: f64) -> Option<String> {
+    const FAR_M: f64 = 5000.0;
+    let tiles = tiles_in_radius(e, n, FAR_M).into_iter().collect();
+    let found = overlays::saved_landmarks(&AreaCache::open(areas).ok()?, &tiles).ok()?;
+    found
+        .into_iter()
+        .filter(|l| l.kind == "town" || l.kind == "village")
+        .filter_map(|l| {
+            let (x, y) = wgs84_to_bng(l.at[1], l.at[0]).ok()?;
+            Some(((x - e).hypot(y - n), l.name))
+        })
+        .filter(|(far, _)| *far < FAR_M)
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .map(|(_, name)| name)
 }
 
 /// Change the weight without going through the map again.
@@ -2850,6 +2918,9 @@ pub fn run() {
                 if let Err(e) = update_saved_map(&updating).await {
                     eprintln!("map not updated: {e}");
                 }
+                if let Err(e) = tidy_downloads(&updating).await {
+                    eprintln!("old downloads not tidied: {e}");
+                }
             });
             app.manage(state);
             Ok(())
@@ -2860,11 +2931,13 @@ pub fn run() {
             area_blocks,
             saved_areas,
             delete_area,
+            delete_england,
             open_area,
             full_screen,
             quit,
             prepare_area,
             snap_road,
+            home_now,
             save_setup,
             save_mass,
             kept_choices,
@@ -2921,6 +2994,29 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn home_is_near_the_closest_town_or_village() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = AreaCache::open(dir.path()).unwrap();
+        let (e, n) = (321_000.0, 501_000.0);
+        assert_eq!(nearest_town(dir.path(), e, n), None);
+        let place = |name: &str, kind: &str, east: f64| {
+            let (lat, lon) = bng_to_wgs84(e + east, n).unwrap();
+            Landmark {
+                name: name.into(),
+                kind: kind.into(),
+                at: [lon, lat],
+            }
+        };
+        let all = [
+            place("Tea Pot", "cafe", 10.0),
+            place("Ashby", "town", 2000.0),
+            place("Colby", "village", 900.0),
+        ];
+        cache.put_landmarks(TileId::from_bng(e, n), &all).unwrap();
+        assert_eq!(nearest_town(dir.path(), e, n).as_deref(), Some("Colby"));
+    }
 
     fn sample(area: &AreaPack, segment: u32, at_m: f64) -> Sample {
         Sample {

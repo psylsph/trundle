@@ -68,7 +68,7 @@ in a test, or from the command line.
 
 Answered 28 December 2026: main computer Windows (WebView2, so the Linux
 graphics uncertainty does not bite); home in England (EA 1 m DTM); one-ways
-obeyed; personal use only (Overpass fine, no public release work); Svelte
+obeyed; personal use only (no public release work); Svelte
 kept.
 
 ## 3. Architecture and conventions
@@ -323,11 +323,13 @@ strings out off road. The screen says how much less wind there is.
 Search by postcode or click the map, confirm the exact road, snap to the
 nearest rideable road, choose the starting direction; stored only on this
 computer (app data dir, never the repo). Setup saves the chosen place as a
-draft before downloading so a failed download loses nothing.
+draft before downloading so a failed download loses nothing. The setup screen
+says and shows where home is now (`home_now`), apart from any draft.
 
 ### Loading an area
 
-Default 10 km radius, 5–10 km changeable (maps saved at up to 25 km still open). ~5 km tiles; within 2 km of the
+A new home gets 10 km round it, with no choice to make: the map grows as it is
+ridden (maps saved at up to 25 km still open). ~5 km tiles; within 2 km of the
 edge the next tile prefetches in the background. If unavailable, clear
 end-of-map marker and a U-turn offer. Whole tiles requested, never a radius
 centred exactly on home (privacy).
@@ -353,24 +355,26 @@ picked, in order; a one way route then ends at the last. The places win over the
 distance: if they alone are longer, that is the route. They are forgotten when
 Trundle closes. Places are picked on a map of the roads, woods, water and
 buildings with landmarks (cafés, pubs, sights, viewpoints, villages) from
-Overpass, kept per tile in `landmarks.json`; names are drawn as pictures, as
+OpenStreetMap, kept per tile in `landmarks.json`; names are drawn as pictures, as
 MapLibre has no letters without a server. Anywhere in England can be the start
 instead of home: a map of 4–10 km round it is fetched (`plan_away`), and a route
 kept from it gets a map of its own. Raise `loader::REVISION` when
 the same downloads would build a different map: saved ones are then built again
 from the cache at the next start.
 
-**Source caution:** public Overpass suits personal use, but its guidance for
-regular use is under 100 queries / 10 MB a day across an app's users. Personal
-version: Overpass with permanent caching and manual refresh (if
-overpass-api.de can't be reached, `OverpassSource` falls back to
-overpass.private.coffee — that operator then sees the area's bounding box; a
-busy reply does not switch). Public version: Geofabrik extract or prepared
-area packs. The downloader sits behind a `Source` trait
-(`roads`/`elevation`) with `OverpassSource`, `EaLidarSource`, `CachedSource`
-and `FixtureSource` implementations, so this can change without touching ride
-code. Overpass needs `User-Agent` and `Accept: application/json` or it returns
-406.
+**Roads source:** OpenStreetMap of England as one file from Geofabrik (1.7 GB,
+made daily), kept as `areas/england.osm.pbf`; the public Overpass servers used
+before were too often busy. `extract::fill` cuts roads, shapes, railway bridges
+and landmarks from it for all the tiles wanted at once: the file is in order of
+number, not place, so each cut reads all of it (13 s for 44 tiles on six
+threads). An interrupted download carries on; a refresh fetches the file again
+if it is over a week old. It comes with the first map made, not at
+install. Saved Maps lists it with the rest and can delete it; tiles left without
+heights by a stopped download are deleted at the next start (`areas::tidy`).
+Nobody is told which part of England is wanted. The
+downloader sits behind a `Source` trait (`prepare`/`roads`/`elevation`) with
+`LiveSource`, `EaLidarSource`, `CachedSource` and `FixtureSource`
+implementations, so this can change without touching ride code.
 
 ### Buildings
 
@@ -495,7 +499,7 @@ Visual stages:
 
 - **Stage A — 2D map:** rider marker, junction arrows, profile, offline
   GeoJSON.
-- **Stage B — pitched map:** MapLibre with EA-DEM terrain, Overpass
+- **Stage B — pitched map:** MapLibre with EA-DEM terrain, OpenStreetMap
   buildings/woodland/water/parks overlays, first-person camera mode. The cheap
   test of whether 3D adds enough. (The hillshade trial was removed when it
   proved suspect under software GL.)
@@ -721,7 +725,7 @@ Mac build is wanted.
 | Gradients feel jerky or wrong | Proven one hill in Stage 0; raw and smoothed data visible in debug |
 | Complex junctions offer silly choices | Merge nearby nodes; collect awkward local examples as fixtures |
 | Bluetooth differs by OS | Tested early, isolated behind the trainer trait |
-| Map service limits | Cache now; replaceable source; no public release on Overpass |
+| Map service limits | Cache now; replaceable source; roads from one file, not a map server |
 | 3D takes over the project | Version 1 is complete without it |
 | Linux/Windows graphics slow | 2D remains a permanent, supported option; software GL proved fragile for hillshade |
 | Name conflict | Renamed to Trundle before release |

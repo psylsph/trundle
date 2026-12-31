@@ -72,11 +72,18 @@ describe('ride helpers', () => {
   })
 
   it('says what is left to download, not the whole area', () => {
-    expect(areaDownload(25, null, false)).toBe('About 9.1 GB to download, once.')
-    expect(areaDownload(25, { total: 350, missing: 284 }, false)).toBe(
-      'About 7.4 GB still to download; 1.7 GB is already here.',
+    expect(areaDownload(25, null, false)).toBe('About 9.1 GB of height data to download, once.')
+    expect(areaDownload(25, null, false, true)).toMatch(/once. First comes the map of England/)
+    expect(areaDownload(25, { total: 350, missing: 284, england: false }, false)).toBe(
+      'About 7.4 GB of height data still to download; 1.7 GB is already here.',
     )
-    expect(areaDownload(10, { total: 66, missing: 0 }, false)).toContain('nothing to download')
-    expect(areaDownload(10, { total: 66, missing: 0 }, true)).toBe('About 1.7 GB to download again.')
+    expect(areaDownload(10, { total: 66, missing: 0, england: false }, false)).toContain('nothing to download')
+    expect(areaDownload(10, { total: 66, missing: 0, england: false }, true)).toBe(
+      'About 1.7 GB of height data to download again, and up to 1.7 GB for a newer map of England.',
+    )
+    expect(areaDownload(10, { total: 66, missing: 0, england: true }, false)).toContain('England, 1.7 GB')
+    expect(areaDownload(10, { total: 66, missing: 66, england: true }, false)).toMatch(
+      /^About 1.7 GB of height data still to download. First comes the map of England/,
+    )
   })
 })

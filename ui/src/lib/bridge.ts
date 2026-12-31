@@ -3,6 +3,8 @@
 
 import { Channel, invoke } from '@tauri-apps/api/core'
 import type {
+  Blocks,
+  HomeNow,
   AppInfo,
   OpenArea,
   SavedAreas,
@@ -50,12 +52,17 @@ export async function fullScreen(on: boolean | null): Promise<boolean> {
   return invoke('full_screen', { on })
 }
 
+/** Home as it is set; null before there is one with a map. */
+export async function homeNow(): Promise<HomeNow | null> {
+  return invoke('home_now')
+}
+
 /** Elevation blocks an area needs, and how many are not downloaded yet. */
 export async function areaBlocks(
   lat: number,
   lon: number,
   radiusKm: number,
-): Promise<{ total: number; missing: number }> {
+): Promise<Blocks> {
   return invoke('area_blocks', { lat, lon, radiusKm })
 }
 
@@ -332,4 +339,9 @@ export async function fetchStrapEvents(): Promise<[number, string][]> {
 
 export async function fetchMessages(): Promise<MsgLog[]> {
   return invoke('messages')
+}
+
+/** Delete the map of England. The maps made from it stay. */
+export async function deleteEngland(): Promise<void> {
+  await invoke('delete_england')
 }

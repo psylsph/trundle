@@ -4,7 +4,7 @@
 // metres/second internally; the UI converts to km/h and km at the edges.
 // These helpers are the single place those conversions happen.
 
-import type { HeartStatus, RideSummary, SavedArea } from './types'
+import type { Blocks, HeartStatus, RideSummary, SavedArea } from './types'
 
 /** Metres per second to km/h, rounded to one decimal place. */
 export function mpsToKmh(mps: number): number {
@@ -114,15 +114,28 @@ export function areaDownloadGb(radiusKm: number): number {
 /** What choosing an area will download; `blocks` once its place is known. */
 export function areaDownload(
   radiusKm: number,
-  blocks: { total: number; missing: number } | null,
+  blocks: Blocks | null,
   again: boolean,
+  /** Before the place is known: whether the map of England is still to come. */
+  noEngland = false,
 ): string {
   const gb = (n: number) => `${Math.max(0.1, (n * 26) / 1000).toFixed(1)} GB`
-  if (!blocks) return `About ${areaDownloadGb(radiusKm).toFixed(1)} GB to download, once.`
-  if (again) return `About ${gb(blocks.total)} to download again.`
-  if (!blocks.missing) return 'Already on this computer: nothing to download.'
+  if (blocks && again) {
+    return `About ${gb(blocks.total)} of height data to download again, and up to 1.7 GB for a newer map of England.`
+  }
+  const england = 'the map of England, 1.7 GB, which every later map uses too'
+  if (!blocks) {
+    const size = `About ${areaDownloadGb(radiusKm).toFixed(1)} GB of height data to download, once.`
+    return noEngland ? `${size} First comes ${england}.` : size
+  }
+  if (!blocks.missing) {
+    return blocks.england
+      ? `Still to download: ${england}.`
+      : 'Already on this computer: nothing to download.'
+  }
   const here = blocks.total - blocks.missing
-  return `About ${gb(blocks.missing)} still to download${here ? `; ${gb(here)} is already here` : ''}.`
+  const size = `About ${gb(blocks.missing)} of height data still to download${here ? `; ${gb(here)} is already here` : ''}.`
+  return blocks.england ? `${size} First comes ${england}.` : size
 }
 
 /** "lat, lon" typed straight in, or null if it is something else. */

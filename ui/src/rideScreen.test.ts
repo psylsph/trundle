@@ -324,7 +324,7 @@ describe('a map still filling in', () => {
       seen.go()
       await says('Drawing the Hills')
       drawn()
-      await says('Downloading Buildings and Woods')
+      await says('Adding Buildings and Woods')
       seen.go()
       await vi.waitFor(() => expect(screen.queryByTestId('doing')).toBeNull())
       // Tiles still being drawn.

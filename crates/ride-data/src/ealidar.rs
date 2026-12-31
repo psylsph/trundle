@@ -69,7 +69,7 @@ impl Source for EaLidarSource {
     }
 
     async fn roads(&self, _bbox: &Bbox) -> Result<Vec<RoadWay>, DataError> {
-        // LIDAR is elevation-only; roads come from Overpass.
+        // LIDAR is elevation-only; roads come from OpenStreetMap.
         Err(DataError::NoData {
             service: "ea-lidar".into(),
         })

@@ -18,7 +18,8 @@
 //!   shared [`source::RoadWay`] / [`source::ElevationRaster`] types and the
 //!   [`source::RoadFilter`] policy (applied at graph-build time, not in sources)
 //! - `tiles` — the 5 km BNG tile grid and [`tiles::Bbox`]
-//! - `overpass` — [`overpass::OverpassSource`]: all `highway` ways in a box
+//! - `extract` — OpenStreetMap of England as one file, and the tiles cut from it
+//! - `osm` — what OpenStreetMap's tags mean to the ride
 //! - `openmap` — Ordnance Survey buildings where OpenStreetMap has none
 //! - `ealidar` — [`ealidar::EaLidarSource`]: England 1 m DTM via GeoServer WCS
 //! - `cache` — [`cache::AreaCache`] (permanent `cache/areas/<tile-id>/` + SQLite
@@ -38,14 +39,15 @@ pub mod coords;
 pub mod dem;
 pub mod dtm;
 pub mod ealidar;
+pub mod extract;
 pub mod fixture;
 pub mod geocode;
 pub mod graphbuild;
 pub mod live;
 pub mod loader;
 pub mod openmap;
+pub mod osm;
 pub mod overlays;
-pub mod overpass;
 pub mod paths;
 pub mod pavements;
 pub mod scene;

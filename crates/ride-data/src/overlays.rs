@@ -1,6 +1,5 @@
 //! Buildings, woods, water and fields for the 3D map (PLAN §8 Stage B), kept
-//! per 5 km tile beside the roads. A download that stops part way keeps what
-//! it has, and the next one carries on from there.
+//! per 5 km tile beside the roads by [`crate::extract`].
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
@@ -9,71 +8,11 @@ use serde_json::{Value, json};
 
 use crate::cache::AreaCache;
 use crate::coords::wgs84_to_bng;
-use crate::overpass::{Landmark, OverpassSource};
+use crate::osm::Landmark;
 use crate::source::DataError;
 use crate::tiles::{Bbox, TileId};
 
-type Line = Vec<[f64; 2]>;
-
-/// Fetch the railway bridges for tiles without them (for all, with `refresh`).
-/// Few and small, so one request covers them all.
-pub async fn download_rail_bridges(
-    cache: &AreaCache,
-    tiles: &BTreeSet<TileId>,
-    source: &OverpassSource,
-    refresh: bool,
-) -> Result<(), DataError> {
-    let mut wanted = Vec::new();
-    for &tile in tiles {
-        if refresh || cache.cached_rail_bridges(tile)?.is_none() {
-            wanted.push(tile);
-        }
-    }
-    let Some(whole) = wanted.iter().map(TileId::bbox).reduce(|a, b| a.union(&b)) else {
-        return Ok(());
-    };
-    let found = source.rail_bridges(whole.to_wgs84_latlon()?).await?;
-    let lines: Vec<Line> = found
-        .into_iter()
-        .filter_map(|line| {
-            line.into_iter()
-                .map(|[lon, lat]| wgs84_to_bng(lat, lon).ok().map(|(e, n)| [e, n]))
-                .collect()
-        })
-        .collect();
-    for tile in wanted {
-        cache.put_rail_bridges(tile, &touching(&lines, tile))?;
-    }
-    Ok(())
-}
-
-/// Fetch the landmarks of tiles without them. Small, so one request covers all.
-pub async fn download_landmarks(
-    cache: &AreaCache,
-    tiles: &BTreeSet<TileId>,
-    source: &OverpassSource,
-) -> Result<(), DataError> {
-    let mut wanted = Vec::new();
-    for &tile in tiles {
-        if cache.cached_landmarks(tile)?.is_none() {
-            wanted.push(tile);
-        }
-    }
-    let Some(whole) = wanted.iter().map(TileId::bbox).reduce(|a, b| a.union(&b)) else {
-        return Ok(());
-    };
-    let found = source.landmarks(whole.to_wgs84_latlon()?).await?;
-    let mut by_tile: HashMap<TileId, Vec<Landmark>> = HashMap::new();
-    for l in found {
-        if let Ok((e, n)) = wgs84_to_bng(l.at[1], l.at[0]) {
-            by_tile.entry(TileId::from_bng(e, n)).or_default().push(l);
-        }
-    }
-    for tile in wanted {
-        cache.put_landmarks(tile, by_tile.get(&tile).map_or(&[], |l| l))?;
-    }
-    Ok(())
-}
+pub(crate) type Line = Vec<[f64; 2]>;
 
 /// The landmarks saved for `tiles`.
 pub fn saved_landmarks(
@@ -87,7 +26,8 @@ pub fn saved_landmarks(
     Ok(all)
 }
 
-fn touching(lines: &[Line], tile: TileId) -> Vec<Line> {
+/// The lines with a point in a tile.
+pub(crate) fn touching(lines: &[Line], tile: TileId) -> Vec<Line> {
     let bbox = tile.bbox();
     let inside = |line: &&Line| line.iter().any(|p| bbox.contains(p[0], p[1]));
     lines.iter().filter(inside).cloned().collect()
@@ -114,22 +54,6 @@ pub fn saved_rail_bridges(
         }
     }
     Ok((lines, missing))
-}
-
-/// Fetch the tiles not saved yet (all, with `refresh`), stopping at the first failure.
-pub async fn download(
-    cache: &AreaCache,
-    tiles: &BTreeSet<TileId>,
-    source: &OverpassSource,
-    refresh: bool,
-) -> Result<(), DataError> {
-    for &tile in tiles {
-        if refresh || cache.cached_overlays(tile)?.is_none() {
-            let found = source.overlays(tile.bbox().to_wgs84_latlon()?).await?;
-            cache.put_overlays(tile, &found)?;
-        }
-    }
-    Ok(())
 }
 
 /// Everything saved for `tiles` as one collection, and how many are missing.

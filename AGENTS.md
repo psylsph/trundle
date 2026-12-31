@@ -24,7 +24,7 @@ identifiers, paths or anything else the app writes. Crates are `ride-*`.
 | --- | --- |
 | `crates/ride-core/` | Physics, road graph, nav, engine, GPX, path search, generated routes, friends/ghost, climbs and sprints to race (`stretch`), area types. Pure: no IO/async/clock/networking/Tauri. |
 | `crates/ride-trainer/` | FTMS codec (`ftms`, pure/sync), simulator (`sim`), trainer state machine over a `Link` (`driver`, no radio), heart rate strap (`heart`, no radio), Spike A program + `BtleLink`/`BtleHeart` (`ble`; the only module that touches the radio). |
-| `crates/ride-data/` | Coordinate transforms, DTM sampling, 5 km tile grid, `Source` trait + Overpass/EA LIDAR sources, persistent cache + SQLite DTM catalogue, edge prefetch, and the graph build (`graphbuild`: OSM→`Graph` topology + §5.4 elevation/gradient + `build_area` → `AreaPack`). |
+| `crates/ride-data/` | Coordinate transforms, DTM sampling, 5 km tile grid, `Source` trait + OpenStreetMap (`extract`)/EA LIDAR sources, persistent cache + SQLite DTM catalogue, edge prefetch, and the graph build (`graphbuild`: OSM→`Graph` topology + §5.4 elevation/gradient + `build_area` → `AreaPack`). |
 | `crates/ride-record/` | Ride log (`log`: one checksummed file per ride), writer thread (`recorder`), past and unfinished rides and summaries (`rides`), FIT export (`fit`). |
 | `crates/ride-cli/` | `ride-cli spike ble` / `spike hill`; `run <script.toml>` scripted rides; `build-village` writes the fixture area pack. |
 | `ui/` | Svelte 5 + Vite + TS app: connection screen, 20 Hz frame channel, keyboard map (`lib/keys.ts`), offline MapLibre map (`lib/MapView.svelte`), debug panel. |
@@ -136,9 +136,14 @@ incomplete checks.
 - EA LIDAR DTM 1 m via GeoServer **WCS 2.0.1 GetCoverage**; axis labels are
   **E/N** (EPSG:27700), not long/lat; needs a `User-Agent` header; coverage id
   and bbox recipe in `PLAN.md`.
-- If overpass-api.de cannot be reached, `OverpassSource` switches to
-  overpass.private.coffee (rider's choice, 2026-12-29: that operator then sees the
-  area's bounding box). A busy reply does not switch.
+- OSM comes as one file of England from Geofabrik (`extract`, 1.7 GB, kept as
+  `areas/england.osm.pbf`; rider's choice, 2026-12-31, as Overpass was too often busy).
+  Cutting reads the whole file, so ask for many tiles at once (`extract::fill`), never one
+  by one. A refresh fetches it again only if it is over a week old.
+  It comes with the first map made, not at install. Tiles without heights that no map uses
+  are deleted at start (`areas::tidy`): they can be cut again. Heights are never deleted
+  unasked. To test without the
+  download, hard-link a copy into `<TRUNDLE_DATA>/areas/`.
 - Buildings OSM lacks come from OS OpenMap Local (`openmap`): a zip per 100 km
   square, of which only `_Building.shp` is fetched by byte range (47 MB for SU) and
   kept in `areas/`. An OS building is left out if any OSM one overlaps it.
@@ -160,8 +165,7 @@ incomplete checks.
   road. LIDAR cannot tell which side a kerb is on (tried). The rider's corrections are
   in `areas/pavements.json` in the data dir: `{ "Road Name": "north" }`, or `east`,
   `south`, `west`, `both`, `none`. Never commit that file.
-- OSM road geometry via Overpass, cached permanently in `fixtures/overpass/`;
-  overpass-api.de returns 406 without `User-Agent` and `Accept: application/json`.
+- `fixtures/overpass/` is OSM road geometry captured from Overpass, for tests.
 - Validated on Hardknott Pass: DTM summit 393.4 m vs published 393 m; cleaned
   max grade +25.3 % (BBC's "25 %" figure); LiDAR strip-seam sawtooth fully
   removed by the cleaning pipeline.

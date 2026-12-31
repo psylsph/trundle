@@ -6,9 +6,10 @@
 //! ```text
 //! cache/areas/
 //!   catalog.sqlite        DTM catalogue: tile id, bbox, source, date
+//!   england.osm.pbf       OpenStreetMap of England, that tiles are cut from
 //!   os_buildings_SU.bin   Ordnance Survey buildings of a 100 km square, packed
 //!   t64_100/
-//!     roads.json          cached Overpass ways (unfiltered)
+//!     roads.json          OpenStreetMap ways (unfiltered)
 //!     dtm_<e>_<n>_<w>.tif raw EA LIDAR GeoTIFF of one box within the tile
 //! ```
 //!
@@ -27,7 +28,7 @@ use std::sync::Mutex;
 use async_trait::async_trait;
 use rusqlite::{Connection, params};
 
-use crate::overpass::Landmark;
+use crate::osm::Landmark;
 use crate::source::{DataError, ElevationRaster, RoadWay, Source};
 use crate::tiles::{Bbox, TileId};
 
@@ -124,6 +125,10 @@ impl AreaCache {
                 message: format!("corrupt roads cache for {tile}: {e}"),
             })
             .map(Some)
+    }
+
+    pub fn has_roads(&self, tile: TileId) -> bool {
+        self.tile_dir(tile).join("roads.json").exists()
     }
 
     /// Writes roads for a tile, replacing any previous cache.
@@ -576,7 +581,7 @@ mod tests {
             .unwrap();
         assert_eq!(ways.len(), 5);
         assert!(ways.iter().any(|w| w.id == 160456411));
-        // Overpass has no elevation.
+        // OpenStreetMap has no elevation.
         let err = src
             .elevation(&Bbox::new(320_000.0, 500_000.0, 325_000.0, 505_000.0))
             .await

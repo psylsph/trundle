@@ -57,10 +57,14 @@ window.__TAURI_INTERNALS__ = {
         plan_map: { start: [-1, 51], roads: { type: 'FeatureCollection', features: [[[-1.1, 51], [-0.9, 51.02]], [[-1, 50.93], [-1, 51.08]]].map((coordinates) => ({
           type: 'Feature', properties: { id: 1, name: 'A Rather Long Name for a Lane', class: 'tertiary', rough: false }, geometry: { type: 'LineString', coordinates } })) } },
         make_routes: [1, 2].map(() => ({ name: '42 km Rolling Loop North West', gpx: '', preview: route })),
+        home_now: { road: 'A Rather Long Name for a Lane', near: 'A Rather Long Name for a Village', position: [-1, 51], roads: { type: 'FeatureCollection', features: [[[-1.1, 51], [-0.9, 51.02]], [[-1, 50.93], [-1, 51.08]]].map((coordinates) => ({
+          type: 'Feature', properties: { id: 1, name: 'A Rather Long Name for a Lane', class: 'tertiary', rough: false }, geometry: { type: 'LineString', coordinates } })) } },
+        area_blocks: { total: 66, missing: 0, england: false },
         saved_areas: { home: [90.4, 30.6], areas: [
           { id: 'a', kind: 'home', away: [1, 0], bytes: 1.6e9, km2: 400, fetched_at: 1.79e9, on_map: true, routes: [], tiles: [[90, 30], [91, 30], [90, 31]] },
           { id: 'b', kind: 'away', away: [42, 45], bytes: 3e8, km2: 60, fetched_at: 1.79e9, on_map: false, routes: ['A Rather Long Name for a Route Through Several Villages'], tiles: [[97, 36]] },
-          { id: 'c', kind: 'roads_only', away: [9, 180], bytes: 3e6, km2: 0, fetched_at: null, on_map: false, routes: [], tiles: [[92, 30]] }] },
+          { id: 'c', kind: 'roads_only', away: [9, 180], bytes: 3e6, km2: 0, fetched_at: null, on_map: false, routes: [], tiles: [[92, 30]] }],
+        england: { bytes: 1.7e9, fetched_at: 1767139200, whole: true } },
         add_route: { name: 'Loop', title: 'Loop', preview: route, map: window.offMap ? { total: 9, missing: 8 } : null } }[cmd] ?? null,
 };
 """
@@ -286,7 +290,7 @@ class Layout(unittest.TestCase):
 
     def test_downloaded_maps(self):
         def check(page):
-            page.click('Downloaded Maps', '.areas li')
+            page.click('Saved Maps', '.areas li')
             self.check_controls(page)
             self.assertGreater(page.js(
                 "Math.min(...[...document.querySelectorAll('.areas rect')].map((r) =>"

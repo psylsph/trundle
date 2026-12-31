@@ -336,7 +336,7 @@ export interface OpenRoute {
   /** Null when none of it is on the map. */
   preview: RoutePreview | null
   /** What a map of its own would take, in blocks, when it needs one. */
-  map: { total: number; missing: number } | null
+  map: Blocks | null
   /** The file, while the route is not saved: it is once its map is fetched. */
   gpx?: string
 }
@@ -382,6 +382,8 @@ export interface SavedArea {
 
 export interface SavedAreas {
   areas: SavedArea[]
+  /** The map of England they are made from, or as much of it as has come. */
+  england: { bytes: number; fetched_at: number | null; whole: boolean } | null
   /** Home, in the same squares. */
   home: [number, number] | null
 }
@@ -398,10 +400,30 @@ export interface Place {
   lon: number
 }
 
+/** Map to fetch, in blocks of heights. */
+export interface Blocks {
+  total: number
+  missing: number
+  /** The map of England has to come as well. */
+  england: boolean
+}
+
 export interface Progress {
-  stage: 'roads' | 'elevation' | 'waiting'
+  /** `england` counts in MB. */
+  stage: 'england' | 'cutting' | 'roads' | 'elevation' | 'waiting'
   done: number
   total: number
+}
+
+/** Where home is. */
+export interface HomeNow {
+  road: string | null
+  /** The town or village nearest to it. */
+  near: string | null
+  /** [lon, lat]. */
+  position: [number, number]
+  /** Its map. */
+  roads: unknown
 }
 
 export interface Snap {

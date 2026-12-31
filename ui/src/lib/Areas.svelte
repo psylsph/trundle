@@ -1,6 +1,6 @@
 <script lang="ts">
   // The map data kept on this computer: where it is, how big, and rid of it.
-  import { deleteArea, openArea, savedAreas } from './bridge'
+  import { deleteArea, deleteEngland, openArea, savedAreas } from './bridge'
   import { areaName, dataSize, dayOf } from './format'
   import type { OpenArea, SavedArea, SavedAreas } from './types'
 
@@ -15,12 +15,12 @@
   let kept = $state.raw<SavedAreas | null>(null)
   let busy = $state<string | null>(null)
   let err = $state<string | null>(null)
-  /** The area asked to be deleted, until that is confirmed. */
+  /** The area (or `england`) asked to be deleted, until that is confirmed. */
   let doomed = $state<string | null>(null)
   /** The one pointed at, picked out on the drawing. */
   let shown = $state<string | null>(null)
 
-  const total = $derived(kept?.areas.reduce((sum, a) => sum + a.bytes, 0) ?? 0)
+  const total = $derived(kept?.areas.reduce((sum, a) => sum + a.bytes, kept.england?.bytes ?? 0) ?? 0)
   /** The drawing's edges in tiles, with a little room round them. */
   const frame = $derived.by(() => {
     const all = kept?.areas.flatMap((a) => a.tiles) ?? []
@@ -46,11 +46,11 @@
   }
   attempt('Looking…', refresh)
 
-  function remove(area: SavedArea) {
+  function remove(work: () => Promise<void>) {
     doomed = null
     attempt('Deleting…', async () => {
       try {
-        await deleteArea(area.id)
+        await work()
       } finally {
         await refresh()
       }
@@ -58,7 +58,7 @@
   }
 
   function standing(area: SavedArea): string {
-    if (area.kind === 'roads_only') return 'Spare: left from an unfinished download, or fetched ahead of you.'
+    if (area.kind === 'roads_only') return 'Spare: left from a map that was not finished.'
     if (area.on_map) return 'On your map. Rides here need no internet.'
     if (area.routes.length) return `The map of ${area.routes.join(', ')}. Riding it needs no internet.`
     return 'Not on your map. Move home here to ride it, with no internet needed.'
@@ -66,16 +66,16 @@
 </script>
 
 <section class="areas">
-  <h1>Downloaded Maps</h1>
+  <h1>Saved Maps</h1>
   {#if err}<p class="err" data-testid="areas-error">{err}</p>{/if}
+  {#if kept && total}<p class="muted">{dataSize(total)} kept on this computer.</p>{/if}
   {#if kept?.areas.length === 0}
-    <p class="muted">Nothing is downloaded yet. Set up home to fetch the roads and hills round it.</p>
+    <p class="muted">No maps yet. Set up home to make one of the roads and hills round it.</p>
   {:else if kept}
-    <p class="muted">{dataSize(total)} kept on this computer.</p>
     <svg
       viewBox="0 0 {frame.width} {frame.height}"
       role="img"
-      aria-label="Where the downloaded maps are, north at the top"
+      aria-label="Where the saved maps are, north at the top"
     >
       {#each kept.areas as area (area.id)}
         <g class={[area.kind, { on: area.on_map, shown: shown === area.id }]}>
@@ -111,10 +111,10 @@
             {#if doomed === area.id && area.kind === 'home'}
               This deletes your map too. You would set up home again before riding.
             {:else if doomed === area.id && area.on_map}
-              This takes it off your map. It is fetched again if you ride there.
+              This takes it off your map. Its height data is downloaded again if you ride there.
             {:else if doomed === area.id && area.routes.length}
-              This deletes the map of {area.routes.join(', ')}. The route itself stays, and can fetch
-              its map again.
+              This deletes the map of {area.routes.join(', ')}. The route itself stays, and have
+              its map made again.
             {:else}
               {standing(area)}
             {/if}
@@ -123,7 +123,7 @@
         <span class="buttons">
           {#if doomed === area.id}
             <button class="ghost" onclick={() => (doomed = null)}>Keep</button>
-            <button class="danger" onclick={() => remove(area)} disabled={busy !== null}>
+            <button class="danger" onclick={() => remove(() => deleteArea(area.id))} disabled={busy !== null}>
               Delete for Good
             </button>
           {:else}
@@ -143,6 +143,38 @@
         </span>
       </li>
     {/each}
+    {#if kept?.england}
+      <li data-testid="england">
+        <span>
+          <b>Map of England</b>
+          <br />{dataSize(kept.england.bytes)}{kept.england.fetched_at
+            ? `, ${dayOf(kept.england.fetched_at * 1000)}`
+            : ''}
+          <br /><span class="muted small">
+            {#if doomed === 'england'}
+              Your maps above stay. The next new map, or riding off the edge of one, downloads it again.
+            {:else if kept.england.whole}
+              Roads and buildings for new maps come from this. Only height data, and a few buildings, are
+              downloaded for each.
+            {:else}
+              Not all here yet. The next new map downloads the rest.
+            {/if}
+          </span>
+        </span>
+        <span class="buttons">
+          {#if doomed === 'england'}
+            <button class="ghost" onclick={() => (doomed = null)}>Keep</button>
+            <button class="danger" onclick={() => remove(deleteEngland)} disabled={busy !== null}>
+              Delete for Good
+            </button>
+          {:else}
+            <button class="ghost" onclick={() => (doomed = 'england')} disabled={busy !== null}>
+              Delete
+            </button>
+          {/if}
+        </span>
+      </li>
+    {/if}
   </ul>
   <div class="actions">
     {#if busy}<span class="muted">{busy}</span>{/if}

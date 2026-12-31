@@ -85,7 +85,7 @@ impl Bbox {
     /// The BNG axes are not WGS84-aligned (meridian convergence reaches a few
     /// degrees across the UK), so all four corners are converted and the
     /// min/max taken. The result is a slightly larger lat/lon box than a strict
-    /// re-projection would give; that is deliberate — an Overpass or WCS query
+    /// re-projection would give; that is deliberate — a map or WCS query
     /// wants a superset, and the graph build filters afterwards.
     pub fn to_wgs84_latlon(&self) -> Result<(f64, f64, f64, f64), CoordError> {
         let corners = [

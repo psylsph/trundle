@@ -115,6 +115,21 @@ fn touching(
     found
 }
 
+/// Delete the tiles without heights that are not `in_use`: left from downloads
+/// that were stopped, and soon cut again from the map of England.
+pub fn tidy(cache: &AreaCache, in_use: &BTreeSet<TileId>) -> Result<(), DataError> {
+    let high: BTreeSet<TileId> = cache.catalogue()?.iter().map(|b| b.tile).collect();
+    let spare: BTreeSet<TileId> = cache
+        .tile_sizes()?
+        .into_keys()
+        .filter(|t| !high.contains(t) && !in_use.contains(t))
+        .collect();
+    if spare.is_empty() {
+        return Ok(());
+    }
+    remove(cache, &spare)
+}
+
 /// Delete tiles, and the building files that no tile needs any more.
 pub fn remove(cache: &AreaCache, tiles: &BTreeSet<TileId>) -> Result<(), DataError> {
     for &tile in tiles {
@@ -162,6 +177,12 @@ mod tests {
         assert_eq!(areas[1].ground.blocks.len(), 2);
         assert!(areas[1].bytes >= 200 && areas[1].fetched_at.is_some());
         assert_eq!(areas[1].centre(), [480_000.0, 155_000.0]);
+
+        // Of the loose roads, those of a map in use stay; heights always do.
+        tidy(&cache, &[TileId::new(91, 30)].into()).unwrap();
+        let left = saved(&cache, Some(&home)).unwrap();
+        assert_eq!(left[1], areas[1]);
+        assert_eq!(left[2].tiles, [TileId::new(91, 30)].into());
 
         remove(&cache, &areas[1].tiles).unwrap();
         let left = saved(&cache, Some(&home)).unwrap();
