@@ -184,6 +184,25 @@ describe('others on the road', () => {
     met.slice(1).forEach((m, i) => expect(Math.abs(m.aside - met[i].aside)).toBeLessThan(0.15))
   })
 
+  it('wave as they go by, and are waved back to', () => {
+    for (const [luck, ours] of [[0.5, 1], [0.9, -1]]) {
+      const traffic = new Traffic(() => luck)
+      const seen: number[][] = []
+      for (let i = 0; i < 2400; i++) {
+        traffic.move(frameAt(i * 0.4), 0.05, true)
+        const [them] = traffic.cyclists()
+        if (them) seen.push([them.e - i * 0.4, them.wave!, traffic.wave])
+        else if (seen.length) break
+      }
+      // Not from far off, and not once they are well past.
+      for (const [d, theirs, mine] of seen) if (Math.abs(d) > 60 || d < -10) expect([theirs, mine]).toEqual([0, 0])
+      expect(seen.filter((s) => s[1] === 1).length).toBeGreaterThan(20)
+      expect(seen.filter((s) => s[2] === ours).length).toBeGreaterThan(20)
+      // They are first.
+      expect(seen.findIndex((s) => s[1])).toBeLessThan(seen.findIndex((s) => s[2]))
+    }
+  })
+
   it('ride horses away from houses, and are given more room', () => {
     // A horse, and going the same way.
     const met = ride([0.3, 0.9])

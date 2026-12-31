@@ -71,7 +71,7 @@ routes directly (partners only, and its terms allow only its own export).
 ## Recently done (29–30 December)
 
 - **Life on the road** in the detailed scenery: birds, parked cars, people and
-  their dogs on the pavements, other cyclists, and people on horseback
+  their dogs on the pavements, other cyclists, who wave, and people on horseback
   (PLAN.md §9); not yet seen on the Windows computer
 - **Climbs and sprints are marked**: start and finish lines with flags on the
   road, and coloured, named bands on the maps

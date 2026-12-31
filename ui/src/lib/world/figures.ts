@@ -46,7 +46,7 @@ function faced(at: Spot, size: Spot, brows = true) {
 }
 
 /** Metres walked in one whole stride of two steps. */
-const STRIDE = { person: 1.45, horse: 1.75, dog: 0.62 }
+const STRIDE = { person: 1.45, horse: 2, dog: 0.62 }
 export type Kind = 'man' | 'woman' | 'dog' | 'horse'
 const strideOf = (kind: Kind) => STRIDE[kind === 'man' || kind === 'woman' ? 'person' : kind]
 /** Radians of the stride for each metre. */
@@ -110,7 +110,7 @@ function horse() {
   const leg = (x: number, z: number, phase: number, hind: boolean) => {
     const top = hind ? 1.05 : 0.98
     const knee: [number, number] = [x + (hind ? -0.09 : 0.01), hind ? 0.56 : 0.5]
-    const limb: Limb = { swing: 0.27, at: [x, top], phase, bend: hind ? 0.5 : 0.75, knee }
+    const limb: Limb = { swing: 0.34, at: [x, top], phase, bend: hind ? 0.75 : 1.05, knee }
     const [kx, ky] = knee
     return [
       worn('coat', [
@@ -132,7 +132,8 @@ function horse() {
         skin([[on(-0.05, 2.165, 0.17), 0.056, 0.05], [on(-0.03, 2.05, 0.23), 0.05, 0.045], [on(0.04, 1.94, 0.23), 0.044, 0.04], [on(0.29, 1.92, 0.09), 0.032, 0.03]], '#d9f21a', 9, 3),
         ball(on(0.32, 1.92, 0.07), [0.045, 0.035, 0.03], '#1a1613'),
         // The reins.
-        rod(on(0.33, 1.92, 0.06), on(1.42, 1.7, 0.07), 0.008, '#1d1612', 4),
+        rod(on(0.33, 1.92, 0.06), on(0.86, 1.81, 0.135), 0.008, '#1d1612', 4),
+        rod(on(0.86, 1.81, 0.135), on(1.42, 1.7, 0.07), 0.008, '#1d1612', 4),
         // And the bridle, up from the bit and round the nose.
         rod(on(1.42, 1.7, 0.066), on(1.14, 2.08, 0.085), 0.011, '#1d1612', 4),
         rod(on(1.33, 1.8, 0.078), on(1.41, 1.87, 0.0), 0.011, '#1d1612', 4),
@@ -156,7 +157,8 @@ function horse() {
     ...leg(0.5, -0.14, 1.5 * Math.PI, false),
     worn('fixed', [
       skin([[[-0.33, 1.5, 0], 0.03, 0.2], [[-0.1, 1.49, 0], 0.035, 0.23], [[0.15, 1.51, 0], 0.035, 0.18]], '#2a1a10', 10, 2),
-      // In hi-vis, with a riding hat.
+      // Sitting in it; in hi-vis, with a riding hat.
+      ball([-0.1, 1.6, 0], [0.16, 0.12, 0.18], '#cfc4a8'),
       skin([[[-0.1, 1.6, 0], 0.13, 0.17], [[-0.09, 1.76, 0], 0.125, 0.165], [[-0.07, 1.94, 0], 0.115, 0.16], [[-0.05, 2.12, 0], 0.12, 0.185], [[-0.05, 2.23, 0], 0.085, 0.165], [[-0.045, 2.3, 0], 0.055, 0.07]], '#d9f21a', 14, 3),
       ball([-0.01, 2.53, 0], [0.13, 0.095, 0.105], '#14161a'),
     ]),
@@ -195,6 +197,22 @@ const walk = (drop: string) => `
   if (limb.x > 0.) transformed.xy = about(transformed.xy, limb.yz, limb.x * sin(stride));
   transformed.y -= ${drop} * sin(step) * sin(step);`
 
+/** A horse at a walk nods and its tail swings, and whoever is on it rocks. */
+const RIDDEN = `
+  if (limb.x > 0.) {
+    // Down again by as much as the swing lifts the hoof off the ground.
+    transformed.y -= limb.z * (1. - cos(limb.x * sin(stride)));
+  } else {
+    float beat = 2. * step;
+    float neck = smoothstep(.4, .95, position.x);
+    float rider = smoothstep(1.5, 1.75, position.y) * (1. - smoothstep(.36, .48, position.x));
+    float tail = (1. - smoothstep(-.95, -.84, position.x)) * max(0., 1.36 - position.y);
+    transformed.xy = about(transformed.xy, vec2(.5, 1.35), neck * .085 * sin(beat));
+    transformed.xy = about(transformed.xy, vec2(-.1, 1.55), rider * .06 * sin(beat + 2.));
+    transformed.z += rider * .035 * sin(step) + tail * .22 * sin(step + 1.);
+    transformed.y += .022 * cos(beat);
+  }`
+
 export function createFigures(scene: THREE.Scene, kinds: [Kind, number][]) {
   const stuff: { dispose(): void }[] = []
   const meshes = kinds.map(([kind, most]) => {
@@ -207,14 +225,14 @@ export function createFigures(scene: THREE.Scene, kinds: [Kind, number][]) {
       m.onBeforeCompile = (s) => {
         s.vertexShader = s.vertexShader
           .replace('#include <common>', `#include <common>\n${VARS}`)
-          .replace('#include <begin_vertex>', `#include <begin_vertex>\n${walk(drop)}`)
+          .replace('#include <begin_vertex>', `#include <begin_vertex>\n${walk(drop)}${kind === 'horse' ? RIDDEN : ''}`)
           .replace(
             '#include <color_vertex>',
             `#include <color_vertex>
             vColor.rgb = pick < .5 ? color : pick < 1.5 ? coat : pick < 2.5 ? trousers : pick < 3.5 ? flesh : hair;`,
           )
       }
-      m.customProgramCacheKey = () => `figure${drop}`
+      m.customProgramCacheKey = () => `figure${drop}${kind === 'horse'}`
       stuff.push(m)
     }
     const mesh = new THREE.InstancedMesh(shape, material, most)

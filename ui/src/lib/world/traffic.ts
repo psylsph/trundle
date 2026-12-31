@@ -27,6 +27,13 @@ const WIDE = 0.25
 /** Moving over starts this far from them, and is done by here. */
 const BESIDE_M = [15, 5]
 
+/** How far ahead another cyclist is, metres, when they wave and when the rider
+ * waves back: from the first to the second. Met, and then caught up with. */
+const HELLO = {
+  against: { theirs: [55, 0], ours: [42, 4] },
+  with: { theirs: [8, -4], ours: [6, -1] },
+}
+
 const SHIRTS = ['#c8202c', '#f0f2f2', '#1c2f6b', '#e9c412', '#5a2d82', '#20252a', '#ef7d1a', '#2f8f4e']
 const HORSES: [Point, Point][] = [
   [[0.17, 0.065, 0.026], [0.012, 0.01, 0.009]],
@@ -121,7 +128,7 @@ export class Traffic {
     const horse = !homes && luck() < 0.4
     const against = luck() < 0.6
     // Someone going the same way is only met if they are slower.
-    const speed = horse ? 1.7 : against ? 5 + 3 * luck() : Math.min(5.5, snap.speed * 0.7)
+    const speed = horse ? 1.9 : against ? 5 + 3 * luck() : Math.min(5.5, snap.speed * 0.7)
     const pick = <T>(all: T[]): T => all[Math.min(all.length - 1, Math.floor(luck() * all.length))]
     const [coat, mane] = pick(HORSES)
     this.count++
@@ -173,10 +180,25 @@ export class Traffic {
     return who.against ? { ...at, heading: at.heading + Math.PI, pitch: -at.pitch } : at
   }
 
+  /** Which hand is up, theirs or the rider's: 1 the right, -1 the left. */
+  private hand(whose: 'theirs' | 'ours'): number {
+    const { who, ahead } = this
+    if (!who || who.horse) return 0
+    const [from, to] = HELLO[who.against ? 'against' : 'with'][whose]
+    if (ahead > from || ahead < to) return 0
+    // Whichever is nearer the other: those caught up with are on the left.
+    return whose === 'ours' && !who.against ? -1 : 1
+  }
+
+  /** The rider's own wave to whoever goes by. */
+  get wave(): number {
+    return this.hand('ours')
+  }
+
   /** The cyclist, if that is who is about. */
   cyclists(): Seen[] {
     const at = this.who?.horse ? null : this.wheels()
-    return at ? [{ name: this.who!.name, colour: this.who!.colour, ghost: false, ...at }] : []
+    return at ? [{ name: this.who!.name, colour: this.who!.colour, ghost: false, wave: this.hand('theirs'), ...at }] : []
   }
 
   horses(spot: (e: number, n: number) => [number, number]): Figure[] {

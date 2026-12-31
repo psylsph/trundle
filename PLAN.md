@@ -557,7 +557,8 @@ Visual stages:
     Birds (`world/birds.ts`) belong to a place and a season: swallows in summer,
     crowds of rooks in winter. One stranger at a time is on the road
     (`world/traffic.ts`), a cyclist or, away from houses, a horse and rider, met
-    or caught up with; the view and the friends move over to pass. Fewer people
+    or caught up with; the view and the friends move over to pass. Cyclists wave
+    and the rider waves back, with a hand of their own in first person. Fewer people
     and no birds after dark. Moving cars stay out.
   - Whatever moves is kept out of the far shadows, which are drawn once and kept
     (`shade.ts`: `fleeting`), or its shadow would be left behind.

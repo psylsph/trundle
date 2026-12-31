@@ -8,7 +8,7 @@
   import MiniMap from '../MiniMap.svelte'
   import { display } from '../display.svelte'
   import type { Frame, StretchMark } from '../types'
-  import { chaseOf, eyeOf, fromChase, fromView, keepLeft, nextLevel, toView } from './eye'
+  import { chaseOf, eyeOf, fromChase, fromView, keepLeft, nextLevel, ownEyes, toView } from './eye'
   import { hourAt, type Hour } from './hour'
   import { Line } from './line'
   import { dayOf, SEASONS } from './season'
@@ -132,8 +132,10 @@
         const eyes = fromView(shown, at)
         const others = [...line.company(frame, traffic.aside), ...traffic.cyclists()]
         const horses = () => traffic.horses(made.spotOf)
-        if (chase) made.draw(fromChase(behind, at), dt, left, [...others, line.rider(frame, at)], eyes, horses)
-        else made.draw(eyes, dt, left, others, eyes, horses)
+        const wave = traffic.wave
+        const me = line.rider(frame, at)
+        if (chase) made.draw(fromChase(behind, at), dt, left, [...others, { ...me, wave }], eyes, horses)
+        else made.draw(eyes, dt, left, [...others, { ...me, ...ownEyes(eyes), wave }], eyes, horses)
       } catch (e) {
         cancelAnimationFrame(running)
         onProblem(String(e))

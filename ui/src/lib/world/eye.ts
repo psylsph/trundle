@@ -95,6 +95,9 @@ export function fromView(v: View, left: number): Eye {
   }
 }
 
+/** The rider seen through their own eyes: where the bike under them is. */
+export const ownEyes = (eye: Eye) => ({ ...eye, up: eye.up - EYE_M, own: true })
+
 /** Less detail when frames come too slowly to look smooth. */
 export function nextLevel(level: Level, fps: number): Level {
   if (fps >= 33) return level

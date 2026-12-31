@@ -17,6 +17,10 @@ export interface Seen {
   pitch: number
   /** Turns of the pedals a minute, if known; otherwise they turn while moving. */
   cadence?: number
+  /** Waving: 1 with the right hand, -1 with the left. */
+  wave?: number
+  /** Seen through their own eyes, which are here: only a waving arm shows. */
+  own?: boolean
 }
 
 /** Seconds to close two thirds of a gap, as for the rider's own eyes. */
@@ -33,6 +37,7 @@ export type Spot = [number, number, number]
 // Forward, up and to the right of the point midway between the wheels.
 const HIP: Spot = [-0.13, 1.0, 0.1]
 const ELBOW: Spot = [0.385, 1.13, 0.225]
+const SHOULDER: Spot = [0.22, 1.335, 0.14]
 /** The wrist: the hand reaches on from it, over the brake hood. */
 const WRIST: Spot = [0.555, 1.052, 0.21]
 /** Where the stem holds the bars, and how far out the hoods are. */
@@ -220,37 +225,74 @@ function handOf(on: Side) {
   ]
 }
 
-/** Everything that keeps still on the bike. */
+const sideOf = (k: number): Side => (p) => (k ? other(p) : p)
+
+/** An arm down to the bars: the right, then the left. */
+function armOf(k: number, colour: string) {
+  const on = sideOf(k)
+  return mergeGeometries([
+    // The sleeve starts inside the shirt, so the shoulder is round.
+    skin(
+      [
+        [on([0.17, 1.34, 0.1]), 0.05, 0.05],
+        [on([0.24, 1.335, 0.15]), 0.07, 0.064],
+        [on([0.3, 1.265, 0.192]), 0.06, 0.054],
+        [on([0.345, 1.195, 0.216]), 0.052, 0.049],
+      ],
+      colour,
+      10,
+    ),
+    skin(
+      [
+        [on([0.32, 1.24, 0.206]), 0.04, 0.04],
+        [on(ELBOW), 0.037, 0.036],
+        [on([0.46, 1.07, 0.225]), 0.036, 0.034],
+        [on(WRIST), 0.024, 0.026],
+      ],
+      SKIN,
+      8,
+    ),
+    ...handOf(on),
+  ])
+}
+
+/** The two halves of an arm that waves, each up from its joint, and the open
+ * hand on the second with its palm forwards. */
+const UPPER = Math.hypot(...ELBOW.map((v, k) => v - SHOULDER[k]))
+const FORE = 0.235
+function wavingArm(colour: string) {
+  const upper = [
+    skin([[[0, -0.03, 0], 0.056, 0.056], [[0, 0.05, 0], 0.062, 0.06], [[0, UPPER * 0.72, 0], 0.052, 0.05]], colour, 10),
+    skin([[[0, UPPER * 0.6, 0], 0.041, 0.041], [[0, UPPER, 0], 0.038, 0.037], [[0, UPPER + 0.02, 0], 0.03, 0.03]], SKIN, 8),
+  ]
+  const y = FORE
+  const fingers = [-0.03, -0.01, 0.01, 0.03].flatMap((z, i) => {
+    const long = [0.062, 0.075, 0.072, 0.052][i]
+    const at = (d: number): Spot => [0.004 + d * 0.12, y + 0.09 + d, z * (1 + d * 5)]
+    return [rod(at(0), at(long * 0.5), 0.0105, GLOVE), rod(at(long * 0.5), at(long), 0.009, SKIN)]
+  })
+  const lower = [
+    skin([[[0, -0.02, 0], 0.03, 0.03], [[0, 0.02, 0], 0.038, 0.037], [[0, 0.09, 0], 0.037, 0.035], [[0, y, 0], 0.024, 0.027]], SKIN, 10),
+    skin([[[0, y - 0.025, 0], 0.031, 0.034], [[0, y + 0.02, 0], 0.024, 0.031], [[0, y + 0.06, 0], 0.017, 0.041], [[0, y + 0.1, 0], 0.012, 0.038]], GLOVE, 10, 2),
+    ...fingers,
+    // The thumb, on the side of the head.
+    rod([0.006, y + 0.03, -0.028], [0.012, y + 0.062, -0.056], 0.012, GLOVE),
+    rod([0.012, y + 0.062, -0.056], [0.016, y + 0.088, -0.066], 0.0095, SKIN),
+  ]
+  return [mergeGeometries(upper), mergeGeometries(lower)]
+}
+
+/** Which way each half points, on the bars and held up. */
+const way = (a: Spot, b: Spot) => new THREE.Vector3(...b).sub(new THREE.Vector3(...a)).normalize()
+const DOWN = [way(SHOULDER, ELBOW), way(ELBOW, WRIST)]
+const RAISED = [new THREE.Vector3(0.55, -0.12, 0.62).normalize(), new THREE.Vector3(0.2, 0.96, 0.16).normalize()]
+/** Seconds to raise a hand most of the way, and its beat, radians a second. */
+const RAISE_S = 0.18
+const BEAT = 11
+
+/** Everything else that keeps still on the bike. */
 function bodyOf(colour: string) {
   const [hub, head, saddle]: Spot[] = [middle(HUB), [0.44, 0.88, 0], [-0.17, 0.93, 0]]
-  const arm = (k: number) => {
-    const on = (p: Spot) => (k ? other(p) : p)
-    return [
-      // The sleeve starts inside the shirt, so the shoulder is round.
-      skin(
-        [
-          [on([0.17, 1.34, 0.1]), 0.05, 0.05],
-          [on([0.24, 1.335, 0.15]), 0.07, 0.064],
-          [on([0.3, 1.265, 0.192]), 0.06, 0.054],
-          [on([0.345, 1.195, 0.216]), 0.052, 0.049],
-        ],
-        colour,
-        10,
-      ),
-      skin(
-        [
-          [on([0.32, 1.24, 0.206]), 0.04, 0.04],
-          [on(ELBOW), 0.037, 0.036],
-          [on([0.46, 1.07, 0.225]), 0.036, 0.034],
-          [on(WRIST), 0.024, 0.026],
-        ],
-        SKIN,
-        8,
-      ),
-      ...handOf(on),
-      ...barOf(on),
-    ]
-  }
   // Lower than the middle of the head, to look out from under the helmet.
   const { flesh, mouth, glasses } = faceOf([0.385, 1.545, 0], [0.1, 0.12, 0.08])
   const face = [
@@ -293,8 +335,8 @@ function bodyOf(colour: string) {
       colour,
       18,
     ),
-    ...arm(0),
-    ...arm(1),
+    ...barOf(sideOf(0)),
+    ...barOf(sideOf(1)),
     skin(
       [
         [[0.26, 1.4, 0], 0.045, 0.05],
@@ -325,7 +367,14 @@ function wheelOf() {
 
 interface Rider {
   group: THREE.Group
-  body: THREE.BufferGeometry
+  /** Shapes of this rider's own, in their colours. */
+  own: THREE.BufferGeometry[]
+  /** The right arm, then the left; and one to wave in place of either. */
+  arms: THREE.Mesh[]
+  waving: THREE.Group
+  /** How far up it is, and for how long. */
+  wave: number
+  time: number
   wheels: THREE.Mesh[]
   /** Thigh, shin and shoe of the right leg, then the left. */
   legs: THREE.Mesh[][]
@@ -373,8 +422,12 @@ export function createRiders(scene: THREE.Scene) {
       group.add(m)
       return m
     }
-    const body = bodyOf(who.colour)
-    mesh(body)
+    const own = [bodyOf(who.colour), armOf(0, who.colour), armOf(1, who.colour), ...wavingArm(who.colour)]
+    mesh(own[0])
+    const arms = [mesh(own[1]), mesh(own[2])]
+    const waving = new THREE.Group()
+    waving.add(mesh(own[3]), mesh(own[4]))
+    group.add(waving)
     const wheels = [mesh(wheel, REAR), mesh(wheel, FRONT)]
     const legs = [0, 1].map(() => [mesh(thigh), mesh(shin), mesh(shoe)])
     const light = new THREE.Mesh(lamp, red)
@@ -383,13 +436,39 @@ export function createRiders(scene: THREE.Scene) {
     scene.add(group)
     // No two in step.
     const pedal = who.name.length * 1.7 + who.name.charCodeAt(0)
-    return { group, body, wheels, legs, light, at: { ...who }, spin: 0, pedal, lean: 0 }
+    return { group, own, arms, waving, wave: 0, time: 0, wheels, legs, light, at: { ...who }, spin: 0, pedal, lean: 0 }
   }
 
   function remove(name: string, r: Rider) {
     scene.remove(r.group)
-    r.body.dispose()
+    for (const g of r.own) g.dispose()
     riders.delete(name)
+  }
+
+  /** Raise a hand from the bars, or put it back. */
+  function hail(r: Rider, dt: number) {
+    const wanted = r.at.wave ?? 0
+    // One hand comes down before the other goes up.
+    const to = wanted * r.wave < 0 ? 0 : wanted
+    r.wave = lerp(r.wave, to, 1 - Math.exp(-dt / RAISE_S))
+    if (!to && Math.abs(r.wave) < 0.02) r.wave = 0
+    r.time = r.wave ? r.time + dt : 0
+    const up = Math.abs(r.wave)
+    r.waving.visible = up > 0
+    r.arms.forEach((arm, k) => (arm.visible = !up || r.wave > 0 !== (k === 0)))
+    if (r.at.own) for (const part of r.group.children) part.visible = part === r.waving && up > 0
+    if (!up) return
+    // The left is the right in a mirror.
+    r.waving.scale.z = Math.sign(r.wave)
+    const [upper, lower] = r.waving.children
+    // Nobody's arm has a shadow without the rest of them.
+    for (const part of [upper, lower]) part.castShadow = !r.at.own && !r.at.ghost
+    const [one, two] = DOWN.map((from, k) => from.clone().lerp(RAISED[k], up).normalize())
+    two.z += 0.3 * up * Math.sin(r.time * BEAT)
+    upper.position.set(...SHOULDER)
+    upper.quaternion.setFromUnitVectors(UP, one)
+    lower.position.copy(upper.position).addScaledVector(one, UPPER)
+    lower.quaternion.setFromUnitVectors(UP, two.normalize())
   }
 
   function pose(r: Rider) {
@@ -422,7 +501,7 @@ export function createRiders(scene: THREE.Scene) {
         let r = riders.get(who.name)
         if (!r) riders.set(who.name, (r = add(who)))
         const from = r.at
-        if (Math.hypot(who.e - from.e, who.n - from.n) > JUMP) r.at = { ...who }
+        if (who.own || Math.hypot(who.e - from.e, who.n - from.n) > JUMP) r.at = { ...who }
         else {
           // All at one rate, height too, or their wheels would leave a slope.
           const t = 1 - Math.exp(-dt / LAG)
@@ -450,8 +529,10 @@ export function createRiders(scene: THREE.Scene) {
         const [x, z] = spot(r.at.e, r.at.n)
         r.group.position.set(x, r.at.up, z)
         r.group.rotation.set(-r.lean + 0.012 * Math.sin(r.pedal), r.at.heading, r.at.pitch)
+        for (const part of r.group.children) part.visible = true
         r.light.visible = dark && !who.ghost
         pose(r)
+        hail(r, dt)
       }
     },
     dispose() {
