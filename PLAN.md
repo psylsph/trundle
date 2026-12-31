@@ -524,7 +524,7 @@ power; the simulated bike learns ERG too, and scripted rides can run a workout.
 
 **Order**
 1. *Built:* ERG itself, with Hold Power only: a button on the ride screen (`E`), 5 W at a
-   time (`Page Up`, `Page Down`), the last power remembered. **The rider tries it on the KICKR before the rest
+   time (`Page Up`, `Page Down`), the last power remembered. It says Beta until then. **The rider tries it on the KICKR before the rest
    is built**: the easing and bogged-down figures above are guesses until then.
 2. Steps, the workouts that come with it, and the ride screen.
 3. Log, summary, FIT laps, carrying on after a crash.

@@ -2,13 +2,14 @@
 
 What each version of Trundle brought, newest first.
 
-## Not Yet Released
+## 2.4.0 (31 December 2026)
 
 ### New
 
-- **Hold Power** (ERG): the trainer holds a steady power, whatever your gear or cadence,
+- **Hold Power** (ERG), a beta: the trainer holds a steady power, whatever your gear or cadence,
   instead of the hills. Press Hold Power or `E` during a ride, and Page Up or Page Down
-  to change it.
+  to change it. It has been tried only with the simulated bike so far, so expect the
+  feel to be tuned.
 
 ## 2.3.0 (31 December 2026)
 

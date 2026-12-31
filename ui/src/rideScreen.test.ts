@@ -219,6 +219,7 @@ describe('ride screen', () => {
   it('holds a power in place of the hills, by button or key', async () => {
     localStorage.setItem('ftp', '200')
     const { getByTestId, queryByTestId, rerender } = ride()
+    expect(getByTestId('hold').textContent).toContain('Beta')
     await fireEvent.click(getByTestId('hold'))
     expect(seen.sent.pop()).toEqual({ kind: 'holdPower', watts: 120 })
 
@@ -226,7 +227,7 @@ describe('ride screen', () => {
     now.hold = { target_w: 120, phase: 'holding', ridden_s: 65 }
     await rerender({ frame: now })
     expect(queryByTestId('hold')).toBeNull()
-    expect(getByTestId('hold-card').textContent).toMatch(/120.*Holding.*1:05/s)
+    expect(getByTestId('hold-card').textContent).toMatch(/120.*Holding.*Beta.*1:05/s)
     // Two quick presses are two steps, though the ride has answered neither.
     await fireEvent.click(getByTestId('hold-harder'))
     await fireEvent.keyDown(window, { code: 'PageUp' })

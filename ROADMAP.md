@@ -4,7 +4,7 @@ What to do next, in priority order, plus live status. The stable spec — what
 the app is, the decisions behind it, and how it is built — is in
 [PLAN.md](PLAN.md).
 
-Status as of 31 December 2026, version 2.3.0. What each version
+Status as of 31 December 2026, version 2.4.0. What each version
 brought is in [CHANGELOG.md](CHANGELOG.md).
 
 ## Where we are
@@ -41,7 +41,7 @@ judged by feel and time, not against signed gradients.
 Each feature agreed with the rider before it is built.
 
 **Next: workouts in ERG** — one feature, as the rider prefers (2026-12-31). The plan is in
-PLAN.md §8, agreed. Step 1, ERG with Hold Power, is built; **it waits to be tried on the
+PLAN.md §8, agreed. Step 1, ERG with Hold Power, is out in 2.4.0, marked Beta; **it waits to be tried on the
 KICKR** before the rest is built.
 
 1. **Waypoints on GPX routes** — generated routes have them (Places to Pass);
@@ -205,7 +205,7 @@ routes directly (partners only, and its terms allow only its own export).
 | 9 | Real trainer: `FtmsTrainer` + `BtleLink`, reconnect/fade/auto-pause, feel slider | ✅ (Stage 3 gate met: 56-minute ride) |
 | 10 | v1: recorder + crash recovery, past rides + FIT, heart rate, summary, GPX, take me home, generated routes, friends/ghost | ✅ |
 | 11 | Stage B pitched map live; Stage C built and checked on Windows | ✅ |
-| 12 | Packaging: rename, data-dir migration, release installers | ✅ (v2.3.0) |
+| 12 | Packaging: rename, data-dir migration, release installers | ✅ (v2.4.0) |
 
 ## Validation record (Stage 0 spikes and real rides)
 

@@ -576,7 +576,7 @@
       <button
         onclick={() => holdPower(true)}
         data-testid="hold"
-        title="Hold a Steady Power Instead of the Hills (E)">⚡ Hold Power</button
+        title="Hold a Steady Power Instead of the Hills (E)">⚡ Hold Power <small class="beta">Beta</small></button
       >
     {/if}
     {#if !home?.done}
@@ -775,6 +775,12 @@
     background: #fff;
     border-color: var(--ink);
   }
+  .beta {
+    padding: 0.05rem 0.35rem;
+    border-radius: 4px;
+    background: var(--sign-yellow);
+    font-size: 0.8rem;
+  }
   .skip {
     display: flex;
     flex-direction: column;
@@ -838,6 +844,15 @@
   @media (max-width: 950px) {
     .big {
       width: 5.6rem;
+    }
+  }
+  @media (max-height: 700px) {
+    .ways {
+      gap: 0.25rem;
+    }
+    .ride .ways button {
+      padding: 0.2rem 0.7rem;
+      font-size: 0.95rem;
     }
   }
 </style>

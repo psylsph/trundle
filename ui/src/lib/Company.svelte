@@ -63,4 +63,14 @@
     font-weight: 600;
     padding-top: 0.15rem;
   }
+  /* A short window: room for the buttons underneath. */
+  @media (max-height: 700px) {
+    ul {
+      gap: 0.2rem;
+      font-size: 0.8rem;
+    }
+    li {
+      padding-block: 0.1rem;
+    }
+  }
 </style>

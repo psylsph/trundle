@@ -44,6 +44,7 @@ Three.js, MapLibre and OpenStreetMap.
 - **Roads ridden:** a map of everywhere you have been, and how much is left.
 - **Gradient Feel:** how much of the true hill the trainer gives you. 100 % is
   the real gradient; the default is a gentler 50 %.
+- **Hold Power** (beta): the trainer holds a steady power (ERG) instead of the hills.
 - **Heart rate:** a Bluetooth strap shows your heart rate and zones.
 - **Ride recording:** saved every second, survives a crash, and exports as FIT
   (Strava accepts it), without the first and last 200 m if you wish.

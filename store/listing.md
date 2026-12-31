@@ -1,4 +1,4 @@
-# Microsoft Store Listing (Version 2.3.0)
+# Microsoft Store Listing (Version 2.4.0)
 
 Each part matches a box on the Store listing page in Partner Center.
 
@@ -55,6 +55,7 @@ One per box.
 - Optional detailed scenery with trees, hedges, houses and a choice of daylight
 - See the next kilometre of climbs, coloured by steepness
 - Gradient Feel: choose how much of each hill you get
+- Hold Power (beta): a steady power in place of the hills (ERG)
 - Ride with simulated friends, or race the ghost of a past ride
 - Bluetooth heart rate, with zones
 - Ride summaries with power, speed, cadence, climbing, heart rate and training load
