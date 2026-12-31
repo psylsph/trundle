@@ -22,6 +22,12 @@ export function fleeting(mesh: THREE.Mesh) {
   }
 }
 
+/** The sky already lights everything (`all` in `sky.ts`), so what shiny things
+ * reflect must not light them too: twice over, their colours are blown out. */
+const LIGHTS_TOO = 'irradiance += getIBLIrradiance( geometryNormal );'
+export const MIRROR_ONLY = THREE.ShaderChunk.lights_fragment_maps.replace(LIGHTS_TOO, '')
+if (MIRROR_ONLY === THREE.ShaderChunk.lights_fragment_maps) throw new Error('Three.js has changed how it lights things')
+
 const chunk = THREE.ShaderChunk as unknown as Record<string, string>
 const START = '#if ( NUM_DIR_LIGHTS > 0 ) && defined( RE_Direct )'
 const MIDDLE = '#if defined( RE_IndirectDiffuse )'

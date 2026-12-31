@@ -4,6 +4,7 @@ import { wind } from './draw'
 import { lightOn, type Hour } from './hour'
 import { teachShadows } from './shade'
 import { hash } from './util'
+import type { Air } from './weather'
 
 export const SUN_DIR = new THREE.Vector3(0, 1, 0)
 
@@ -25,6 +26,7 @@ const DOME = {
   rim: LIT.fogCol,
   sunCol: { value: new THREE.Color() },
   night: { value: 0 },
+  cover: { value: 0 },
   uTime: wind,
 }
 
@@ -38,7 +40,7 @@ function dome(): THREE.Mesh {
       uniforms: DOME,
       vertexShader: 'varying vec3 vDir; void main(){ vDir = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }',
       fragmentShader: `
-        varying vec3 vDir; uniform vec3 sunDir, zenith, rim, sunCol; uniform float uTime, night;
+        varying vec3 vDir; uniform vec3 sunDir, zenith, rim, sunCol; uniform float uTime, night, cover;
         float h(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
         float n(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.-2.*f); return mix(mix(h(i), h(i+vec2(1,0)), f.x), mix(h(i+vec2(0,1)), h(i+vec2(1,1)), f.x), f.y); }
         float fbm(vec2 p){ float a = .5, s = 0.; for (int i = 0; i < 4; i++){ s += a * n(p); p = p * 2.03 + 17.; a *= .5; } return s; }
@@ -49,13 +51,19 @@ function dome(): THREE.Mesh {
           float s = max(dot(d, sunDir), 0.);
           // At dusk only a glow is left where the sun went down.
           c += sunCol * (pow(s, 8.) * .16 + pow(s, 90.) * .5 * (1. - night) + smoothstep(.99965, .9998, s) * 14. * (1. - night));
-          if (d.y > .015) {
+          if (cover > 0.) {
+            // One low cloud, darker overhead, with its underside blown along.
+            vec2 p = d.xz / (d.y + .16) * .8 + uTime * .006;
+            float under = d.y > .01 ? (fbm(p + fbm(p * .6) * 1.4) - .47) * smoothstep(.01, .3, d.y) : 0.;
+            c = mix(c, mix(rim, zenith, smoothstep(0., .7, up)) * (1. + under * 1.1), cover);
+          }
+          if (cover < 1. && d.y > .015) {
             vec2 p = d.xz / (d.y + .09) * 1.15 + uTime * .0025;
             float body = fbm(p), cover = smoothstep(.47, .74, body);
             // Thicker towards the sun means darker: a cheap way to give clouds a lit side.
             float lit = clamp(.62 + (body - fbm(p + normalize(sunDir.xz + 1e-4) * .17)) * 3.2, 0., 1.);
             vec3 cloud = mix(mix(zenith, rim, .55) * .8, vec3(1.02) * mix(sunCol, vec3(1.), .55) * 1.15 * mix(1., .13, night), lit);
-            c = mix(c, cloud, cover * smoothstep(.015, .16, d.y) * .92);
+            c = mix(c, cloud, cover * smoothstep(.015, .16, d.y) * .92 * (1. - cover));
           }
           gl_FragColor = vec4(c, 1.);
           #include <tonemapping_fragment>
@@ -149,8 +157,8 @@ export function createSky(scene: THREE.Scene, renderer: THREE.WebGLRenderer) {
 
   return {
     /** Light everything for an hour, and give back what there is to reflect. */
-    setHour(hour: Hour, winter: number) {
-      const l = lightOn(hour, winter)
+    setHour(hour: Hour, winter: number, air: Air) {
+      const l = lightOn(hour, winter, air)
       const [a, e] = [l.azimuth, l.elevation].map(THREE.MathUtils.degToRad)
       SUN_DIR.set(Math.sin(a) * Math.cos(e), Math.sin(e), -Math.cos(a) * Math.cos(e))
       right.crossVectors(UP, SUN_DIR).normalize()
@@ -168,6 +176,7 @@ export function createSky(scene: THREE.Scene, renderer: THREE.WebGLRenderer) {
       LIT.fogCol.value.copy(fog.color)
       DOME.zenith.value.setRGB(...l.zenith)
       DOME.sunCol.value.copy(sun.color)
+      DOME.cover.value = l.cover
       DOME.night.value = hour === 'dusk' ? 1 : 0
       renderer.toneMappingExposure = l.exposure
       LIT.drift.value.z = l.clouds

@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { createAnimals } from './animals'
 import { canopy, cropOn, dayOf, FLOCK, flock, grazing, lambs, lookOf, SEASONS, shadeOf, sward } from './season'
-import { LIGHTS, lightOn } from './hour'
+import { LIGHTS, lightOn, type Hour } from './hour'
+import { AIR } from './weather'
 import { inside } from './util'
 
 const year = Array.from({ length: 366 }, (_, day) => day)
@@ -52,10 +53,21 @@ describe('the time of year', () => {
   })
 
   it('the sun is lower and weaker in winter', () => {
-    const at = (day: number) => lightOn('day', lookOf(day).winter)
+    const at = (day: number) => lightOn('day', lookOf(day).winter, AIR.clear)
     expect(at(SEASONS.summer)).toEqual(LIGHTS.day)
     expect(at(SEASONS.winter).elevation).toBeLessThan(20)
     expect(at(SEASONS.winter).power).toBeLessThan(LIGHTS.day.power * 0.75)
+  })
+
+  it('rain takes the sun and the distance away, at any hour', () => {
+    for (const hour of Object.keys(LIGHTS) as Hour[]) {
+      const [dry, wet] = [lightOn(hour, 0, AIR.clear), lightOn(hour, 0, AIR.rain)]
+      expect(wet.power).toBeLessThan(dry.power * 0.2)
+      expect(wet.haze).toBeGreaterThan(dry.haze * 2)
+      expect(Math.max(...wet.rim)).toBeLessThan(Math.max(...dry.rim))
+      // Grey, whatever the sky was before.
+      expect(Math.max(...wet.zenith) / Math.min(...wet.zenith)).toBeLessThan(1.2)
+    }
   })
 
   it('fields are ploughed, green, gold, then stubble', () => {

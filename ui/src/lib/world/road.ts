@@ -3,9 +3,25 @@
 import * as THREE from 'three'
 import colourUrl from './asphalt.jpg'
 import reliefUrl from './asphalt-normal.jpg'
+import { wind } from './draw'
+import { MIRROR_ONLY } from './shade'
+import { WET } from './weather'
 
 /** How bright the picture is on average, so that it changes grain and not tone. */
 const MEAN = 0.128
+
+/** Water lying on it, and the rings of drops falling in, near enough to see. */
+const WATER = `
+  uniform float wet, uTime; varying vec2 vLies;
+  float speck(vec2 p){ p = fract(p * vec2(.1031, .1130)); p += dot(p, p.yx + 33.33); return fract((p.x + p.y) * p.x); }
+  float lump(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f); return mix(mix(speck(i), speck(i + vec2(1., 0.)), f.x), mix(speck(i + vec2(0., 1.)), speck(i + 1.), f.x), f.y); }
+  vec2 rings(vec2 p){
+    vec2 cell = floor(p);
+    float t = uTime * 1.7 + speck(cell) * 9., turn = floor(t), age = fract(t);
+    vec2 off = p - cell - .5 - (vec2(speck(cell + turn * 7.), speck(cell.yx + turn * 3.)) - .5) * .5;
+    float d = length(off), ring = (d - age * .26) * 42.;
+    return off / max(d, .001) * sin(ring) * exp(-ring * ring * .12) * (1. - age);
+  }`
 
 export function tarmac(map: THREE.Texture): THREE.MeshStandardMaterial {
   const load = (url: string) => {
@@ -23,6 +39,8 @@ export function tarmac(map: THREE.Texture): THREE.MeshStandardMaterial {
     normalMap: load(reliefUrl),
     normalScale: new THREE.Vector2(1.1, 1.1),
     roughness: 0.82,
+    // For when it is wet: hedges and houses would hide some of the sky.
+    envMapIntensity: 0.72,
     side: THREE.DoubleSide,
     alphaTest: 0.5,
     polygonOffset: true,
@@ -31,13 +49,38 @@ export function tarmac(map: THREE.Texture): THREE.MeshStandardMaterial {
   })
   m.onBeforeCompile = (s) => {
     s.uniforms.grain = { value: grain }
+    s.uniforms.wet = WET
+    s.uniforms.uTime = wind
+    s.vertexShader = s.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec2 vLies;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvLies = (modelMatrix * vec4(position, 1.)).xz;')
     s.fragmentShader = s.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform sampler2D grain;')
+      .replace('#include <common>', `#include <common>\nuniform sampler2D grain;\n${WATER}`)
       .replace(
         '#include <map_fragment>',
         `#include <map_fragment>
-        diffuseColor.rgb *= mix(1., texture2D(grain, vMapUv * vec2(1., 2.)).r / ${MEAN}, .75);`,
+        diffuseColor.rgb *= mix(1., texture2D(grain, vMapUv * vec2(1., 2.)).r / ${MEAN}, .75);
+        float pool = 0.;
+        if (wet > 0.) {
+          float lies = lump(vLies * .23) * .62 + lump(vLies * .9 + 7.) * .28 + lump(vLies * 3.1) * .1;
+          pool = wet * smoothstep(.61, .72, lies);
+          diffuseColor.rgb *= mix(1., mix(.5, .34, pool), wet);
+        }`,
       )
+      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = mix(roughness, mix(.42, .07, pool), wet);')
+      .replace(
+        '#include <normal_fragment_maps>',
+        `#include <normal_fragment_maps>
+        if (wet > 0.) {
+          normal = normalize(mix(normal, nonPerturbedNormal, mix(.45, .97, pool) * wet));
+          float close = pool * (1. - smoothstep(7., 16., length(vViewPosition)));
+          if (close > 0.) {
+            vec2 r = (rings(vLies * 3.2) + rings(vLies * 4.7 + 3.3)) * .16 * close;
+            normal = normalize(normal + (viewMatrix * vec4(r.x, 0., r.y, 0.)).xyz);
+          }
+        }`,
+      )
+      .replace('#include <lights_fragment_maps>', MIRROR_ONLY)
   }
   m.customProgramCacheKey = () => 'tarmac'
   return m

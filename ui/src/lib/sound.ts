@@ -12,6 +12,8 @@ export interface Heard {
   speed: number
   coasting: boolean
   surface: Frame['snap']['surface']
+  /** How hard it rains, 0 to 1. */
+  rain: number
 }
 
 /** How loud each sound is, 0 to 2 or so, and how high, hertz. */
@@ -25,6 +27,7 @@ export interface Mix {
   looseHz: number
   /** Clicks a second; 0 for none. */
   clicks: number
+  rain: number
 }
 
 /** Too little for a rider's legs: they have stopped pedalling. */
@@ -34,11 +37,12 @@ const CLICKS_A_METRE = 24 / 2.1
 /** Slower than this the freewheel cannot be heard. */
 const ROLLING = 0.8
 
-export function heard({ snap, tel, debug }: Pick<Frame, 'snap' | 'tel' | 'debug'>): Heard {
+export function heard({ snap, tel, debug }: Pick<Frame, 'snap' | 'tel' | 'debug'>, rain = 0): Heard {
   return {
     speed: debug.paused ? 0 : snap.speed,
     coasting: tel.power_w < COASTING_W,
     surface: snap.surface,
+    rain: debug.paused ? 0 : rain,
   }
 }
 
@@ -49,7 +53,7 @@ const LOOSE = {
   ground: [0.8, 800],
 } as const
 
-export function mixOf({ speed, coasting, surface }: Heard): Mix {
+export function mixOf({ speed, coasting, surface, rain }: Heard): Mix {
   const v = clamp(speed, 0, 25)
   const [loose, looseHz] = LOOSE[surface]
   const rolling = clamp(v / 8, 0, 1.3)
@@ -57,11 +61,13 @@ export function mixOf({ speed, coasting, surface }: Heard): Mix {
     // Hardly there at walking pace, and most of what is heard downhill.
     wind: 0.75 * clamp(v / 16, 0, 1.2) ** 1.5,
     windHz: 180 + 65 * v,
-    tyre: (surface === 'paved' ? 0.5 : 0.25) * rolling,
-    tyreHz: 220 + 38 * v,
+    // Hissing, on a wet road.
+    tyre: (surface === 'paved' ? 0.5 * (1 + 0.5 * rain) : 0.25) * rolling,
+    tyreHz: (220 + 38 * v) * (surface === 'paved' ? 1 + 2.2 * rain : 1),
     loose: loose * rolling,
     looseHz,
     clicks: coasting && v > ROLLING ? v * CLICKS_A_METRE : 0,
+    rain: 0.4 * rain,
   }
 }
 
@@ -108,6 +114,17 @@ function stones(rate: number, seconds: number, seed: number): Samples {
       out[(at + i) % out.length] += (r() * 2 - 1) * loud * Math.exp(-i / length)
   }
   return out
+}
+
+/** Rain all round, with the nearer drops told apart. */
+function shower(rate: number, seconds: number, seed: number): Samples {
+  const all = noise(rate, seconds, seed)
+  const r = rng(seed + 50)
+  for (let k = 0; k < seconds * 260; k++) {
+    const [at, loud, length] = [Math.floor(r() * all.length), 0.04 + 0.3 * r() ** 6, rate * (0.0008 + 0.002 * r())]
+    for (let i = 0; i < length * 4; i++) all[(at + i) % all.length] += (r() * 2 - 1) * loud * Math.exp(-i / length)
+  }
+  return all
 }
 
 /** Pawls on a ratchet: `clicks` a second, no two quite alike. */
@@ -173,6 +190,8 @@ export function buildSounds(ctx: BaseAudioContext) {
   const wind = voice(buffer(noise(rate, 7, 1), noise(rate, 7, 2)), 'lowpass', 0.3)
   const tyre = voice(buffer(noise(rate, 5, 3)), 'bandpass', 0.8)
   const loose = voice(buffer(stones(rate, 4, 4)), 'bandpass', 0.5)
+  const rain = voice(buffer(shower(rate, 6, 5), shower(rate, 6, 6)), 'highpass', 0.3)
+  rain.filter.frequency.value = 700
   const wheel = ctx.createGain()
   wheel.gain.value = 0
   wheel.connect(master)
@@ -192,6 +211,7 @@ export function buildSounds(ctx: BaseAudioContext) {
       ease(tyre.filter.frequency, m.tyreHz)
       ease(loose.gain.gain, m.loose)
       ease(loose.filter.frequency, m.looseHz)
+      ease(rain.gain.gain, m.rain, 0.6)
       ease(wheel.gain, m.clicks ? 0.3 : 0, m.clicks ? 0.03 : 0.015)
       if (!m.clicks) return
       const band = bandOf(m.clicks)

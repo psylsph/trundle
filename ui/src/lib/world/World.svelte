@@ -13,6 +13,7 @@
   import { Line } from './line'
   import { dayOf, SEASONS } from './season'
   import { Traffic } from './traffic'
+  import type { Weather } from './weather'
   import { LEVELS, World, type Level } from './world'
 
   interface Props {
@@ -77,14 +78,15 @@
     return hourAt(new Date(), lat, lon)
   }
   let hour: Hour | null = null
+  let sky: Weather | null = null
   $effect(() => {
-    const [w, chosen] = [world, display.time]
+    const [w, chosen, weather] = [world, display.time, display.weather]
     if (!w) return
     const set = () => {
       const now = untrack(hourNow)
-      if (now === hour) return
-      hour = now
-      w.setHour(now)
+      if (now === hour && weather === sky) return
+      ;[hour, sky] = [now, weather]
+      w.setHour(now, weather)
     }
     set()
     // The sun goes on moving outside.
@@ -99,7 +101,7 @@
     let made: World
     try {
       const supply = { square: sceneSquare, hills: sceneHills }
-      made = new World(host, supply, onProblem, level, hourNow(), day)
+      made = new World(host, supply, onProblem, level, hourNow(), day, display.weather)
     } catch (e) {
       onProblem(String(e))
       return

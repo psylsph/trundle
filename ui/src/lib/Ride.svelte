@@ -17,6 +17,7 @@
   import StretchCard from './StretchCard.svelte'
   import DebugPanel from './DebugPanel.svelte'
   import { display } from './display.svelte'
+  import { AIR } from './world/weather'
   import DisplaySettings from './DisplaySettings.svelte'
   import { gradeColour, gradeInk } from './elevation'
   import ElevationStrip from './ElevationStrip.svelte'
@@ -64,7 +65,7 @@
     }
   })
   $effect(() => {
-    if (frame) sounds?.play(heard(frame), display.sounds)
+    if (frame) sounds?.play(heard(frame, inWorld ? AIR[display.weather].rain : 0), display.sounds)
   })
 
   let msgs = $state<MsgLog[]>([])

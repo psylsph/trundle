@@ -1,7 +1,7 @@
 <script lang="ts">
   // The display settings, one row each: on the start screen and during a ride.
   import { keep } from './choices'
-  import { DETAILS, display, fillScreen, keepDisplay, SOUNDS, TIMES, YEAR } from './display.svelte'
+  import { DETAILS, display, fillScreen, keepDisplay, SKIES, SOUNDS, TIMES, YEAR } from './display.svelte'
   import { POWER_WINDOWS } from './power'
 
   /** `detailed`: the detailed scenery is on show, whatever Rider’s View is. */
@@ -63,6 +63,20 @@
     Time of Year
     <select bind:value={display.season} onchange={keepDisplay} {disabled} data-testid="time-of-year">
       {#each YEAR as [value, label] (value)}
+        <option {value}>{label}</option>
+      {/each}
+    </select>
+  </label>
+  <label class="row">
+    Weather
+    <select
+      bind:value={display.weather}
+      onchange={keepDisplay}
+      {disabled}
+      title="Looks and Sounds Only: the Ride Feels the Same"
+      data-testid="weather"
+    >
+      {#each SKIES as [value, label] (value)}
         <option {value}>{label}</option>
       {/each}
     </select>

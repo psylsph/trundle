@@ -5,6 +5,7 @@ import { savedPowerWindow } from './power'
 import type { Loudness } from './sound'
 import type { Hour } from './world/hour'
 import type { Season } from './world/season'
+import type { Weather } from './world/weather'
 
 /** How much scenery to draw: by itself as fast as this computer allows, or fixed. */
 export type Detail = 'auto' | 'low' | 'medium' | 'high'
@@ -35,6 +36,12 @@ export const YEAR: [TimeOfYear, string][] = [
   ['winter', 'Winter'],
 ]
 
+/** In the detailed scenery: only how it looks and sounds. */
+export const SKIES: [Weather, string][] = [
+  ['clear', 'Clear'],
+  ['rain', 'Rain'],
+]
+
 /** Wind, tyres and freewheel: how loud, if at all. */
 export const SOUNDS: [Loudness, string][] = [
   ['off', 'Off'],
@@ -47,6 +54,7 @@ const time = localStorage.getItem('timeOfDay')
 // Not 'sounds': 0.1.6 wrote 'off' there for riders who never chose it.
 const sounds = localStorage.getItem('rideSounds')
 const season = localStorage.getItem('timeOfYear')
+const weather = localStorage.getItem('weather')
 const detail = localStorage.getItem('sceneryDetail')
 
 export const display = $state({
@@ -57,6 +65,7 @@ export const display = $state({
   detail: DETAILS.find(([d]) => d === detail)?.[0] ?? 'auto',
   time: TIMES.find(([t]) => t === time)?.[0] ?? 'day',
   season: YEAR.find(([s]) => s === season)?.[0] ?? 'now',
+  weather: SKIES.find(([w]) => w === weather)?.[0] ?? 'clear',
   sounds: SOUNDS.find(([s]) => s === sounds)?.[0] ?? 'quiet',
   full: localStorage.getItem('fullScreen') === 'true',
 })
@@ -67,6 +76,7 @@ export function keepDisplay() {
   keep('sceneryDetail', display.detail)
   keep('timeOfDay', display.time)
   keep('timeOfYear', display.season)
+  keep('weather', display.weather)
   keep('rideSounds', display.sounds)
 }
 

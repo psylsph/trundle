@@ -5,6 +5,7 @@ import { facades } from './facades'
 import { paving, slabs } from './paving'
 import { tarmac } from './road'
 import { sward, type Look } from './season'
+import { soak, WET } from './weather'
 import { clamp, hash, lerp, noise, rng } from './util'
 
 /**
@@ -193,6 +194,7 @@ export function ground(map: THREE.Texture, [detail, blades]: THREE.Texture[], fa
     s.uniforms.detail = { value: detail }
     s.uniforms.blades = { value: blades }
     s.uniforms.near = NEAR
+    s.uniforms.wet = WET
     s.vertexShader = s.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec2 vLand; uniform vec3 near;')
       .replace(
@@ -202,7 +204,7 @@ export function ground(map: THREE.Texture, [detail, blades]: THREE.Texture[], fa
         ${far ? 'transformed.y -= .6 + 16. * (1. - smoothstep(near.z - 130., near.z - 50., distance(vLand, near.xy)));' : ''}`,
       )
     s.fragmentShader = s.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform sampler2D detail, blades; varying vec2 vLand;')
+      .replace('#include <common>', '#include <common>\nuniform sampler2D detail, blades; uniform float wet; varying vec2 vLand;')
       .replace(
         '#include <map_fragment>',
         `#include <map_fragment>
@@ -214,7 +216,8 @@ export function ground(map: THREE.Texture, [detail, blades]: THREE.Texture[], fa
         if (grassy > 0.) {
           diffuseColor.rgb *= 1. + (texture2D(blades, vLand / 1.9).r - .42) * 1.7 * grassy;
         }
-        diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.18, 1.02, .72), smoothstep(.45, .8, mid) * .55);`,
+        diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.18, 1.02, .72), smoothstep(.45, .8, mid) * .55);
+        ${soak(0.74)}`,
       )
   }
   m.customProgramCacheKey = () => `ground${far}`

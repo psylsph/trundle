@@ -1,5 +1,6 @@
 // Parked cars, standing where `parking.ts` put them.
 import * as THREE from 'three'
+import { MIRROR_ONLY } from './shade'
 import { mergeGeometries, toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js'
 import { CAR, CARS, PAINTS, type CarKind } from './parking'
 import { clamp, lerp, type Point } from './util'
@@ -286,12 +287,6 @@ function carOf(kind: CarKind) {
     box([0.03, 0.11, 0.5], [back - 0.06, 0.58, 0], [0.5, 0.35, 0.025]),
   ])
 }
-
-/** The sky already lights everything (`all` in `sky.ts`), so what cars reflect
- * must not light them too: twice over, their colours are blown out. */
-const LIGHTS_TOO = 'irradiance += getIBLIrradiance( geometryNormal );'
-const MIRROR_ONLY = THREE.ShaderChunk.lights_fragment_maps.replace(LIGHTS_TOO, '')
-if (MIRROR_ONLY === THREE.ShaderChunk.lights_fragment_maps) throw new Error('Three.js has changed how it lights things')
 
 export function createCars() {
   const shapes = CARS.map(carOf)

@@ -155,12 +155,18 @@ describe('ride screen', () => {
   })
 
   it('rides behind the bike in the detailed scenery, whatever 1st shows', async () => {
+    Object.assign(seen, { world: {}, worlds: 0 })
     const { getByTestId, queryByTestId } = ride()
     await fireEvent.click(getByTestId('view-tp'))
     await vi.waitFor(() => expect(seen.world.chase).toBe(true))
     // The same world goes on when the view moves to the saddle.
     await fireEvent.keyDown(window, { code: 'KeyD' })
     getByTestId('time-of-day')
+    // The weather changes in the same one.
+    await fireEvent.change(getByTestId('weather'), { target: { value: 'rain' } })
+    expect(localStorage.getItem('weather')).toBe('rain')
+    expect(seen.worlds).toBe(1)
+    await fireEvent.change(getByTestId('weather'), { target: { value: 'clear' } })
     // Another season is another world.
     await fireEvent.change(getByTestId('time-of-year'), { target: { value: 'autumn' } })
     await vi.waitFor(() => expect(seen.worlds).toBe(2))

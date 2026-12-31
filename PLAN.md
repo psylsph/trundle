@@ -642,8 +642,15 @@ at 1920x1000:
   edits Three.js's own light code, so check it when Three.js is updated); cloud
   shadows, darker ground at the foot of walls, light through leaves. 1-2 ms a
   frame more on medium.
-- **Left out:** sunbeams through trees (costly), wet roads and water
-  reflections; rain and snow wait for the weather backlog item.
+- **Weather** (31 December 2026; `weather.ts`, a display setting, Clear by
+  default): looks and sounds only, never the ride's feel. Rain so far: one grey
+  cloud and a weak sun (`hour.ts`), streaks in a box round the rider that slant
+  with their speed (`rain.ts`; 1,800, 3,500 or 7,000 by level), roads that
+  mirror the sky, with puddles and rings where drops fall (`road.ts`), darker
+  ground and walls, no birds, fewer people, rain and hissing tyres to hear.
+  Mirrors and drops are left out altogether when dry. On high at 4K it drew as
+  fast as in the dry, on a busy computer. It also falls under bridges.
+- **Left out:** sunbeams through trees (costly) and houses mirrored in puddles.
 
 ## 10. Recording, storage, privacy, Strava
 

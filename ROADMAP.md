@@ -55,8 +55,9 @@ Each feature agreed with the rider before it is built.
    advice on top of the built-in friends. Offline-first like the map: no
    cloud, local model behind a trait, optional. Never blocks the ride.
 8. **"Roads ridden" map** — what the rider has covered, from the ride logs.
-9. **Real local weather and wind** — with particles for rain, snow and leaves
-    (they tie into the Stage C look checklist, PLAN.md §9).
+9. **Weather** (agreed 2026-12-31). Part 1, looks and sounds only: Rain is
+    built; Snow, Cloudy, Mist and Changeable are to come. Part 2, not agreed
+    yet: as it is outside, from an online service, and wind you can feel.
 11. **TV display with a phone remote.**
 
 Decided out of version 1: ERG mode and structured workouts, multiplayer and
