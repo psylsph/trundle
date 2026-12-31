@@ -27,6 +27,7 @@ const DOME = {
   sunCol: { value: new THREE.Color() },
   night: { value: 0 },
   cover: { value: 0 },
+  mist: { value: 0 },
   uTime: wind,
 }
 
@@ -40,7 +41,7 @@ function dome(): THREE.Mesh {
       uniforms: DOME,
       vertexShader: 'varying vec3 vDir; void main(){ vDir = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }',
       fragmentShader: `
-        varying vec3 vDir; uniform vec3 sunDir, zenith, rim, sunCol; uniform float uTime, night, cover;
+        varying vec3 vDir; uniform vec3 sunDir, zenith, rim, sunCol; uniform float uTime, night, cover, mist;
         float h(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
         float n(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.-2.*f); return mix(mix(h(i), h(i+vec2(1,0)), f.x), mix(h(i+vec2(0,1)), h(i+vec2(1,1)), f.x), f.y); }
         float fbm(vec2 p){ float a = .5, s = 0.; for (int i = 0; i < 4; i++){ s += a * n(p); p = p * 2.03 + 17.; a *= .5; } return s; }
@@ -55,15 +56,17 @@ function dome(): THREE.Mesh {
             // One low cloud, darker overhead, with its underside blown along.
             vec2 p = d.xz / (d.y + .16) * .8 + uTime * .006;
             float under = d.y > .01 ? (fbm(p + fbm(p * .6) * 1.4) - .47) * smoothstep(.01, .3, d.y) : 0.;
-            c = mix(c, mix(rim, zenith, smoothstep(0., .7, up)) * (1. + under * 1.1), cover);
+            c = mix(c, mix(rim, zenith, smoothstep(0., .7, up)) * (1. + under * 1.1 * (1. - mist)), cover);
+            // The sun behind it.
+            c += sunCol * mist * pow(s, 24.) * .1 * (1. - night);
           }
           if (cover < 1. && d.y > .015) {
             vec2 p = d.xz / (d.y + .09) * 1.15 + uTime * .0025;
-            float body = fbm(p), cover = smoothstep(.47, .74, body);
+            float body = fbm(p), thick = smoothstep(.47, .74, body);
             // Thicker towards the sun means darker: a cheap way to give clouds a lit side.
             float lit = clamp(.62 + (body - fbm(p + normalize(sunDir.xz + 1e-4) * .17)) * 3.2, 0., 1.);
             vec3 cloud = mix(mix(zenith, rim, .55) * .8, vec3(1.02) * mix(sunCol, vec3(1.), .55) * 1.15 * mix(1., .13, night), lit);
-            c = mix(c, cloud, cover * smoothstep(.015, .16, d.y) * .92 * (1. - cover));
+            c = mix(c, cloud, thick * smoothstep(.015, .16, d.y) * .92 * (1. - cover));
           }
           gl_FragColor = vec4(c, 1.);
           #include <tonemapping_fragment>
@@ -131,6 +134,8 @@ export function createSky(scene: THREE.Scene, renderer: THREE.WebGLRenderer) {
   let age = 0
   let old = true
   let mirrors: THREE.WebGLRenderTarget[] = []
+  // Kept, or its shaders would be built again each time.
+  const maker = new THREE.PMREMGenerator(renderer)
   const [right, top] = [new THREE.Vector3(), new THREE.Vector3()]
 
   /** The sky as shiny things reflect it, alone and over a street. */
@@ -139,13 +144,11 @@ export function createSky(scene: THREE.Scene, renderer: THREE.WebGLRenderer) {
     const copy = new THREE.Mesh(sky.geometry, sky.material)
     copy.scale.setScalar(0.01)
     alone.add(copy)
-    const maker = new THREE.PMREMGenerator(renderer)
     const open = maker.fromScene(alone, 0.01)
     const light = LIT.sunCol.value.clone().multiplyScalar(Math.max(0.1, SUN_DIR.y)).add(LIT.skyCol.value)
     const round = skyline(light)
     alone.add(round)
     const street = maker.fromScene(alone, 0.004)
-    maker.dispose()
     for (const o of round.children as THREE.Mesh[]) {
       o.geometry.dispose()
       ;(o.material as THREE.Material).dispose()
@@ -156,10 +159,13 @@ export function createSky(scene: THREE.Scene, renderer: THREE.WebGLRenderer) {
   }
 
   return {
-    /** Light everything for an hour, and give back what there is to reflect. */
+    /** What there is to reflect, as it is now. */
+    reflect,
+    /** Light everything for an hour. */
     setHour(hour: Hour, winter: number, air: Air) {
       const l = lightOn(hour, winter, air)
       const [a, e] = [l.azimuth, l.elevation].map(THREE.MathUtils.degToRad)
+      const was = SUN_DIR.clone()
       SUN_DIR.set(Math.sin(a) * Math.cos(e), Math.sin(e), -Math.cos(a) * Math.cos(e))
       right.crossVectors(UP, SUN_DIR).normalize()
       top.crossVectors(SUN_DIR, right)
@@ -177,12 +183,14 @@ export function createSky(scene: THREE.Scene, renderer: THREE.WebGLRenderer) {
       DOME.zenith.value.setRGB(...l.zenith)
       DOME.sunCol.value.copy(sun.color)
       DOME.cover.value = l.cover
+      DOME.mist.value = l.mist
       DOME.night.value = hour === 'dusk' ? 1 : 0
       renderer.toneMappingExposure = l.exposure
       LIT.drift.value.z = l.clouds
+      // Shadows only move when the sun does.
+      if (was.equals(SUN_DIR)) return
       old = true
       age = REDRAW_FRAMES
-      return reflect()
     },
     /** Shadows this sharp, this far round the rider; `far` metres for those
      * that are drawn once and kept. */
@@ -239,6 +247,7 @@ export function createSky(scene: THREE.Scene, renderer: THREE.WebGLRenderer) {
       age = 0
     },
     dispose() {
+      maker.dispose()
       for (const m of mirrors) m.dispose()
     },
   }

@@ -82,14 +82,17 @@ export function createFalling(kind: keyof typeof KINDS) {
   const { going, ahead } = material.uniforms as Record<string, { value: THREE.Vector3 }>
   return {
     mesh,
-    set(drops: number) {
-      mesh.visible = drops > 0
-      if (drops > most) {
+    /** `share` of `drops` of them; made all at once, or they would jump about as it
+     * comes on to rain. */
+    set(share: number, drops: number) {
+      const count = Math.round(share * drops)
+      mesh.visible = count > 0
+      if (count > 0 && drops > most) {
         most = drops
         const luck = Float32Array.from({ length: drops * 4 }, () => Math.random())
         g.setAttribute('luck', new THREE.InstancedBufferAttribute(luck, 4))
       }
-      g.instanceCount = drops
+      g.instanceCount = count
     },
     /** `eye`: where it is seen from now, `dt` seconds after the last time. */
     follow(eye: THREE.Vector3, way: THREE.Vector3, dt: number) {

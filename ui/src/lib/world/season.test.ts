@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { createAnimals } from './animals'
 import { canopy, cropOn, dayOf, FLOCK, flock, grazing, lambs, lookOf, SEASONS, shadeOf, sward } from './season'
 import { LIGHTS, lightOn, type Hour } from './hour'
-import { AIR } from './weather'
+import { AIR, airAt, puddles, type Air } from './weather'
 import { inside } from './util'
 
 const year = Array.from({ length: 366 }, (_, day) => day)
@@ -75,6 +75,32 @@ describe('the time of year', () => {
     expect(white.rim[1]).toBeGreaterThan(wet.rim[1])
     expect(white.soil[1]).toBeGreaterThan(wet.soil[1])
     expect(white.haze).toBeGreaterThan(wet.haze)
+  })
+
+  it('mist hides the most, and cloud next to nothing', () => {
+    const { clear, cloudy, rain, snow, mist } = AIR
+    const [none, dull, wet, white, thick] = [clear, cloudy, rain, snow, mist].map((air) => lightOn('day', 0, air))
+    expect(thick.haze).toBeGreaterThan(2 * Math.max(wet.haze, white.haze))
+    expect(dull.haze).toBeLessThan(wet.haze / 2)
+    // A weak sun, and lighter than when it rains.
+    expect(dull.power).toBeGreaterThan(wet.power * 1.5)
+    expect(dull.power).toBeLessThan(none.power / 2)
+    expect(dull.zenith[1]).toBeGreaterThan(wet.zenith[1])
+  })
+
+  it('changeable weather has sun, cloud and showers, and never jumps', () => {
+    const hours = Array.from({ length: 6 * 3600 }, (_, s) => airAt('changeable', s))
+    const share = (is: (a: Air) => boolean) => hours.filter(is).length / hours.length
+    expect(share((a) => a.rain > 0.9)).toBeGreaterThan(0.15)
+    expect(share((a) => a.cover < 0.1)).toBeGreaterThan(0.15)
+    expect(share((a) => a.rain < 0.1 && a.cover > 0.7)).toBeGreaterThan(0.2)
+    for (let s = 1; s < hours.length; s++)
+      for (const k of ['cover', 'rain', 'wet'] as const) expect(Math.abs(hours[s][k] - hours[s - 1][k])).toBeLessThan(0.03)
+    // Never sun one moment and rain the next, and puddles outlast a shower.
+    expect(share((a) => a.rain > 0.05 && a.cover < 0.8)).toBe(0)
+    expect(share((a) => a.rain < 0.01 && puddles(a) > 0.2)).toBeGreaterThan(0.02)
+    expect(airAt('rain', 5000)).toBe(AIR.rain)
+    expect(puddles(AIR.snow) + puddles(AIR.mist)).toBe(0)
   })
 
   it('fields are ploughed, green, gold, then stubble', () => {

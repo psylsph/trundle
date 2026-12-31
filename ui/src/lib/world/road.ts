@@ -6,14 +6,14 @@ import reliefUrl from './asphalt-normal.jpg'
 import { wind } from './draw'
 import { MIRROR_ONLY } from './shade'
 import { snowy } from './snow'
-import { RAIN, WET } from './weather'
+import { PUDDLES, RAIN, WET } from './weather'
 
 /** How bright the picture is on average, so that it changes grain and not tone. */
 const MEAN = 0.128
 
 /** Water lying on it, and the rings of drops falling in, near enough to see. */
 const WATER = `
-  uniform float wet, raining, uTime; varying vec2 vLies;
+  uniform float wet, raining, puddles, uTime; varying vec2 vLies;
   float speck(vec2 p){ p = fract(p * vec2(.1031, .1130)); p += dot(p, p.yx + 33.33); return fract((p.x + p.y) * p.x); }
   float lump(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f); return mix(mix(speck(i), speck(i + vec2(1., 0.)), f.x), mix(speck(i + vec2(0., 1.)), speck(i + 1.), f.x), f.y); }
   vec2 rings(vec2 p){
@@ -53,8 +53,6 @@ export function tarmac(map: THREE.Texture, lying: string): THREE.MeshStandardMat
     normalMap: load(reliefUrl),
     normalScale: new THREE.Vector2(1.1, 1.1),
     roughness: 0.82,
-    // For when it is wet: hedges and houses would hide some of the sky.
-    envMapIntensity: 0.72,
     side: THREE.DoubleSide,
     alphaTest: 0.5,
     polygonOffset: true,
@@ -65,6 +63,7 @@ export function tarmac(map: THREE.Texture, lying: string): THREE.MeshStandardMat
     s.uniforms.grain = { value: grain }
     s.uniforms.wet = WET
     s.uniforms.raining = RAIN
+    s.uniforms.puddles = PUDDLES
     s.uniforms.uTime = wind
     s.vertexShader = s.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec2 vLies;')
@@ -78,7 +77,9 @@ export function tarmac(map: THREE.Texture, lying: string): THREE.MeshStandardMat
         float pool = 0.;
         if (wet > 0.) {
           float lies = lump(vLies * .23) * .62 + lump(vLies * .9 + 7.) * .28 + lump(vLies * 3.1) * .1;
-          pool = raining * smoothstep(.61, .72, lies);
+          // They dry up from the edges in.
+          float edge = mix(.8, .61, puddles);
+          pool = smoothstep(0., .2, puddles) * smoothstep(edge, edge + .11, lies);
           diffuseColor.rgb *= mix(1., mix(.5, .34, pool), wet);
         }`,
       )
@@ -88,7 +89,7 @@ export function tarmac(map: THREE.Texture, lying: string): THREE.MeshStandardMat
         `#include <normal_fragment_maps>
         if (wet > 0.) {
           normal = normalize(mix(normal, nonPerturbedNormal, mix(.45, .97, pool) * wet));
-          float close = pool * (1. - smoothstep(7., 16., length(vViewPosition)));
+          float close = raining * pool * (1. - smoothstep(7., 16., length(vViewPosition)));
           if (close > 0.) {
             vec2 r = (rings(vLies * 3.2) + rings(vLies * 4.7 + 3.3)) * .16 * close;
             normal = normalize(normal + (viewMatrix * vec4(r.x, 0., r.y, 0.)).xyz);

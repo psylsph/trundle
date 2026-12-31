@@ -29,7 +29,7 @@ import { createFalling } from './falling'
 import { buildRibbon, type Way } from './ribbon'
 import { hash, SQUARE } from './util'
 import { SNOW } from './snow'
-import { AIR, RAIN, WET, type Weather } from './weather'
+import { airNow, PUDDLES, puddles, RAIN, WET, type Air, type Weather } from './weather'
 
 /** `glow`: round bright things, when it is dark enough to need it. `corners`:
  * shade in them. `soft`: how blurred the edges of shadows are.
@@ -115,6 +115,9 @@ class Builder {
   }
 }
 
+/** What has tarmac on it. */
+const ROADS = ['main', 'lined', 'plain', 'corner']
+
 export class World {
   private way: Way = []
   private painted: { mesh: THREE.Mesh; e: number; n: number; gone: number } | null = null
@@ -173,7 +176,11 @@ export class World {
   private origin: [number, number] | null = null
   /** It is dark: the birds have gone, and most of the people. */
   private asleep = false
+  private hour: Hour = 'day'
   private weather: Weather = 'clear'
+  private air: Air = airNow('clear')
+  /** What it was like when mirrors were last made, and when that was. */
+  private mirrored = { air: this.air, at: 0 }
   /** The map is ready to be asked for squares. */
   private open = false
   private gone = false
@@ -230,16 +237,36 @@ export class World {
     this.post.set({ corners, glow: this.glow })
   }
 
+  /** Go on to what the weather is like by now. Little and often, it does not show. */
+  drift() {
+    this.air = airNow(this.weather)
+    this.sky.setHour(this.hour, this.look.winter, this.air)
+    this.soak()
+    // Mirrors take longer, so now and then.
+    const [{ air, at }, now] = [this.mirrored, performance.now()]
+    const turned = Math.max(...(['cover', 'rain', 'wet'] as const).map((k) => Math.abs(air[k] - this.air[k])))
+    if (turned > 0.12 && now - at > 6000) this.reflect()
+  }
+
+  private reflect() {
+    const { open, street } = this.sky.reflect()
+    this.mirrored = { air: this.air, at: performance.now() }
+    const parts = this.materials.parts as Record<string, THREE.MeshStandardMaterial>
+    parts.walls.envMap = open
+    this.cars.material.envMap = street
+    // Not where it stays dry: mirrors take time to draw. But not only once it is
+    // wet if it may rain, or the first shower would stop the ride for a moment.
+    const wanted = this.air.wet > 0 || this.weather === 'changeable'
+    for (const name of ROADS) parts[name].envMap = wanted ? street : null
+  }
+
   /** Change the time of day, or the weather. */
   setHour(hour: Hour, weather: Weather) {
-    const air = AIR[weather]
-    this.weather = weather
-    const { lamps, exposure } = lightOn(hour, this.look.winter, air)
-    const sky = this.sky.setHour(hour, this.look.winter, air)
-    this.soak(sky.street)
-    for (const [name, m] of Object.entries(this.materials.parts))
-      if (name === 'walls' && m instanceof THREE.MeshStandardMaterial) m.envMap = sky.open
-    this.cars.material.envMap = sky.street
+    ;[this.hour, this.weather, this.air] = [hour, weather, airNow(weather)]
+    const { lamps, exposure } = lightOn(hour, this.look.winter, this.air)
+    this.sky.setHour(hour, this.look.winter, this.air)
+    this.soak()
+    this.reflect()
     this.asleep = hour === 'dusk'
     WINDOWS.lit.value = lamps
     const { lamp, pool } = this.materials.parts as Record<string, THREE.MeshBasicMaterial>
@@ -256,20 +283,18 @@ export class World {
   /** As much rain and snow in the air as this level has. */
   private fall() {
     const { drops } = LEVELS[this.level]
-    for (const kind of ['rain', 'snow'] as const) this.falling[kind].set(Math.round(drops * AIR[this.weather][kind]))
+    for (const kind of ['rain', 'snow'] as const) this.falling[kind].set(this.air[kind], drops)
   }
 
   /** Everything out in the rain is darker, and the roads are mirrors. */
-  private soak(street: THREE.Texture) {
-    const { rain, snow, wet } = AIR[this.weather]
+  private soak() {
+    const { rain, snow, wet } = this.air
+    PUDDLES.value = puddles(this.air)
     ;[RAIN.value, SNOW.value, WET.value] = [rain, snow, wet]
     this.fall()
     const parts = this.materials.parts as Record<string, THREE.MeshStandardMaterial | undefined>
-    // Not while it is dry: mirrors take time to draw.
-    for (const name of ['main', 'lined', 'plain', 'corner']) {
-      const m = parts[name]
-      if (m) m.envMap = wet ? street : null
-    }
+    // Hedges and houses would hide some of the sky.
+    for (const name of ROADS) parts[name]!.envMapIntensity = 0.72 * Math.min(1, wet / 0.3)
     for (const [name, most] of Object.entries({ pavement: 0.74, path: 0.72, track: 0.6, roofs: 0.68, walls: 0.86 }))
       parts[name]?.color.setScalar(1 + (most - 1) * wet)
   }
@@ -357,10 +382,12 @@ export class World {
     this.riders.draw(company, dt, WINDOWS.lit.value > 0, this.spotOf)
     this.marks.draw(eye, this.spotOf)
     const { value: t } = wind
-    const people = drawPeople(this.people(), t, eye, this.spotOf, (this.asleep ? 0.2 : 1 - 0.35 * this.look.winter) * (WET.value > 0 ? 0.4 : 1))
+    // The same all through changeable weather, or they would vanish in the road.
+    const out = { rain: 0.4, snow: 0.4, changeable: 0.7, mist: 0.7, cloudy: 1, clear: 1 }[this.weather]
+    const people = drawPeople(this.people(), t, eye, this.spotOf, (this.asleep ? 0.2 : 1 - 0.35 * this.look.winter) * out)
     for (const kind of ['man', 'woman', 'dog'] as const) this.figures.draw(kind, people[kind])
     this.figures.draw('horse', horses())
-    this.birds.draw(eye, eye.up - 2, t, this.asleep || WET.value > 0, this.spotOf)
+    this.birds.draw(eye, eye.up - 2, t, this.asleep || Math.max(this.air.rain, this.air.snow, this.air.mist) > 0.2, this.spotOf)
     const [bx, bz] = this.spot(bike.e, bike.n)
     const [bcos, bsin] = [Math.cos(bike.heading), Math.sin(bike.heading)]
     this.torch.position.set(bx, bike.up - 0.5, bz)

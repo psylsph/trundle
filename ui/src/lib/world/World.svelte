@@ -89,10 +89,13 @@
       w.setHour(now, weather)
     }
     set()
-    // The sun goes on moving outside.
-    if (chosen !== 'now') return
-    const again = setInterval(set, 60_000)
-    return () => clearInterval(again)
+    // The sun goes on moving outside, and changeable weather changing.
+    const again = chosen === 'now' ? setInterval(set, 60_000) : 0
+    const drift = weather === 'changeable' ? setInterval(() => w.drift(), 500) : 0
+    return () => {
+      clearInterval(again)
+      clearInterval(drift)
+    }
   })
 
   onMount(() => {

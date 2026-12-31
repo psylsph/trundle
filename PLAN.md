@@ -659,6 +659,12 @@ at 1920x1000:
   A side road starts at the edge of the one it joins (`hidden` in `corners.ts`):
   its end used to show through, which only snow made plain. `patch` is a
   reserved word in shaders, and one that does not compile only goes missing.
+- **Cloudy, Mist and Changeable** (31 December 2026): the first two are only
+  light (`hour.ts`). Changeable (`airAt` in `weather.ts`) has one spell of sun
+  and one of rain in every four, four minutes each in either order, with two of
+  cloud between and 75 s to turn; roads dry over four minutes. It goes by the
+  clock, not the ride, so sounds and scenery agree. Light follows twice a second;
+  what cars and roads mirror only every few seconds, as that takes longer.
 - **Left out:** sunbeams through trees (costly) and houses mirrored in puddles.
 
 ## 10. Recording, storage, privacy, Strava

@@ -39,8 +39,11 @@ export const YEAR: [TimeOfYear, string][] = [
 /** In the detailed scenery: only how it looks and sounds. */
 export const SKIES: [Weather, string][] = [
   ['clear', 'Clear'],
+  ['cloudy', 'Cloudy'],
+  ['mist', 'Mist'],
   ['rain', 'Rain'],
   ['snow', 'Snow'],
+  ['changeable', 'Changeable'],
 ]
 
 /** Wind, tyres and freewheel: how loud, if at all. */

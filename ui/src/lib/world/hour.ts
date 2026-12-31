@@ -26,6 +26,8 @@ export interface Light {
   lamps: number
   /** How much of the sky is one grey cloud, 0 to 1. */
   cover: number
+  /** How thick the mist is, 0 to 1. */
+  mist: number
 }
 
 export const LIGHTS: Record<Hour, Light> = {
@@ -34,21 +36,21 @@ export const LIGHTS: Record<Hour, Light> = {
     sun: [1, 0.78, 0.52], power: 5.2,
     zenith: [0.13, 0.3, 0.64], rim: [0.76, 0.77, 0.78],
     sky: [0.62, 0.76, 1], soil: [0.32, 0.28, 0.18], ambient: 1.15,
-    haze: 0.0006, exposure: 1.1, clouds: 0.5, lamps: 0, cover: 0,
+    haze: 0.0006, exposure: 1.1, clouds: 0.5, lamps: 0, cover: 0, mist: 0,
   },
   day: {
     azimuth: 235, elevation: 30,
     sun: [1, 0.88, 0.68], power: 5.8,
     zenith: [0.1, 0.27, 0.68], rim: [0.66, 0.76, 0.86],
     sky: [0.62, 0.76, 1], soil: [0.36, 0.31, 0.18], ambient: 1.25,
-    haze: 0.0004, exposure: 1, clouds: 0.62, lamps: 0, cover: 0,
+    haze: 0.0004, exposure: 1, clouds: 0.62, lamps: 0, cover: 0, mist: 0,
   },
   evening: {
     azimuth: 282, elevation: 11,
     sun: [1, 0.6, 0.3], power: 4.8,
     zenith: [0.11, 0.21, 0.48], rim: [0.86, 0.6, 0.42],
     sky: [0.6, 0.66, 1], soil: [0.34, 0.25, 0.15], ambient: 1.05,
-    haze: 0.0004, exposure: 1.15, clouds: 0.4, lamps: 0.25, cover: 0,
+    haze: 0.0004, exposure: 1.15, clouds: 0.4, lamps: 0.25, cover: 0, mist: 0,
   },
   dusk: {
     // The last of the light, from where the sun went down.
@@ -56,30 +58,34 @@ export const LIGHTS: Record<Hour, Light> = {
     sun: [0.9, 0.5, 0.42], power: 0.28,
     zenith: [0.018, 0.038, 0.11], rim: [0.2, 0.15, 0.19],
     sky: [0.45, 0.55, 1], soil: [0.2, 0.18, 0.2], ambient: 0.62,
-    haze: 0.00022, exposure: 1.5, clouds: 0, lamps: 1, cover: 0,
+    haze: 0.00022, exposure: 1.5, clouds: 0, lamps: 1, cover: 0, mist: 0,
   },
 }
 
 /** The same light through cloud and rain: grey, from all over the sky, with
  * hardly a shadow, and not as far to see. */
-function under(l: Light, { cover, rain, snow }: Air): Light {
+function under(l: Light, { cover, rain, snow, mist }: Air): Light {
   if (!cover) return l
   const mix = (a: Rgb, b: Rgb) => a.map((v, i) => lerp(v, b[i], cover)) as Rgb
   const bright = (l.rim[0] + l.rim[1] + l.rim[2]) / 3
   const grey = (v: number): Rgb => [0.95 * v, v, 1.06 * v]
+  // Rain clouds are the darkest; mist is as light overhead as it is all round.
+  const over = 0.58 - 0.16 * rain + 0.02 * snow + 0.24 * mist
+  const round = 0.8 - 0.14 * rain + 0.04 * snow + 0.06 * mist
   return {
     ...l,
     sun: mix(l.sun, [0.95, 0.98, 1]),
     power: l.power * lerp(1, 0.14, cover),
-    zenith: mix(l.zenith, grey(bright * lerp(0.42, 0.6, snow))),
-    rim: mix(l.rim, grey(bright * lerp(0.66, 0.84, snow))),
+    zenith: mix(l.zenith, grey(bright * over)),
+    rim: mix(l.rim, grey(bright * round)),
     sky: mix(l.sky, [0.8, 0.9, 1]),
     // Snow throws the light back up.
     soil: mix(l.soil, [lerp(0.24, 0.6, snow), lerp(0.24, 0.65, snow), lerp(0.21, 0.72, snow)]),
     ambient: l.ambient * lerp(1, 1.3, cover),
-    haze: l.haze + 0.0004 * cover + 0.0015 * rain + 0.0024 * snow,
+    haze: l.haze + 0.0004 * cover + 0.0015 * rain + 0.0024 * snow + 0.011 * mist,
     clouds: l.clouds * (1 - cover),
     cover,
+    mist,
   }
 }
 
