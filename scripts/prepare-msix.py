@@ -28,14 +28,17 @@ TARGET_ARCHITECTURES = {
 }
 
 
+# The Store has 2.2.0.0 from when its numbers were one higher.
+FIRST_MATCHING = (2, 3, 0)
+
+
 def msix_version(version: str) -> str:
     """Convert semver (optionally prefixed with v) to MSIX's four-part version.
 
-    Microsoft Store packages cannot use zero as the first version component.
-    Offset the semver major by one so the current 0.x release line maps to a
-    valid 1.x Store version, while preserving ordering when the project reaches
-    1.x (which will map to 2.x). The fourth component remains the Store-owned
-    zero for the normal three-component release input.
+    The Store has the same number as Trundle, with a zero after it that is the
+    Store's own. Up to 1.2.0 it was one major number higher, because the Store
+    takes no 0.x: 1.2.0 is 2.2.0.0 there. Anything lower than that would never
+    reach those who have it, so the first version with matching numbers is 2.3.0.
     """
     core = re.split(r"[-+]", version.removeprefix("v"), maxsplit=1)[0]
     parts = core.split(".")
@@ -46,9 +49,8 @@ def msix_version(version: str) -> str:
         raise ValueError(f"MSIX version components must be at most 65535: {version}")
     if len(numbers) == 4 and numbers[3] != 0:
         raise ValueError("MSIX version fourth component is reserved for Store: " + version)
-    numbers[0] += 1
-    if numbers[0] > 65535:
-        raise ValueError(f"MSIX version major component cannot be offset: {version}")
+    if tuple(numbers[:3]) < FIRST_MATCHING:
+        raise ValueError(f"the Store already has 2.2.0.0, which {version} would not replace")
     return ".".join(str(number) for number in (*numbers, 0, 0, 0, 0)[:4])
 
 

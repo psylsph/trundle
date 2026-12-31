@@ -85,7 +85,8 @@ When the rider says "publish" or "release", they mean all of this, not only a pu
 Pushing to `main` alone publishes no app (it does update the website, `site/`).
 
 1. Pick the number: new features raise the middle one (1.0.0 → 1.1.0), fixes alone
-   the last (1.1.0 → 1.1.1).
+   the last (1.1.0 → 1.1.1). **After 1.2.0 comes 2.3.0**, whatever is in it, so that
+   Trundle and the Microsoft Store have the same number from then on.
 2. Put it in every place:
    - `Cargo.toml` (`[workspace.package]`) and `src-tauri/tauri.conf.json`, which must
      agree or the release stops; then `cargo update --workspace --offline` for `Cargo.lock`.
@@ -102,8 +103,9 @@ Pushing to `main` alone publishes no app (it does update the website, `site/`).
    that `gh release view` lists the MSI, MSIX, deb, rpm and AppImage. The MSIX step is
    allowed to fail without stopping the release, so look for it.
 5. The Microsoft Store is by hand: the rider uploads the `Windows-Store-MSIX` file in
-   Partner Center, with "What's new" from `CHANGELOG.md`. Its version is one major number
-   higher (`scripts/prepare-msix.py`), as the Store does not take 0.x.
+   Partner Center, with "What's new" from `CHANGELOG.md`. The Store's version is the same
+   with `.0` after it. Up to 1.2.0 it was one major number higher (2.2.0.0), so
+   `scripts/prepare-msix.py` takes nothing below 2.3.0.
 
 Never move or reuse a tag that has been pushed: fix the fault and release the next number.
 

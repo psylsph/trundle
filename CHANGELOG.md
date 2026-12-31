@@ -2,6 +2,11 @@
 
 What each version of Trundle brought, newest first.
 
+## Not Yet Released
+
+The version goes from 1.2.0 to 2.3.0, so that it is the same as in the Microsoft Store,
+where 1.2.0 is called 2.2.0. Nothing was missed in between.
+
 ## 1.2.0 (31 December 2026)
 
 ### New
