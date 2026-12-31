@@ -379,7 +379,6 @@
       data-testid="display"
       title="Settings (D)">Settings</button
     >
-    <button class="ghost" onclick={() => (debugOpen = !debugOpen)}>F1 Debug</button>
     <button class="ghost" onclick={onFinish} data-testid="disconnect">Finish</button>
   </div>
 </header>

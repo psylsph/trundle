@@ -2,6 +2,7 @@
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { faceOf, lumps } from './face'
+import { helmetOf } from './helmet'
 import { fleeting } from './shade'
 import { clamp, lerp } from './util'
 
@@ -290,14 +291,35 @@ const RAISED = [new THREE.Vector3(0.55, -0.12, 0.62).normalize(), new THREE.Vect
 const RAISE_S = 0.18
 const BEAT = 11
 
+const STRAP = '#0b0d0e'
+/** The helmet, what holds it on, and the dial that tightens it. */
+function helmet() {
+  const strap = (z: number) => {
+    const under: Spot = [0.4, 1.5, z * 0.071]
+    return [
+      tube([[0.445, 1.6, z * 0.086], [0.425, 1.55, z * 0.081], under], 0.0036, STRAP, 5, 4),
+      tube([[0.325, 1.585, z * 0.088], [0.36, 1.54, z * 0.084], under], 0.0036, STRAP, 5, 4),
+      tube([under, [0.412, 1.466, z * 0.05], [0.42, 1.446, 0]], 0.0036, STRAP, 6, 4),
+    ]
+  }
+  return [
+    helmetOf(),
+    ...strap(1),
+    ...strap(-1),
+    // Round the back of the head.
+    tube([[0.33, 1.57, -0.078], [0.296, 1.55, -0.05], [0.28, 1.543, 0], [0.296, 1.55, 0.05], [0.33, 1.57, 0.078]], 0.007, STRAP, 12, 5),
+    ball([0.275, 1.543, 0], [0.01, 0.017, 0.017], '#2b3035'),
+  ]
+}
+
 /** Everything else that keeps still on the bike. */
-function bodyOf(colour: string) {
+export function bodyOf(colour: string) {
   const [hub, head, saddle]: Spot[] = [middle(HUB), [0.44, 0.88, 0], [-0.17, 0.93, 0]]
   // Lower than the middle of the head, to look out from under the helmet.
   const { flesh, mouth, glasses } = faceOf([0.385, 1.545, 0], [0.1, 0.12, 0.08])
   const face = [
     ...lumps(flesh).map((g) => painted(g, SKIN)),
-    ...lumps(mouth).map((g) => painted(g, '#8e4a40')),
+    ...lumps(mouth).map((g) => painted(g.translate(-0.013, 0, 0), '#8e4a40')),
     ...lumps(glasses).map((g) => painted(g, '#0d1013')),
   ]
   return mergeGeometries([
@@ -348,7 +370,7 @@ function bodyOf(colour: string) {
     ),
     ball([0.385, 1.565, 0], [0.1, 0.12, 0.08], SKIN),
     ...face,
-    ball([0.36, 1.625, 0], [0.155, 0.095, 0.105], '#16181b'),
+    ...helmet(),
   ])
 }
 

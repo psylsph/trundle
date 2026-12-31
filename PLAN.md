@@ -668,6 +668,8 @@ at 1920x1000:
 - **Summer sun** (31 December 2026): from June to mid-August the afternoon sun
   stands at 50° and not 30, a third stronger, under a deeper blue sky with fewer
   clouds (`summer` in `season.ts`, `dryOn` in `hour.ts`).
+- **Helmets** (31 December 2026; `helmet.ts`): black, with ribs and vents cut
+  between them, straps and a dial, in place of an egg.
 - **Left out:** sunbeams through trees (costly) and houses mirrored in puddles.
 
 ## 10. Recording, storage, privacy, Strava

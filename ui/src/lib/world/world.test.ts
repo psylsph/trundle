@@ -10,6 +10,7 @@ import { along, headings } from './join'
 import { leftOf, Line } from './line'
 import { buildCorner, cornersOf } from './corners'
 import { buildGarden, plotsOf, waysOf, within, type Garden, type Place } from './gardens'
+import { helmetOf } from './helmet'
 import { knee } from './riders'
 import { teachShadows } from './shade'
 import type { Companion, Frame } from '../types'
@@ -678,6 +679,26 @@ describe('the camera behind the bike', () => {
 })
 
 describe('other riders', () => {
+  it('wear helmets that are the right way out and clear of the head, vents and all', () => {
+    const g = helmetOf()
+    const [at, out] = ['position', 'normal'].map((name) => g.getAttribute(name))
+    const middle = [0.372, 1.58, 0]
+    let above = 0
+    for (let i = 0; i < at.count; i++) {
+      const p = [at.getX(i), at.getY(i), at.getZ(i)]
+      const n = [out.getX(i), out.getY(i), out.getZ(i)]
+      expect(Math.hypot(...n)).toBeCloseTo(1, 3)
+      // The rim turns in; all above it faces out.
+      if (p[1] < 1.64) continue
+      above++
+      expect(n.reduce((sum, v, k) => sum + v * (p[k] - middle[k]), 0)).toBeGreaterThan(-0.05)
+      // The head: as `bodyOf` draws it.
+      expect(Math.hypot((p[0] - 0.385) / 0.1, (p[1] - 1.565) / 0.12, p[2] / 0.08)).toBeGreaterThan(1)
+    }
+    expect(above).toBeGreaterThan(500)
+    expect(at.count / 3).toBeLessThan(1500)
+  })
+
   const friend = (over: Partial<Companion>) =>
     ({ name: 'Alex', ghost: false, ahead_m: 20, ...over }) as Companion
 
