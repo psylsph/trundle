@@ -11,3 +11,6 @@ node_modules/
 ui/dist/
 # The Store trailer: over what GitHub takes for one file.
 store/trailer/*.mp4
+
+# Python
+__pycache__/

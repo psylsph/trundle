@@ -44,6 +44,7 @@ cargo run -p ride-cli -- run fixtures/village/hill-loop.toml
 cargo run -p ride-cli -- build-area "lat,lon" --radius-km 10   # live services, into cache/
 cargo run -p ride-data --example tilebox -- --margin-m 300 <lat,lon ...>
 cd ui && npm run lint && npm run test:run && npm run build
+python3 -m unittest discover -s scripts   # the Store submission's words
 cd ui && npm run test:layout   # measures the screens in WebKitGTK (python3-gi, xvfb)
 ./scripts/run.sh               # Linux: rebuild and start this checkout
 ./scripts/install-desktop.sh   # Linux: build + desktop icon / menu entry
@@ -67,6 +68,7 @@ incomplete checks.
   cargo clippy --workspace --all-targets -- -D warnings
   cargo test --workspace
   ```
+- Scripts: `python3 -m unittest discover -s scripts`
 - UI, when UI code changes:
   ```sh
   cd ui && npm run lint && npm run test:run && npm run build
@@ -101,9 +103,12 @@ Pushing to `main` alone publishes no app (it does update the website, `site/`).
    makes the release public only once all are there. Watch it to the end, then check
    that `gh release view` lists the MSI, MSIX, deb, rpm and AppImage. The MSIX step is
    allowed to fail without stopping the release, so look for it.
-5. The Microsoft Store is by hand: the rider uploads the `Windows-Store-MSIX` file in
-   Partner Center, with "What's new" from `CHANGELOG.md`. Its version is one major number
-   higher (`scripts/prepare-msix.py`), as the Store does not take 0.x.
+5. Microsoft Store: `store.yml` sends the package, What's New and the certification notes
+   after a release, if the repository variable `STORE_PUBLISH` is "true" (`gh variable
+   list`). Watch that job too. Otherwise the rider uploads the `Windows-Store-MSIX` file in
+   Partner Center. Set-up, trying it out and faults: `store/publishing.md`. The Store's
+   version is one major number higher (`scripts/prepare-msix.py`), as it takes no 0.x.
+   Never ask for the Store secrets or print `submission.json`.
 
 Never move or reuse a tag that has been pushed: fix the fault and release the next number.
 
