@@ -79,6 +79,34 @@ incomplete checks.
 - Keep commits small and focused. Follow the CI rule: no live map service;
   tests read only `fixtures/`.
 
+## Releasing a version
+
+When the rider says "publish" or "release", they mean all of this, not only a push.
+Pushing to `main` alone publishes no app (it does update the website, `site/`).
+
+1. Pick the number: new features raise the middle one (1.0.0 → 1.1.0), fixes alone
+   the last (1.1.0 → 1.1.1).
+2. Put it in every place:
+   - `Cargo.toml` (`[workspace.package]`) and `src-tauri/tauri.conf.json`, which must
+     agree or the release stops; then `cargo update --workspace --offline` for `Cargo.lock`.
+   - `ROADMAP.md`: the "Status as of" line (date too) and stage table row 12.
+   - `CHANGELOG.md`: "Not Yet Released" becomes `## X.Y.Z (date)`. Between releases,
+     every change a rider would notice is added under "Not Yet Released".
+   - `store/listing.md`: the title. Read the rest, certification notes above all: it
+     must match the app's present screens.
+   - `site/privacy.html`: only if what the app sends or keeps has changed.
+3. Run every check in "Before pushing to GitHub", commit as "Version X.Y.Z", push, and
+   wait for CI to pass.
+4. `git tag vX.Y.Z && git push origin vX.Y.Z`. `release.yml` builds the installers and
+   makes the release public only once all are there. Watch it to the end, then check
+   that `gh release view` lists the MSI, MSIX, deb, rpm and AppImage. The MSIX step is
+   allowed to fail without stopping the release, so look for it.
+5. The Microsoft Store is by hand: the rider uploads the `Windows-Store-MSIX` file in
+   Partner Center, with "What's new" from `CHANGELOG.md`. Its version is one major number
+   higher (`scripts/prepare-msix.py`), as the Store does not take 0.x.
+
+Never move or reuse a tag that has been pushed: fix the fault and release the next number.
+
 ## Conventions
 
 - UI labels, buttons, headings, menu choices and tooltips use Title Case (small
@@ -172,7 +200,7 @@ incomplete checks.
 
 ## Status (detail in ROADMAP.md)
 
-All v1 features are built and ridden (v0.1.3). `ROADMAP.md` carries the
+All v1 features are built and ridden. `ROADMAP.md` gives the current version and carries the
 stage table, the priority order (P0 bike gates → P1 gaps → P2 backlog) and
 the spike validation record. The home-hill reality check (P0) passed on
 2026-12-31; Stage C (Three.js scenery, `ui/src/lib/world/`

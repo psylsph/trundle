@@ -2,7 +2,7 @@
 
 What each version of Trundle brought, newest first.
 
-## Not Yet Released
+## 1.1.0 (31 December 2026)
 
 ### New
 - **Roads Ridden**, under Past Rides: your map with every road you have ridden

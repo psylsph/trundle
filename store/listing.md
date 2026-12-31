@@ -1,4 +1,4 @@
-# Microsoft Store Listing (Version 1.0.0)
+# Microsoft Store Listing (Version 1.1.0)
 
 Each part matches a box on the Store listing page in Partner Center.
 
@@ -49,7 +49,7 @@ One per box.
 - Real roads across England, with heights from detailed laser surveys
 - Free riding: choose your way at every junction
 - Take Me Home finds the shortest way back
-- Made-up routes by distance, terrain and shape, on or off road
+- Made-up routes by distance, terrain and shape, off road or on quiet roads
 - Import and follow GPX routes
 - Flat map, 3D map and rider's view
 - Optional detailed scenery with trees, hedges, houses and a choice of daylight
@@ -58,6 +58,7 @@ One per box.
 - Ride with simulated friends, or race the ghost of a past ride
 - Bluetooth heart rate, with zones
 - Ride summaries with power, speed, cadence, climbing and heart rate
+- Roads Ridden: a map of every road you have covered
 - Export rides as FIT files, with an option to hide where you live
 - Downloaded areas work offline
 - Try it without a trainer, using a simulated bike
