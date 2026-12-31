@@ -2,6 +2,7 @@
   // Past rides, newest first, each exportable as a FIT file for Strava.
   import { exportRide, listRides } from './bridge'
   import Exported from './Exported.svelte'
+  import Ridden from './Ridden.svelte'
   import Stretches from './Stretches.svelte'
   import { describeRide, fileLabel, rideDate } from './format'
   import type { Exported as Done, RideSummary } from './types'
@@ -10,7 +11,7 @@
 
   let rides = $state<RideSummary[] | null>(null)
   let trim = $state(true)
-  let bests = $state(false)
+  let show = $state<'rides' | 'bests' | 'ridden'>('rides')
   /** The file of the ride being exported. */
   let busy = $state<string | null>(null)
   let exported = $state<{ ride: RideSummary; done: Done } | null>(null)
@@ -41,16 +42,17 @@
   }
 </script>
 
-<section class="rides">
+<section class={{ rides: true, wide: show === 'ridden' }}>
   <h1>Past Rides</h1>
   <div class="buttons">
-    <button class={bests ? 'ghost' : 'chosen'} onclick={() => (bests = false)}>Rides</button>
-    <button class={bests ? 'chosen' : 'ghost'} onclick={() => (bests = true)}
-      >Climbs and Sprints</button
-    >
+    {#each [['rides', 'Rides'], ['bests', 'Climbs and Sprints'], ['ridden', 'Roads Ridden']] as const as [tab, label] (tab)}
+      <button class={show === tab ? 'chosen' : 'ghost'} onclick={() => (show = tab)}>{label}</button>
+    {/each}
   </div>
-  {#if bests}
+  {#if show === 'bests'}
   <Stretches {onOpen} />
+  {:else if show === 'ridden'}
+  <Ridden />
   {:else}
   <label>
     <input type="checkbox" bind:checked={trim} />
@@ -95,6 +97,12 @@
     flex-direction: column;
     gap: 0.8rem;
     min-height: 0;
+  }
+  /* Room for the map. */
+  .wide {
+    flex: 1;
+    width: 94vw;
+    margin: 1.2rem auto;
   }
   ul {
     list-style: none;

@@ -54,6 +54,13 @@ export const SOUNDS: [Loudness, string][] = [
   ['loud', 'Loud'],
 ]
 
+/** How Take Me Home picks its roads. */
+export type HomeBy = 'short' | 'quiet'
+export const HOME_BY: [HomeBy, string][] = [
+  ['short', 'Shortest Way'],
+  ['quiet', 'Quiet Roads'],
+]
+
 const time = localStorage.getItem('timeOfDay')
 // Not 'sounds': 0.1.6 wrote 'off' there for riders who never chose it.
 const sounds = localStorage.getItem('rideSounds')
@@ -71,6 +78,7 @@ export const display = $state({
   season: YEAR.find(([s]) => s === season)?.[0] ?? 'now',
   weather: SKIES.find(([w]) => w === weather)?.[0] ?? 'clear',
   sounds: SOUNDS.find(([s]) => s === sounds)?.[0] ?? 'quiet',
+  homeBy: (localStorage.getItem('homeBy') === 'quiet' ? 'quiet' : 'short') as HomeBy,
   full: localStorage.getItem('fullScreen') === 'true',
 })
 
@@ -82,6 +90,7 @@ export function keepDisplay() {
   keep('timeOfYear', display.season)
   keep('weather', display.weather)
   keep('rideSounds', display.sounds)
+  keep('homeBy', display.homeBy)
 }
 
 /** Fill the screen or not; with no choice, the other of the two. */

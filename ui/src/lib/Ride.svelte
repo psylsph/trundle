@@ -212,6 +212,7 @@
   }
 
   function send(cmd: RideCmd) {
+    if (cmd.kind === 'goHome' && display.homeBy === 'quiet') cmd = { ...cmd, quiet: true }
     rideCommand(cmd)
       .then(() => {
         err = null
@@ -517,7 +518,7 @@
       <button
         onclick={() => send({ kind: 'goHome' })}
         data-testid="go-home"
-        title={home ? 'Choose Your Own Way Again (H)' : 'Follow the Shortest Way Home (H)'}
+        title={home ? 'Choose Your Own Way Again (H)' : `Follow ${display.homeBy === 'quiet' ? 'Quiet Roads' : 'the Shortest Way'} Home (H)`}
         >{home ? '✕ Stop Going Home' : '⌂ Take Me Home'}</button
       >
     {/if}

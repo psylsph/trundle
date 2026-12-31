@@ -174,6 +174,22 @@ export interface Frame {
   time_scale: number
 }
 
+/** Every road the rider has been along, over the map round home. */
+export interface RoadsRidden {
+  /** How many rides it is from. */
+  rides: number
+  /** Simulated ones, for want of any other. */
+  pretend: boolean
+  roads: unknown
+  start: [number, number] | null
+  /** Along the map's roads, each stretch once, `[lon, lat]`. */
+  on: [number, number][][]
+  /** Where the map has no road. */
+  off: [number, number][][]
+  ridden_m: number
+  roads_m: number
+}
+
 /** A climb or a sprint to race on this ride, for the maps and the road. */
 export interface StretchMark {
   name: string
@@ -212,7 +228,7 @@ export type RideCmd =
   | { kind: 'uturn' }
   | { kind: 'pauseToggle' }
   | { kind: 'camera' }
-  | { kind: 'goHome' }
+  | { kind: 'goHome'; quiet?: boolean }
   | { kind: 'coolDown'; on: boolean }
   | { kind: 'fault'; name: string }
   | { kind: 'override'; pct: number | null }
@@ -348,6 +364,8 @@ export interface RouteWish {
   shape: 'loop' | 'oneWay'
   /** Seek out tracks and bridleways; else keep to tarmac. */
   offRoad: boolean
+  /** Keep off main roads, even where that is much further. */
+  quiet: boolean
   seed: number
 }
 

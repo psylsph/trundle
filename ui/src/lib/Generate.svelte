@@ -58,6 +58,10 @@
     <input type="checkbox" bind:checked={wish.offRoad} disabled={busy} data-testid="off-road" />
     Off-Road
   </label>
+  <label title="Keeps off Main Roads">
+    <input type="checkbox" bind:checked={wish.quiet} disabled={busy} data-testid="quiet" />
+    Quiet Roads
+  </label>
   <button type="button" class="ghost" disabled={busy} onclick={choosePlaces} data-testid="places">
     {places ? `Places to Pass: ${places}` : 'Places to Pass'}
   </button>

@@ -76,6 +76,24 @@ function wider(ring: Point[], by: number): Point[] {
   })
 }
 
+/** The deck as something to shelter under (`ROOF` in `shelter.ts`), if that is
+ * what this is: its longest side, and how far it is across that. */
+export function roofOf({ part: kind, ring, z: [low, high] }: BridgePart, [ox, oy]: Point): number[] {
+  const shape = corners(ring)
+  if (kind !== 'deck' || shape.length < 3) return []
+  let [l, ux, uy] = [0, 1, 0]
+  shape.forEach((a, i) => {
+    const b = shape[(i + 1) % shape.length]
+    const d = Math.hypot(b[0] - a[0], b[1] - a[1])
+    if (d > l) [l, ux, uy] = [d, (b[0] - a[0]) / d, (b[1] - a[1]) / d]
+  })
+  const along = shape.map(([x, y]) => x * ux + y * uy)
+  const across = shape.map(([x, y]) => y * ux - x * uy)
+  const [a0, a1, c0, c1] = [Math.min(...along), Math.max(...along), Math.min(...across), Math.max(...across)]
+  const [a, c] = [(a0 + a1) / 2, (c0 + c1) / 2]
+  return [a * ux - c * uy + ox, a * uy + c * ux + oy, ux, uy, (a1 - a0) / 2, (c1 - c0) / 2, low, high]
+}
+
 export function buildBridge({ part: kind, ring, z }: BridgePart, part: (name: string) => Mesher) {
   const shape = corners(ring)
   if (shape.length < 3) return

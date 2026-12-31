@@ -14,12 +14,13 @@
   } from './camera'
   import { createScenery, type SourceFeature } from './scenery'
   import { groundTiles, serveGround } from './ground'
-  import { roadLayers, stretchLayer } from './mapLayers'
+  import { riddenLayers, roadLayers, stretchLayer } from './mapLayers'
   import MiniMap from './MiniMap.svelte'
   import { createTrail, TRAIL } from './trail'
   import { jersey, place, riderFromAbove, riderFromBehind, sizeFromSaddle } from './company'
   import { STRETCH } from './stretches'
-  import type { Companion, StretchMark } from './types'
+  import type { Companion, RoadsRidden, StretchMark } from './types'
+  import { riddenLines } from './ridden'
   import { landmarkData, landmarkLayers, NAME_SCALE, namePicture, type Landmark } from './landmarks'
   import { Map as MLMap, Marker, setWorkerUrl, type GeoJSONSource } from 'maplibre-gl'
   import 'maplibre-gl/dist/maplibre-gl.css'
@@ -63,6 +64,8 @@
     company?: Companion[]
     /** Climbs and sprints to race. */
     stretches?: StretchMark[]
+    /** Roads ridden already; the map opens on those. */
+    ridden?: Pick<RoadsRidden, 'on' | 'off'> | null
     /** Places picked, numbered in this order, `[lon, lat]`. */
     pins?: [number, number][]
     /** Named on the map, and clicked for themselves; null for a map without names. */
@@ -89,6 +92,7 @@
     skipped = [],
     company = [],
     stretches = [],
+    ridden = null,
     pins = [],
     landmarks = null,
     onLandmark,
@@ -315,7 +319,7 @@
       map.jumpTo({ center: centre, zoom: 15 })
     } else if (!follow) {
       const g = geojson as { features: { geometry: { coordinates: [number, number][] } }[] }
-      const pts = g.features.flatMap((f) => f.geometry.coordinates)
+      const pts = ridden?.on.length ? ridden.on.flat() : g.features.flatMap((f) => f.geometry.coordinates)
       if (pts.length > 0) {
         // A loop, not Math.min(...): a real area has too many points to spread.
         let [w, s, e, n] = [180, 90, -180, -90]
@@ -525,6 +529,13 @@
         before,
       )
     }
+  })
+
+  $effect(() => {
+    if (!ready || !map || !ridden || !map.getLayer('roads') || map.getSource('ridden')) return
+    map.addSource('ridden', { type: 'geojson', data: riddenLines(ridden) as Roads })
+    const before = map.getLayersOrder().find((id) => ['buildings', 'landmark-dots'].includes(id))
+    for (const layer of riddenLayers()) map.addLayer(layer as Parameters<typeof map.addLayer>[0], before)
   })
 
   // Climbs and sprints to race: a band of colour, wider than the route on top of

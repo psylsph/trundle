@@ -252,6 +252,8 @@ pub struct Engine {
     home: Option<(Matched, Route)>,
     /// Goes up each time the way home changes.
     home_version: u32,
+    /// Whether it keeps to quiet roads.
+    quiet_home: bool,
     /// Where home is on a map that does not say: where the ride began.
     began: (SegmentId, f64),
     /// Seconds into the cool-down.
@@ -318,6 +320,7 @@ impl Engine {
             route: None,
             home: None,
             home_version: 0,
+            quiet_home: false,
             began: (start.segment, start.at_m),
             cooling: None,
             feel: FeelPipeline::new(),
@@ -539,7 +542,13 @@ impl Engine {
             Some(h) => (h.segment, h.at_m),
             None => self.began,
         };
-        let way = home::way_home(&self.area.graph, self.place(), segment, at_m, may_turn);
+        let way = home::way_home(
+            &self.area.graph,
+            self.place(),
+            (segment, at_m),
+            may_turn,
+            self.quiet_home,
+        );
         let found = way.is_some();
         if found {
             self.set_home(way);
@@ -557,6 +566,12 @@ impl Engine {
         if lost && !self.plan_home(false) && !self.plan_home(true) {
             self.set_home(None);
         }
+    }
+
+    /// Whether to be taken home by quiet roads, though it is further, from the
+    /// next time a way is looked for.
+    pub fn set_quiet_home(&mut self, quiet: bool) {
+        self.quiet_home = quiet;
     }
 
     /// The way home as planned, and a number that changes when it does.

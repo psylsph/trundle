@@ -69,6 +69,16 @@ vi.mock('./lib/bridge', async (original) => ({
             ],
           },
         ],
+  roadsRidden: async () => ({
+    rides: 3,
+    pretend: false,
+    roads,
+    start: [-1, 51],
+    on: [[[-1, 51], [-1, 51.01]]],
+    off: [],
+    ridden_m: 1_100,
+    roads_m: 22_000,
+  }),
   listRoutes: async () =>
     saved.map((name) => ({
       name,
@@ -445,6 +455,16 @@ describe('company', () => {
     expect(results.textContent).toContain('New Best, by 8.0 s')
   })
 
+  it('shows the roads ridden', async () => {
+    const screen = await start()
+    await fireEvent.click(screen.getByText('Past Rides'))
+    await fireEvent.click(screen.getByText('Roads Ridden'))
+    expect((await screen.findByTestId('ridden')).textContent).toContain('1.1 km of the 22 km')
+    expect(labels(screen.container).filter((l) => lowerCased(l).length)).toEqual([])
+    await fireEvent.click(screen.getByText('Rides'))
+    await screen.findByText('Export FIT')
+  })
+
   it('races a past ride with the friends chosen, and says why if it cannot', async () => {
     const screen = await start()
     await fireEvent.change(screen.getByTestId('friends'), { target: { value: 'all' } })
@@ -699,6 +719,7 @@ describe('routes', () => {
     await fireEvent.change(screen.getByTestId('terrain'), { target: { value: 'hilly' } })
     await fireEvent.change(screen.getByTestId('shape'), { target: { value: 'oneWay' } })
     await fireEvent.click(screen.getByTestId('off-road'))
+    await fireEvent.click(screen.getByTestId('quiet'))
     await fireEvent.click(screen.getByText('Generate Route'))
     await screen.findByText('30 km hilly North 2')
     expect(wishes[1]).toMatchObject({
@@ -706,6 +727,7 @@ describe('routes', () => {
       terrain: 'hilly',
       shape: 'oneWay',
       offRoad: true,
+      quiet: true,
     })
     expect(wishes[1].seed).not.toBe(wishes[0].seed)
     expect(labels(screen.container).filter((l) => lowerCased(l).length)).toEqual([])

@@ -2,6 +2,7 @@
 import { fireEvent, render } from '@testing-library/svelte'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { display } from './lib/display.svelte'
 import Ride from './lib/Ride.svelte'
 import type { Frame, RideCmd, RouteStatus } from './lib/types'
 
@@ -242,6 +243,10 @@ describe('ride screen', () => {
     expect(seen.map.route).toBe(route)
     await fireEvent.click(before.getByText(/Take Me Home/))
     expect(seen.sent).toEqual([{ kind: 'goHome' }])
+    display.homeBy = 'quiet'
+    await fireEvent.keyDown(window, { code: 'KeyH' })
+    expect(seen.sent[1]).toEqual({ kind: 'goHome', quiet: true })
+    display.homeBy = 'short'
     before.unmount()
 
     const { getByText, getByTestId } = ride({ on_route: true, done: false, remaining_m: 850 })

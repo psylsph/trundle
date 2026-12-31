@@ -5,7 +5,7 @@
 //
 // x is east and y north, in metres from the square's south-west corner; in the
 // meshes, as in Three.js, y is up and z is south.
-import { buildBridge, type BridgePart } from './bridges'
+import { buildBridge, roofOf, type BridgePart } from './bridges'
 import { buildGarden, lawnOf, plotsOf, waysOf, type Door, type Place, type Plot, type Way } from './gardens'
 import { offRoad, SOLID, sweep } from './clear'
 import { buildCorner, CAMBER, cornersOf, lengthOf, type Corner } from './corners'
@@ -86,6 +86,8 @@ export interface Built {
   /** Parked (`CAR`), and the lines people walk along (`walksAlong`). */
   cars: Float32Array
   walks: Float32Array
+  /** What keeps the rain off (`ROOF`), in metres east and north. */
+  roofs: Float32Array
 }
 
 const STEP = 4
@@ -845,8 +847,12 @@ export function buildSquare(source: Source, ox: number, oy: number, day: number)
   // Whatever was built above, none of it stands in a rider's way.
   for (const name of SOLID) if (parts[name]) sweep(parts[name], onRoad, height)
   // A railway bridge does, over its head.
-  for (const { ring, part: which, z } of bridges)
-    if (which && z && isIn(middle(ring, 0), middle(ring, 1))) buildBridge({ ring, part: which, z }, part)
+  const roofs: number[] = []
+  for (const { ring, part: which, z } of bridges) {
+    if (!which || !z || !isIn(middle(ring, 0), middle(ring, 1))) continue
+    buildBridge({ ring, part: which, z }, part)
+    roofs.push(...roofOf({ ring, part: which, z }, [ox, oy]))
+  }
   // ---- Whatever is out at grass ----
   const animals: number[] = []
   for (const shape of shapes) {
@@ -886,6 +892,7 @@ export function buildSquare(source: Source, ox: number, oy: number, day: number)
     animals: new Float32Array(animals),
     cars: new Float32Array(cars),
     walks: new Float32Array(walks),
+    roofs: new Float32Array(roofs),
     parts: Object.fromEntries(
       Object.entries(parts)
         .filter(([, m]) => m.i.length)

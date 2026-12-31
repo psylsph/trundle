@@ -22,6 +22,7 @@ import type {
   Stretch,
   StretchMark,
   OpenRoute,
+  RoadsRidden,
   RouteCard,
   RoutePreview,
   SkipTo,
@@ -148,6 +149,11 @@ export async function rideDetail(file: string): Promise<RideDetail> {
 /** Climbs and sprints ridden. Pretend rides are kept apart. */
 export async function listStretches(simulated: boolean, demo: boolean): Promise<Stretch[]> {
   return invoke('list_stretches', { simulated, demo })
+}
+
+/** Every road ridden so far. */
+export async function roadsRidden(): Promise<RoadsRidden> {
+  return invoke('list_ridden')
 }
 
 /** Those there are to race on the ride under way. */

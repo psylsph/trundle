@@ -32,5 +32,6 @@ pub mod nav;
 pub mod pace;
 pub mod path;
 pub mod physics;
+pub mod ridden;
 pub mod stretch;
 pub mod surface;

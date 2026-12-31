@@ -1,7 +1,7 @@
 <script lang="ts">
   // The display settings, one row each: on the start screen and during a ride.
   import { keep } from './choices'
-  import { DETAILS, display, fillScreen, keepDisplay, SKIES, SOUNDS, TIMES, YEAR } from './display.svelte'
+  import { DETAILS, display, fillScreen, HOME_BY, keepDisplay, SKIES, SOUNDS, TIMES, YEAR } from './display.svelte'
   import { POWER_WINDOWS } from './power'
 
   /** `detailed`: the detailed scenery is on show, whatever Rider’s View is. */
@@ -92,6 +92,14 @@
     data-testid="sounds"
   >
     {#each SOUNDS as [value, label] (value)}
+      <option {value}>{label}</option>
+    {/each}
+  </select>
+</label>
+<label class="row">
+  Take Me Home
+  <select bind:value={display.homeBy} onchange={keepDisplay} {disabled} data-testid="home-by">
+    {#each HOME_BY as [value, label] (value)}
       <option {value}>{label}</option>
     {/each}
   </select>

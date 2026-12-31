@@ -6,7 +6,7 @@ import type { Eye, Level } from './world'
 
 /** Height of a rider's eyes above the road, and how far left of its middle they
  * are on tarmac. Off road there is no side to keep to. */
-const EYE_M = 1.62
+export const EYE_M = 1.62
 const LEFT_M = 1.15
 /** Seconds it takes to cross from one to the other, or most of the way. */
 const DRIFT_S = 1.2

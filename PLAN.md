@@ -356,7 +356,9 @@ gravel 0.009, ground 0.010. This changes speed, for friends too, not what the
 trainer is sent. Unpaved ways are dashed earth lines on the flat map and plain
 earth when tilted, where dashes crawl. At a junction the way straight on never
 leaves tarmac by default if there is a paved way out. Generated routes keep to
-tarmac, or seek tracks with **Off-Road** ticked. They pass the places the rider
+tarmac, or seek tracks with **Off-Road** ticked. With **Quiet Roads** ticked they
+keep off main roads: a metre of A road counts as 6 of lane, a trunk road as 9
+(`wary` in `generate`). They pass the places the rider
 picked, in order; a one way route then ends at the last. The places win over the
 distance: if they alone are longer, that is the route. They are forgotten when
 Trundle closes. Places are picked on a map of the roads, woods, water and
@@ -438,7 +440,10 @@ gradient via the debug panel before any deeper 3D work.
 - "Take me home" (`ride-core::home`, on the shared search in `path`): Dijkstra
   on the graph, preselect each turn; a chosen off-route exit reroutes;
   arriving at home offers to finish. `H` or the button; turning round, in the
-  road or a dead end, must save 250 m; it is not kept across a crash.
+  road or a dead end, must save 250 m; it is not kept across a crash. Under
+  Settings it goes the shortest way or by **Quiet Roads**, with the same costs as
+  a made-up route: on the rider's map a quarter further on average, two thirds at
+  worst.
 
 ### Climbs and sprints
 
@@ -456,6 +461,15 @@ On the ride a card says when one is within 200 m, then the time, the gap to the
 rider's best and the way left, then the result. The best rides along as a ghost,
 unless a whole ride is being raced. The summary gives the ride's results
 against the rides before it, and Past Rides lists every stretch.
+
+### Roads ridden
+
+A tab of Past Rides colours every road ridden on the map round home, and says how
+much of the map that is. `ride-core::ridden` fits each ride to today's roads by
+where it went, as road numbers change when a map is rebuilt; each stretch counts
+once, and skipping ahead leaves a gap. Rides off that map are drawn as they went
+but not counted. Simulated rides show only until there is a real one. Nothing is
+saved: it is worked out from the ride logs each time.
 
 ### GPX
 
@@ -659,12 +673,16 @@ at 1920x1000:
   mirror the sky, with puddles and rings where drops fall (`road.ts`), darker
   ground and walls, no birds, fewer people, rain and hissing tyres to hear.
   Mirrors and drops are left out altogether when dry. On high at 4K it drew as
-  fast as in the dry, on a busy computer; the rider saw 60 fps on high. It also
-  falls under bridges.
+  fast as in the dry, on a busy computer; the rider saw 60 fps on high. Nothing
+  falls or lies under a bridge (`shelter.ts`: the nearest three decks), and the
+  road there is drier. On medium and high, puddles also mirror houses, walls and
+  cars: a second, small picture of those alone, drawn from under the road
+  (`mirror.ts`).
 - **Snow** (31 December 2026; `snow.ts`): one rule for every material lays it on
   what faces the sky, so nothing is built differently; `snowy` takes how much
   lies where. Wheels keep tracks open: two on quiet roads, all but the sides on
-  busy ones (`SNOWED` in `road.ts`). Grass is pressed down, light comes back up
+  busy ones (`SNOWED` in `road.ts`). Clipped hedges take an even
+  dusting: leaf by leaf it looked like camouflage. Grass is pressed down, light comes back up
   off the ground, and tyres crunch. 57-60 fps on high. Any season can have it.
   A side road starts at the edge of the one it joins (`hidden` in `corners.ts`):
   its end used to show through, which only snow made plain. `patch` is a
@@ -680,7 +698,7 @@ at 1920x1000:
   clouds (`summer` in `season.ts`, `dryOn` in `hour.ts`).
 - **Helmets** (31 December 2026; `helmet.ts`): black, with ribs and vents cut
   between them, straps and a dial, in place of an egg.
-- **Left out:** sunbeams through trees (costly) and houses mirrored in puddles.
+- **Left out:** sunbeams through trees (costly).
 
 ## 10. Recording, storage, privacy, Strava
 

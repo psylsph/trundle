@@ -27,6 +27,7 @@ use ride_core::engine::{DebugInfo, Engine, RideAction, RideConfig, SkipTo, Snaps
 use ride_core::generate::Wish;
 use ride_core::gpx::{Matched, Route};
 use ride_core::graph::Dir;
+use ride_core::ridden;
 use ride_core::stretch::{self, Known, Races};
 use ride_core::surface::Surface;
 use ride_data::cache::{AreaCache, CachedSource};
@@ -199,8 +200,11 @@ pub enum RideCmd {
     PauseToggle,
     /// `C`.
     Camera,
-    /// `H`.
-    GoHome,
+    /// `H`; `quiet`: by quiet roads rather than the shortest way.
+    GoHome {
+        #[serde(default)]
+        quiet: bool,
+    },
     /// At the end of a route: start winding down, or stop doing so.
     CoolDown { on: bool },
     /// Debug panel fault buttons (§5).
@@ -1634,6 +1638,69 @@ fn ride_detail(file: String, state: State<'_, AppState>) -> Result<routes::RideD
     Ok(routes::detail(summary, &ride))
 }
 
+/// Where the rider has been, over the map round home. Lines are `[lon, lat]`.
+#[derive(Serialize)]
+struct RoadsRidden {
+    /// How many rides it is from.
+    rides: usize,
+    /// Simulated ones, for want of any other.
+    pretend: bool,
+    roads: serde_json::Value,
+    start: Option<[f64; 2]>,
+    on: Vec<Vec<[f64; 2]>>,
+    off: Vec<Vec<[f64; 2]>>,
+    ridden_m: f64,
+    roads_m: f64,
+}
+
+fn roads_ridden_in(dir: &Path, area: &AreaPack) -> RoadsRidden {
+    let all = rides::read_all_finished(dir);
+    let of = |simulated| -> Vec<_> {
+        let kept = |r: &&(String, Ride)| !r.1.header.demo && r.1.header.simulated == simulated;
+        all.iter().filter(kept).collect()
+    };
+    let mut from = of(false);
+    let pretend = from.is_empty();
+    if pretend {
+        from = of(true);
+    }
+    let tracks: Vec<_> = from
+        .iter()
+        .flat_map(|(_, ride)| rides::tracks(&ride.samples))
+        .collect();
+    let graph = &area.graph;
+    let found = ridden::ridden(graph, &tracks);
+    let to_draw = |lines: Vec<Vec<[f64; 2]>>| {
+        let line = |l: Vec<[f64; 2]>| l.into_iter().map(lonlat).collect();
+        lines.into_iter().map(line).collect()
+    };
+    let map = plan_map_of(area);
+    RoadsRidden {
+        rides: from.len(),
+        pretend: pretend && !from.is_empty(),
+        roads: map.roads,
+        start: map.start,
+        on: to_draw(found.lines(graph)),
+        ridden_m: found.length_m(),
+        off: to_draw(found.off),
+        roads_m: (0..graph.segment_count() as u32)
+            .filter_map(|id| graph.segment(id))
+            .map(|road| road.length_m())
+            .sum(),
+    }
+}
+
+#[tauri::command]
+async fn list_ridden(state: State<'_, AppState>) -> Result<RoadsRidden, String> {
+    let state = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let (area, _) = loader::load(&state.area_dir()).map_err(|e| e.to_string())?;
+        Ok(roads_ridden_in(&state.rides_dir(), &area))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 /// The climbs and sprints ridden, and the rides they are from, oldest first.
 /// Pretend rides only ever race each other.
 fn stretches(dir: &Path, simulated: bool, demo: bool) -> (Vec<(String, i64)>, Vec<Known>) {
@@ -2531,7 +2598,8 @@ async fn ride_command(cmd: RideCmd, state: State<'_, AppState>) -> Result<(), St
             s.engine.press(RideAction::Camera);
         }
         RideCmd::CoolDown { on } => s.engine.press(RideAction::CoolDown(on)),
-        RideCmd::GoHome => {
+        RideCmd::GoHome { quiet } => {
+            s.engine.set_quiet_home(quiet);
             let going = s.engine.way_home().1.is_some();
             s.engine.press(RideAction::GoHome);
             if !going && s.engine.way_home().1.is_none() {
@@ -2946,6 +3014,7 @@ pub fn run() {
             list_rides,
             ride_detail,
             list_stretches,
+            list_ridden,
             add_route,
             make_routes,
             plan_map,
@@ -3165,6 +3234,60 @@ mod tests {
         };
         assert!(fit(&near).unwrap() > 99.0);
         assert!(fit(&far).is_err());
+    }
+
+    #[test]
+    fn roads_ridden_are_from_real_rides_if_there_are_any() {
+        let dir = tempfile::tempdir().unwrap();
+        let area = demo_area().unwrap();
+        let none = roads_ridden_in(dir.path(), &area);
+        assert_eq!((none.rides, none.pretend, none.ridden_m), (0, false, 0.0));
+        let road = area.graph.segment(0).unwrap();
+        let ride = |at: i64, simulated, demo, seconds: u32| {
+            let header = Header {
+                started_unix_ms: at,
+                simulated,
+                demo,
+                trainer: "test".into(),
+                mass_kg: 90.0,
+                feel_pct: 50.0,
+                route: None,
+                from_home: false,
+                ghost: None,
+                max_heart_bpm: None,
+            };
+            let mut log = RideLog::create(dir.path(), &header).unwrap();
+            for i in 1..=seconds {
+                let gone = 5.0 * f64::from(i);
+                log.append(&Sample {
+                    elapsed_s: f64::from(i),
+                    position: road.point_at(gone).0,
+                    at_m: gone,
+                    elevation_m: 0.0,
+                    distance_m: gone,
+                    speed_mps: 5.0,
+                    power_w: 100.0,
+                    cadence_rpm: 80.0,
+                    grade_sent_pct: 0.0,
+                    segment: 0,
+                    forward: true,
+                    connected: true,
+                    heart_rate_bpm: None,
+                })
+                .unwrap();
+            }
+            log.finish().unwrap();
+        };
+        ride(1, false, true, 8);
+        assert_eq!(roads_ridden_in(dir.path(), &area).rides, 0);
+        ride(2, true, false, 8);
+        let pretend = roads_ridden_in(dir.path(), &area);
+        assert!(pretend.pretend && pretend.ridden_m > 30.0);
+        assert!(pretend.ridden_m < pretend.roads_m);
+        ride(3, false, false, 5);
+        let real = roads_ridden_in(dir.path(), &area);
+        assert!((real.rides, real.pretend) == (1, false));
+        assert!(real.ridden_m < pretend.ridden_m && real.on.len() == 1);
     }
 
     #[test]

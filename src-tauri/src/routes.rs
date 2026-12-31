@@ -516,7 +516,8 @@ pub fn make(area: &AreaPack, wish: Wish, via: &[[f64; 2]]) -> Result<Vec<MadeRou
             };
             let way = towards(crate::compass(route.heading));
             let off_road = if wish.off_road { "Off-Road " } else { "" };
-            let name = format!("{km} km {terrain} {off_road}{shape} {way}");
+            let quiet = if wish.quiet { "Quiet " } else { "" };
+            let name = format!("{km} km {terrain} {quiet}{off_road}{shape} {way}");
             MadeRoute {
                 gpx: to_gpx(&name, &preview.line),
                 name,
@@ -721,6 +722,7 @@ mod tests {
                     terrain: Terrain::Rolling,
                     shape: Shape::Loop,
                     off_road: false,
+                    quiet: false,
                     seed: 1,
                 };
                 make(&area, wish, via).unwrap()
@@ -740,6 +742,7 @@ mod tests {
             terrain: Terrain::Rolling,
             shape: Shape::Loop,
             off_road: false,
+            quiet: false,
             seed: 1,
         };
         let problem = make(&area, wish, &[pins[0], [-3.0, 54.0]]).unwrap_err();

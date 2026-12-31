@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import * as THREE from 'three'
-import { buildBridge, corners } from './bridges'
+import { buildBridge, corners, roofOf } from './bridges'
+import { ROOFS, setRoofs } from './shelter'
 import { HEADROOM, offRoad, sweep } from './clear'
 import { boxes, buildHouses, clearOf, joined, stepped } from './houses'
 import { chaseOf, fromChase, fromView, heightAhead, keepLeft, nextLevel, toView } from './eye'
@@ -538,6 +539,22 @@ describe('a railway bridge', () => {
 
   it('has four corners', () => {
     expect(corners(ring)).toHaveLength(4)
+  })
+
+  it('keeps the rain off what is under its deck', () => {
+    const z: [number, number] = [59, 61.3]
+    const roof = roofOf({ part: 'deck', ring, z }, [1000, 2000])
+    expect(roof.slice(0, 2)).toEqual([1010, 2002.5])
+    expect(Math.abs(roof[2])).toBeCloseTo(1)
+    expect(roof.slice(4)).toEqual([10, 2.5, 59, 61.3])
+    expect(roofOf({ part: 'wall', ring, z }, [0, 0])).toEqual([])
+    // Nearest first, and only those near enough to see under.
+    const at = (e: number) => new Float32Array([e, 0, 0, 1, 9, 2, 5, 6])
+    setRoofs([at(500), at(90), at(20)], [0, 0], (e, n) => [e, -n])
+    const { roofAt, roofSize } = ROOFS
+    expect(roofAt.value.map((v) => v.x).slice(0, 2)).toEqual([20, 90])
+    expect(roofAt.value[0].w).toBe(-1)
+    expect(roofSize.value.map((v) => v.x)).toEqual([9, 9, 0])
   })
 
   it('stands in the ground and keeps clear of the road', () => {

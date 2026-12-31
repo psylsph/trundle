@@ -272,7 +272,8 @@ export function createMaterials(look: Look) {
   const lying: Record<string, string> = {
     pavement: `${FLAT} * (.5 + .5 * smoothstep(.25, .6, clump))`,
     hedge: `max(${FLAT}, .3 + .4 * smoothstep(.35, .7, clump))`,
-    clipped: `max(${FLAT}, .12 + .45 * smoothstep(.4, .75, clump))`,
+    // An even dusting: picked out leaf by leaf it looks like camouflage.
+    clipped: `max(${FLAT}, .3 + .15 * clump)`,
   }
   const own = ['main', 'lined', 'plain', 'corner', 'lamp', 'pool']
   for (const [name, m] of Object.entries(parts))

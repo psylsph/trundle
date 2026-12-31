@@ -7,17 +7,26 @@ use serde::Serialize;
 use crate::RecordError;
 use crate::log::{Ride, RideLog, Sample, ends_finished};
 
-/// Every rise added up, but none where the rider skipped ahead: there they
-/// moved much further than they rode.
+/// Whether the rider rode from `a` to `b`. Skipping ahead, they move much
+/// further than they ride.
+fn rode(a: &Sample, b: &Sample) -> bool {
+    let moved = (b.position[0] - a.position[0]).hypot(b.position[1] - a.position[1]);
+    moved <= b.distance_m - a.distance_m + 25.0
+}
+
+/// Where a ride went, in pieces: one more each time the rider skipped ahead.
+pub fn tracks(samples: &[Sample]) -> Vec<Vec<[f64; 2]>> {
+    samples
+        .chunk_by(rode)
+        .map(|piece| piece.iter().map(|s| s.position).collect())
+        .collect()
+}
+
+/// Every rise added up, but none where the rider skipped ahead.
 pub(crate) fn climbing_m(samples: &[Sample]) -> f64 {
-    let ridden = |w: &&[Sample]| {
-        let [a, b] = [w[0].position, w[1].position];
-        let moved = (b[0] - a[0]).hypot(b[1] - a[1]);
-        moved <= w[1].distance_m - w[0].distance_m + 25.0
-    };
     samples
         .windows(2)
-        .filter(ridden)
+        .filter(|w| rode(&w[0], &w[1]))
         .map(|w| (w[1].elevation_m - w[0].elevation_m).max(0.0))
         .sum()
 }
@@ -215,6 +224,10 @@ mod tests {
             s.elevation_m += 60.0;
         }
         assert!((climbing_m(&samples) - climbed).abs() < 0.11);
+        assert_eq!(
+            tracks(&samples).iter().map(Vec::len).collect::<Vec<_>>(),
+            [50, 50]
+        );
     }
 
     #[test]

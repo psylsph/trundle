@@ -26,8 +26,11 @@ import { TRAIL } from '../trail'
 import type { StretchMark } from '../types'
 import { createPost } from './post'
 import { createFalling } from './falling'
+import { EYE_M } from './eye'
 import { buildRibbon, type Way } from './ribbon'
 import { hash, SQUARE } from './util'
+import { createMirror, MIRRORED } from './mirror'
+import { ROOF, setRoofs } from './shelter'
 import { SNOW } from './snow'
 import { airNow, PUDDLES, puddles, RAIN, WET, type Air, type Weather } from './weather'
 
@@ -86,6 +89,7 @@ interface Plot {
   group: THREE.Group
   cells: (Cell & { planted: THREE.Group | null })[]
   people: Walker[]
+  roofs: Float32Array[]
 }
 
 /** Builds things in the background, handing each back to whoever asked. */
@@ -115,6 +119,8 @@ class Builder {
   }
 }
 
+/** What shows in puddles, by material. */
+const TALL = ['walls', 'barn', 'roofs', 'barnRoof', 'trim', 'clipped', 'hedge']
 /** What has tarmac on it. */
 const ROADS = ['main', 'lined', 'plain', 'corner']
 
@@ -157,6 +163,7 @@ export class World {
   private falling = { rain: createFalling('rain'), snow: createFalling('snow') }
   private riders = createRiders(this.scene)
   private marks = createMarks(this.scene)
+  private mirror: ReturnType<typeof createMirror>
   private squares: Builder
   private hillsBuilder: Builder
   private plots = new Map<string, Plot>()
@@ -210,6 +217,8 @@ export class World {
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping
     host.append(this.renderer.domElement)
     this.sky = createSky(this.scene, this.renderer)
+    this.mirror = createMirror(this.renderer, this.scene)
+    this.torch.layers.enable(MIRRORED)
     this.scene.add(this.leaves.mesh, this.falling.rain.mesh, this.falling.snow.mesh, this.torch, this.torch.target)
     this.plants = createPlants(this.renderer, this.look)
     this.behind = treeMaterial(this.plants, this.look, false)
@@ -378,6 +387,7 @@ export class World {
     this.sky.follow(this.camera.position, ahead)
     for (const f of Object.values(this.falling)) f.follow(this.camera.position, ahead, dt)
     this.tend(e, n)
+    if (Math.max(WET.value, SNOW.value) > 0) setRoofs(this.roofs(), [e, n], this.spotOf)
     this.paintWay(left)
     this.riders.draw(company, dt, WINDOWS.lit.value > 0, this.spotOf)
     this.marks.draw(eye, this.spotOf)
@@ -392,6 +402,8 @@ export class World {
     const [bcos, bsin] = [Math.cos(bike.heading), Math.sin(bike.heading)]
     this.torch.position.set(bx, bike.up - 0.5, bz)
     this.torch.target.position.set(bx + bcos * 12, bike.up - 1.9 + Math.tan(bike.pitch) * 12, bz - bsin * 12)
+    if (PUDDLES.value > 0.05 && this.level !== 'low') this.mirror.draw(this.camera, bike.up - EYE_M)
+    else this.mirror.off()
     if (this.post) this.post.render()
     else this.renderer.render(this.scene, this.camera)
   }
@@ -410,6 +422,7 @@ export class World {
     this.birds.dispose()
     this.riders.dispose()
     this.marks.dispose()
+    this.mirror.dispose()
     this.post?.dispose()
     this.squares.stop()
     this.hillsBuilder.stop()
@@ -455,6 +468,10 @@ export class World {
 
   private *people() {
     for (const p of this.plots.values()) yield* p.people
+  }
+
+  private *roofs() {
+    for (const p of this.plots.values()) yield* p.roofs
   }
 
   private spot(e: number, n: number): [number, number] {
@@ -540,6 +557,7 @@ export class World {
       const mesh = new THREE.Mesh(geometry(m), this.materials.parts[name])
       mesh.receiveShadow = true
       mesh.castShadow = !['main', 'lined', 'plain', 'corner', 'track', 'pavement', 'verge', 'path'].includes(name)
+      if (TALL.includes(name)) mesh.layers.enable(MIRRORED)
       if (name === 'pool' || name === 'lamp') mesh.castShadow = mesh.receiveShadow = false
       group.add(mesh)
     }
@@ -551,11 +569,14 @@ export class World {
     }
     const behind = farTrees(trees, [ox, oy], this.plants, this.behind, this.treeShade)
     if (behind) group.add(behind)
-    for (const m of [...this.animals.stand(built.animals), ...this.cars.stand(built.cars)]) group.add(m)
+    const cars = this.cars.stand(built.cars)
+    for (const m of [...this.animals.stand(built.animals), ...cars]) group.add(m)
+    for (const m of behind ? [behind, ...cars] : cars) m.layers.enable(MIRRORED)
     const people = readWalks(built.walks, ox, oy).flatMap((w) => walkersOn(w, this.look.winter))
+    const roofs = Array.from({ length: built.roofs.length / ROOF }, (_, i) => built.roofs.subarray(i * ROOF, (i + 1) * ROOF))
     this.scene.add(group)
     this.sky.changed()
-    this.plots.set(key, { x, y, group, cells: built.cells.map((c) => ({ ...c, planted: null })), people })
+    this.plots.set(key, { x, y, group, cells: built.cells.map((c) => ({ ...c, planted: null })), people, roofs })
   }
 
   private drop(key: string) {

@@ -2,6 +2,21 @@
 
 What each version of Trundle brought, newest first.
 
+## Not Yet Released
+
+### New
+- **Roads Ridden**, under Past Rides: your map with every road you have ridden
+  coloured in, and how much of it you have covered.
+- **Quiet Roads:** tick it to keep made-up routes off main roads. Take Me Home
+  can do the same, under Settings; it is usually a bit further.
+
+### Better
+- Puddles mirror houses, walls and cars as well as the sky.
+
+### Fixed
+- Rain and snow no longer fall under bridges.
+- Clipped hedges no longer look like camouflage in snow.
+
 ## 1.0.0 (31 December 2026)
 
 The first full version: every feature planned for it is built and has been ridden.

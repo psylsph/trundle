@@ -4,6 +4,7 @@ import * as THREE from 'three'
 import colourUrl from './asphalt.jpg'
 import reliefUrl from './asphalt-normal.jpg'
 import { wind } from './draw'
+import { MIRROR, REFLECTED } from './mirror'
 import { MIRROR_ONLY } from './shade'
 import { snowy } from './snow'
 import { PUDDLES, RAIN, WET } from './weather'
@@ -13,7 +14,8 @@ const MEAN = 0.128
 
 /** Water lying on it, and the rings of drops falling in, near enough to see. */
 const WATER = `
-  uniform float wet, raining, puddles, uTime; varying vec2 vLies;
+  uniform float wet, raining, puddles, uTime; varying vec3 vLies;
+  ${REFLECTED}
   float speck(vec2 p){ p = fract(p * vec2(.1031, .1130)); p += dot(p, p.yx + 33.33); return fract((p.x + p.y) * p.x); }
   float lump(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f); return mix(mix(speck(i), speck(i + vec2(1., 0.)), f.x), mix(speck(i + vec2(0., 1.)), speck(i + 1.), f.x), f.y); }
   vec2 rings(vec2 p){
@@ -61,42 +63,55 @@ export function tarmac(map: THREE.Texture, lying: string): THREE.MeshStandardMat
   })
   m.onBeforeCompile = (s) => {
     s.uniforms.grain = { value: grain }
+    Object.assign(s.uniforms, MIRROR)
     s.uniforms.wet = WET
     s.uniforms.raining = RAIN
     s.uniforms.puddles = PUDDLES
     s.uniforms.uTime = wind
     s.vertexShader = s.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec2 vLies;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvLies = (modelMatrix * vec4(position, 1.)).xz;')
+      .replace('#include <common>', '#include <common>\nvarying vec3 vLies;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvLies = (modelMatrix * vec4(position, 1.)).xyz;')
     s.fragmentShader = s.fragmentShader
       .replace('#include <common>', `#include <common>\nuniform sampler2D grain;\n${WATER}`)
       .replace(
         '#include <map_fragment>',
         `#include <map_fragment>
         diffuseColor.rgb *= mix(1., texture2D(grain, vMapUv * vec2(1., 2.)).r / ${MEAN}, .75);
-        float pool = 0.;
+        float pool = 0., damp = wet;
+        vec2 lying = vLies.xz;
         if (wet > 0.) {
-          float lies = lump(vLies * .23) * .62 + lump(vLies * .9 + 7.) * .28 + lump(vLies * 3.1) * .1;
+          // Under a bridge it is wet only from wheels.
+          float dry = sheltered(vLies, vec2(0.));
+          damp *= 1. - .75 * dry;
+          float lies = lump(lying * .23) * .62 + lump(lying * .9 + 7.) * .28 + lump(lying * 3.1) * .1;
           // They dry up from the edges in.
           float edge = mix(.8, .61, puddles);
-          pool = smoothstep(0., .2, puddles) * smoothstep(edge, edge + .11, lies);
-          diffuseColor.rgb *= mix(1., mix(.5, .34, pool), wet);
+          pool = smoothstep(0., .2, puddles) * smoothstep(edge, edge + .11, lies) * (1. - dry);
+          diffuseColor.rgb *= mix(1., mix(.5, .34, pool), damp);
         }`,
       )
-      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = mix(roughness, mix(.42, .07, pool), wet);')
+      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = mix(roughness, mix(.42, .07, pool), damp);')
       .replace(
         '#include <normal_fragment_maps>',
         `#include <normal_fragment_maps>
         if (wet > 0.) {
-          normal = normalize(mix(normal, nonPerturbedNormal, mix(.45, .97, pool) * wet));
-          float close = raining * pool * (1. - smoothstep(7., 16., length(vViewPosition)));
+          normal = normalize(mix(normal, nonPerturbedNormal, mix(.45, .97, pool) * damp));
+          float close = raining * pool * (1. - smoothstep(3., 11., length(vViewPosition)));
           if (close > 0.) {
-            vec2 r = (rings(vLies * 3.2) + rings(vLies * 4.7 + 3.3)) * .16 * close;
+            vec2 r = (rings(lying * 3.2) + rings(lying * 4.7 + 3.3)) * .16 * close;
             normal = normalize(normal + (viewMatrix * vec4(r.x, 0., r.y, 0.)).xyz);
           }
         }`,
       )
-      .replace('#include <lights_fragment_maps>', MIRROR_ONLY)
+      .replace(
+        '#include <lights_fragment_maps>',
+        `${MIRROR_ONLY}
+        if (mirrorOn * pool > .01) {
+          vec3 toward = normalize((vec4(reflect(-geometryViewDir, normalize(mix(normal, nonPerturbedNormal, .6))), 0.) * viewMatrix).xyz);
+          vec4 seen = reflected(vec3(toward.x, max(toward.y, .01), toward.z));
+          radiance = mix(radiance, seen.rgb, seen.a * pool);
+        }`,
+      )
   }
   m.customProgramCacheKey = () => 'tarmac'
   return snowy(m, lying)

@@ -29,7 +29,7 @@ function work({ id, kind, x, y, day, bytes }: Job): [Done, Transferable[]] {
       ...buffers(square.ground),
       ...Object.values(square.parts).flatMap(buffers),
       ...plants.map((a) => a.buffer as ArrayBuffer),
-      ...[square.animals, square.cars, square.walks].map((a) => a.buffer as ArrayBuffer),
+      ...[square.animals, square.cars, square.walks, square.roofs].map((a) => a.buffer as ArrayBuffer),
     ],
   ]
 }

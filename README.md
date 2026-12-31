@@ -33,7 +33,7 @@ Three.js, MapLibre and OpenStreetMap.
 - **Free rides:** choose a direction at every junction, turn round when you
   like, and *Take Me Home* finds the way back. The map grows as you ride.
 - **Made-up routes:** pick a distance, how hilly, loop or one way, on or off
-  road, and any places it should pass.
+  road, by quiet roads if you like, and any places it should pass.
 - **GPX routes:** follow one from anywhere in England, or leave it at any time.
 - **Four views:** 1st person, 3rd person, a 3D map and a flat one.
 - **Detailed scenery:** hedges, houses, gardens and bridges where the map has
@@ -41,6 +41,7 @@ Three.js, MapLibre and OpenStreetMap.
 - **Company:** simulated friends to ride with and draft behind.
 - **Something to race:** climbs and sprints picked out of your past rides, or
   the ghost of a whole one.
+- **Roads ridden:** a map of everywhere you have been, and how much is left.
 - **Gradient Feel:** how much of the true hill the trainer gives you. 100 % is
   the real gradient; the default is a gentler 50 %.
 - **Heart rate:** a Bluetooth strap shows your heart rate and zones.

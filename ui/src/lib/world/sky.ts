@@ -2,6 +2,7 @@
 import * as THREE from 'three'
 import { wind } from './draw'
 import { lightOn, type Hour, type Year } from './hour'
+import { MIRRORED } from './mirror'
 import { teachShadows } from './shade'
 import { hash } from './util'
 import type { Air } from './weather'
@@ -126,6 +127,7 @@ export function createSky(scene: THREE.Scene, renderer: THREE.WebGLRenderer) {
   const all = new THREE.HemisphereLight()
   const fog = new THREE.FogExp2(0)
   scene.add(sun, sun.target, wide, wide.target, all)
+  for (const light of [sun, wide, all]) light.layers.enable(MIRRORED)
   scene.fog = fog
   const sky = dome()
   scene.add(sky)

@@ -42,10 +42,6 @@ Each feature agreed with the rider before it is built.
 
 1. **Waypoints on GPX routes** — generated routes have them (Places to Pass);
    a loaded route could be led through picked places the same way.
-2. **Quiet roads and surfaces** — routing and generation that prefer quiet
-   lanes and known surfaces from the OSM `highway`/`surface` tags the graph
-   already carries; a "quiet roads" switch that accepts a longer route to keep
-   off main roads. Extends `RoadFilter`.
 3. **Voice junction calls** — spoken turn announcements ("in 150 m, turn left
    onto …") over the junction banners, using the system TTS; no audio assets,
    mute switch in settings.
@@ -55,7 +51,6 @@ Each feature agreed with the rider before it is built.
 6. **AI riding friends** — small local models for conversation or pacing
    advice on top of the built-in friends. Offline-first like the map: no
    cloud, local model behind a trait, optional. Never blocks the ride.
-8. **"Roads ridden" map** — what the rider has covered, from the ride logs.
 9. **Weather** (agreed 2026-12-31). Part 1, looks and sounds only, is built:
     Cloudy, Mist, Rain, Snow and Changeable. Part 2, not agreed
     yet: as it is outside, from an online service, and wind you can feel.
@@ -68,6 +63,12 @@ routes directly (partners only, and its terms allow only its own export).
 
 ## Recently done (29–31 December)
 
+- **Roads Ridden**, a tab of Past Rides: the map with every road ridden coloured
+  in, and how much of it that is (PLAN.md §8)
+- **Quiet Roads**: a tick box for made-up routes, and a choice for Take Me Home
+  under Settings (PLAN.md §8). Not yet ridden
+- Rain and snow stay out from under bridges, puddles mirror houses and cars, and
+  clipped hedges look right in snow (PLAN.md §9)
 - **One map of England** (Geofabrik, 1.7 GB) in place of the Overpass servers,
   which were too often busy: it comes with the first map made, carries on if
   interrupted, and is fetched again on a refresh only when over a week old

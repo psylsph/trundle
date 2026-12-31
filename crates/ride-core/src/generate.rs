@@ -66,6 +66,9 @@ pub struct Wish {
     /// Seek out tracks and bridleways; else keep to tarmac.
     #[serde(default)]
     pub off_road: bool,
+    /// Keep off main roads, even where that is much further.
+    #[serde(default)]
+    pub quiet: bool,
     pub seed: u64,
 }
 
@@ -107,23 +110,47 @@ const TARMAC: f64 = 2.5;
 
 /// A metre of this road, in metres of the best there is: quiet lane, or track
 /// when off road.
-fn dislike(tags: &SegmentTags, off_road: bool) -> f64 {
-    let rough = !Surface::of(tags).is_paved();
-    if rough {
-        return if off_road { 1.0 } else { 3.0 };
+fn dislike(tags: &SegmentTags, wish: &Wish) -> f64 {
+    let traffic = if wish.quiet { wary } else { busyness };
+    match (Surface::of(tags).is_paved(), wish.off_road) {
+        (false, true) => 1.0,
+        (false, false) if wish.quiet => wary(tags),
+        (false, false) => 3.0,
+        (true, true) => TARMAC * traffic(tags),
+        (true, false) => traffic(tags),
     }
-    let tarmac = if off_road { TARMAC } else { 1.0 };
-    tarmac * busyness(tags.highway.as_deref())
 }
 
-fn busyness(highway: Option<&str>) -> f64 {
-    match highway.map(|h| h.trim_end_matches("_link")) {
+/// The kind of road, slip roads counted with what they lead to.
+fn class(tags: &SegmentTags) -> Option<&str> {
+    let class = tags.highway.as_deref();
+    class.map(|h| h.trim_end_matches("_link"))
+}
+
+fn busyness(tags: &SegmentTags) -> f64 {
+    match class(tags) {
         Some("trunk") => 4.0,
         Some("primary") => 2.5,
         Some("secondary") => 1.4,
         Some("tertiary" | "unclassified") => 1.0,
         Some("residential" | "living_street") | None => 1.3,
         Some("cycleway") => 1.5,
+        _ => 3.0,
+    }
+}
+
+/// How much further is worth riding on quiet lanes to miss this road.
+pub(crate) fn wary(tags: &SegmentTags) -> f64 {
+    if !Surface::of(tags).is_paved() {
+        return 6.0;
+    }
+    match class(tags) {
+        Some("trunk") => 9.0,
+        Some("primary") => 6.0,
+        Some("secondary") => 3.5,
+        Some("tertiary") => 1.5,
+        Some("unclassified" | "cycleway") => 1.0,
+        Some("residential" | "living_street") | None => 1.2,
         _ => 3.0,
     }
 }
@@ -380,7 +407,7 @@ impl Finder<'_> {
         for &goal in goals {
             let part = cheapest(self.graph, &starts, goal, TURN_M, |id| {
                 let road = self.graph.segment(id);
-                road.map_or(1.0, |s| dislike(&s.tags, self.wish.off_road))
+                road.map_or(1.0, |s| dislike(&s.tags, &self.wish))
                     * self.wish.terrain.stretch(self.steep[id as usize])
                     * if used.contains(&id) { AGAIN } else { 1.0 }
             })?;
@@ -414,7 +441,7 @@ impl Finder<'_> {
                 again += road;
             }
             let tags = &self.graph.segment(leg.0)?.tags;
-            busy += road * (dislike(tags, self.wish.off_road) - 1.0);
+            busy += road * (dislike(tags, &self.wish) - 1.0);
         }
         if length <= 0.0 {
             return None;
@@ -423,7 +450,12 @@ impl Finder<'_> {
         let climb = climbing_m / (length / 1000.0);
         let badness = (length / self.wish.metres - 1.0).abs()
             + 1.5 * again / length
-            + if self.wish.off_road { 0.6 } else { 0.3 } * busy / length
+            + if self.wish.off_road || self.wish.quiet {
+                0.6
+            } else {
+                0.3
+            } * busy
+                / length
             + 0.2 * turned as f64
             + 0.5 * self.wish.terrain.off(climb);
         let route = Generated {
@@ -440,11 +472,14 @@ impl Finder<'_> {
     fn road_near(&self, place: [f64; 2], within_m: f64) -> Option<(SegmentId, f64)> {
         let near = self.graph.within(place, within_m);
         let nearest = |off_road| {
+            let wish = Wish {
+                off_road,
+                ..self.wish
+            };
             near.iter()
                 .filter(|&&(id, ..)| {
                     let road = self.graph.segment(id);
-                    self.through[id as usize]
-                        && road.is_some_and(|s| dislike(&s.tags, off_road) < 2.0)
+                    self.through[id as usize] && road.is_some_and(|s| dislike(&s.tags, &wish) < 2.0)
                 })
                 .min_by(|a, b| a.2.total_cmp(&b.2).then(a.0.cmp(&b.0)))
                 .map(|&(id, at, _)| (id, at))
@@ -527,6 +562,7 @@ mod tests {
             terrain: Terrain::Rolling,
             shape: Shape::Loop,
             off_road: false,
+            quiet: false,
             seed: 1,
         }
     }
@@ -708,6 +744,36 @@ mod tests {
         assert!(on < 0.1, "{on}");
         // No tracks at all: roads, rather than nothing.
         assert_eq!(share(&town(41).0, true), 0.0);
+    }
+
+    #[test]
+    fn quiet_roads_keep_off_the_main_ones() {
+        let (mut area, home) = town(41);
+        // Every other street is a B road, so that missing them takes some doing.
+        for id in 0..area.graph.segment_count() as u32 {
+            let s = area.graph.segment_mut(id).unwrap();
+            let [e, n] = s.points[0];
+            let level = s.points[1][1] == n;
+            let street = (if level { n } else { e } / BLOCK).round() as usize;
+            if id != home && street % 2 == 1 {
+                s.tags.highway = Some("secondary".into());
+            }
+        }
+        let share = |quiet| {
+            let wish = Wish {
+                quiet,
+                ..wish(15_000.0)
+            };
+            let best = generate(&area, home, 100.0, wish, &[]).swap_remove(0);
+            assert!((best.length_m / 15_000.0 - 1.0).abs() < OFFER);
+            let main = best.way.legs.iter().filter(|l| {
+                let tags = &area.graph.segment(l.0).unwrap().tags;
+                matches!(tags.highway.as_deref(), Some("trunk" | "secondary"))
+            });
+            main.count() as f64 / best.way.legs.len() as f64
+        };
+        let (usual, quiet) = (share(false), share(true));
+        assert!(quiet < 0.1 && quiet < usual, "{quiet} {usual}");
     }
 
     #[test]

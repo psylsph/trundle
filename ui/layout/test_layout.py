@@ -48,6 +48,8 @@ window.__TAURI_INTERNALS__ = {
     : { list_stretches: ['A Rather Long Name for a Lane Climb', 'High Street Sprint'].map((name, i) => ({
           name, kind: i ? 'sprint' : 'climb', length_m: 1490, gain_m: 60,
           efforts: [{ file: 'a', started_unix_ms: 1.79e12, time_s: 312 }] })),
+        list_ridden: { rides: 3, pretend: true, start: [-1, 51], on: [ride.line], off: [], ridden_m: 84000, roads_m: 1210000,
+          roads: { type: 'FeatureCollection', features: [{ type: 'Feature', properties: { id: 1, name: 'Lane', class: 'tertiary', rough: false }, geometry: { type: 'LineString', coordinates: ride.line } }] } },
         list_rides: [ride], ride_detail: ride, list_routes: ['Sunday Loop', 'A Rather Long Name for a Route Through Several Villages'].map((title, i) => ({
           name: title, title, distance_m: 42000, saved_unix_ms: 1.79e12, ready: !i,
           line: ride.line.map(([x, y]) => [x - i / 2, y - i / 5]) })),
@@ -189,7 +191,7 @@ class Layout(unittest.TestCase):
             made = ('terrain', 'shape')
             selects = [c for c in page.controls() if c['tag'] == 'select' and c['id'] not in made]
             route = page.js("!!document.querySelector('[data-testid=test-route]')")
-            self.assertEqual(len(selects), 8 if route else 7)
+            self.assertEqual(len(selects), 9 if route else 8)
             self.assertEqual(len({round(c['left']) for c in selects}), 1)
             self.assertEqual(len({round(c['width']) for c in selects}), 1)
 
@@ -209,6 +211,8 @@ class Layout(unittest.TestCase):
             page.click('Past Rides', '.rides li')
             self.check_controls(page)
             page.click('Climbs and Sprints', '[data-testid=stretches] li')
+            self.check_controls(page)
+            page.click('Roads Ridden', '[data-testid=ridden]')
             self.check_controls(page)
             page.js("[...document.querySelectorAll('.rides .buttons button')][0].click()")
             page.wait_for("document.querySelector('.rides li')")

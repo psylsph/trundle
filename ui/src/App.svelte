@@ -64,6 +64,7 @@
     terrain: 'rolling',
     shape: 'loop',
     offRoad: false,
+    quiet: false,
     ...JSON.parse(localStorage.getItem('wish') ?? '{}'),
     seed: Date.now() % 1_000_000,
   })

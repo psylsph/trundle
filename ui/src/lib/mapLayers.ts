@@ -5,6 +5,7 @@
 // crashed the Svelte effect flush and locked the GUI.
 
 import { STRETCH } from './stretches'
+import { TRAIL } from './trail'
 
 export const PATHS = ['footway', 'cycleway', 'path', 'steps']
 
@@ -131,6 +132,19 @@ export function roadLayers(): RoadLayerSpec[] {
       paint: { 'line-color': FILL, 'line-width': width(0) },
     },
   ]
+}
+
+/** Roads the rider has been along, over all the others. */
+export function riddenLayers() {
+  const width = (extra: number) => ['interpolate', ['linear'], ['zoom'], 9, 2 + extra, 14, 5 + extra, 17, 10 + extra, 20, 22 + extra]
+  const line = (id: string, color: string, extra: number) => ({
+    id,
+    type: 'line',
+    source: 'ridden',
+    layout: { 'line-cap': 'round', 'line-join': 'round' },
+    paint: { 'line-color': color, 'line-width': width(extra) },
+  })
+  return [line('ridden-edge', '#ffffff', 2), line('ridden', TRAIL, 0)]
 }
 
 /** The band under the route where there is a climb or a sprint to race. */

@@ -2,6 +2,7 @@
 
 use crate::area::Home;
 use crate::engine::Start;
+use crate::generate::wary;
 use crate::gpx::Matched;
 use crate::graph::{Dir, Graph, SegmentId};
 use crate::path::{From, cheapest};
@@ -22,20 +23,26 @@ pub fn way_to_start(graph: &Graph, home: &Home, route: &Matched) -> Option<Match
                 dir,
                 at_m: home.at_m,
             };
-            way_home(graph, here, route.legs[0].0, route.start_at_m, false)
+            way_home(
+                graph,
+                here,
+                (route.legs[0].0, route.start_at_m),
+                false,
+                false,
+            )
         })
         .min_by(|a, b| a.length_m(graph).total_cmp(&b.length_m(graph)))
 }
 
-/// The shortest way from `here` to `home_at` along `home`, as a route to
-/// follow. Nobody turns round in the road, except at a dead end and, if
+/// The shortest way from `here` to `home`, a road and a place along it, as a
+/// route to follow; `quiet`: by quiet roads, though it is further. Nobody turns round in the road, except at a dead end and, if
 /// `may_turn`, once at the very start.
 pub fn way_home(
     graph: &Graph,
     here: Start,
-    home: SegmentId,
-    home_at: f64,
+    home: (SegmentId, f64),
     may_turn: bool,
+    quiet: bool,
 ) -> Option<Matched> {
     let first = graph.segment(here.segment)?;
     let start = (here.segment, here.dir);
@@ -51,7 +58,11 @@ pub fn way_home(
             cost: TURN_M,
         });
     }
-    let mut legs = cheapest(graph, &starts, (home, home_at), TURN_M, |_| 1.0)?;
+    let per_metre = |id| match graph.segment(id) {
+        Some(road) if quiet => wary(&road.tags),
+        _ => 1.0,
+    };
+    let mut legs = cheapest(graph, &starts, home, TURN_M, per_metre)?;
     let mut turns = Vec::new();
     if legs[0] != start {
         legs.insert(0, start);
@@ -60,8 +71,61 @@ pub fn way_home(
     Some(Matched {
         legs,
         start_at_m: here.at_m,
-        end_at_m: home_at,
+        end_at_m: home.1,
         turns,
         matched: 1.0,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::graph::{Segment, SegmentTags};
+
+    #[test]
+    fn the_quiet_way_home_goes_round_the_main_road() {
+        let mut g = Graph::new();
+        let at = [
+            [0.0, 0.0],
+            [100.0, 0.0],
+            [100.0, 500.0],
+            [1100.0, 500.0],
+            [1100.0, 0.0],
+            [1200.0, 0.0],
+        ];
+        let n = at.map(|p| g.add_node(p));
+        // Straight on by the A road, or round by the lanes, twice as far.
+        let roads = [
+            (0, 1, "unclassified"),
+            (1, 4, "primary"),
+            (1, 2, "unclassified"),
+            (2, 3, "unclassified"),
+            (3, 4, "unclassified"),
+            (4, 5, "unclassified"),
+        ];
+        for (id, (from, to, class)) in (0..).zip(roads) {
+            g.add_segment(Segment {
+                id,
+                from: n[from],
+                to: n[to],
+                points: vec![at[from], at[to]],
+                tags: SegmentTags {
+                    highway: Some(class.into()),
+                    ..SegmentTags::default()
+                },
+            });
+        }
+        g.finish();
+        let here = Start {
+            segment: 0,
+            dir: Dir::Forward,
+            at_m: 50.0,
+        };
+        let by = |quiet| {
+            let way = way_home(&g, here, (5, 50.0), false, quiet).unwrap();
+            way.legs.iter().map(|l| l.0).collect::<Vec<_>>()
+        };
+        assert_eq!(by(false), [0, 1, 5]);
+        assert_eq!(by(true), [0, 2, 3, 4, 5]);
+    }
 }

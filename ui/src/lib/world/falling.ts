@@ -2,6 +2,7 @@
 // flake falls where it is, so that riding faster drives it into the face.
 import * as THREE from 'three'
 import { wind } from './draw'
+import { ROOFS, SHELTER } from './shelter'
 import { LIT } from './sky'
 
 /** Metres; its middle is a little ahead of the eye. */
@@ -38,11 +39,13 @@ export function createFalling(kind: keyof typeof KINDS) {
       uTime: wind,
       fogCol: LIT.fogCol,
       sunCol: LIT.sunCol,
+      ...ROOFS,
       going: { value: new THREE.Vector3() },
       ahead: { value: new THREE.Vector3() },
     },
     vertexShader: `
       attribute vec4 luck; uniform float uTime; uniform vec3 going, ahead; varying float vFaint, vAcross, vAlong;
+      ${SHELTER}
       void main(){
         vec3 box = vec3(${BOX.map((v) => v.toFixed(1)).join(', ')});
         vec3 fall = vec3(${fall.map((v) => v.toFixed(2)).join(', ')}) * (.85 + .3 * luck.w);
@@ -57,6 +60,7 @@ export function createFalling(kind: keyof typeof KINDS) {
         float wide = max(${wide.toFixed(4)}, far * ${least.toFixed(5)}) * (.7 + .6 * luck.w);
         vec3 side = normalize(cross(smear, sight) + 1e-5) * wide;
         vFaint = smoothstep(.5, 1.6, far) * (1. - smoothstep(12., 21., far)) * (.55 + .45 * luck.w) * (${wide.toFixed(4)} / wide * .5 + .5);
+        vFaint *= 1. - sheltered(p, fall.xz / fall.y * -1.);
         vAlong = position.x * 2. - 1.;
         // A flake is as long as it is wide, even when still.
         smear += normalize(smear) * ${kind === 'snow' ? 'wide * 2.' : '0.'};
