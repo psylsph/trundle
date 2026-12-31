@@ -264,11 +264,38 @@
     }
   }
 
+  /** How long the pointer stays after it was last moved. */
+  const POINTER_MS = 3000
+
   // Window blur releases every held key (§5): no stuck brake or sprint.
   function onBlur() {
     send({ kind: 'coast', held: false })
     send({ kind: 'brake', held: false })
   }
+
+  // Full screen: the pointer goes once it has been still a while.
+  $effect(() => {
+    if (!display.full) return
+    const page = document.documentElement.classList
+    let [timer, x, y] = [0, NaN, NaN]
+    const wake = (ev?: PointerEvent) => {
+      // Something moving under a still pointer is reported as a move too.
+      if (ev?.type === 'pointermove' && ev.screenX === x && ev.screenY === y) return
+      if (ev) [x, y] = [ev.screenX, ev.screenY]
+      page.remove('no-pointer')
+      window.clearTimeout(timer)
+      timer = window.setTimeout(() => page.add('no-pointer'), POINTER_MS)
+    }
+    wake()
+    window.addEventListener('pointermove', wake)
+    window.addEventListener('pointerdown', wake)
+    return () => {
+      window.removeEventListener('pointermove', wake)
+      window.removeEventListener('pointerdown', wake)
+      window.clearTimeout(timer)
+      page.remove('no-pointer')
+    }
+  })
 
   // Debug panel message ring: poll at 2 Hz while it is open.
   $effect(() => {
@@ -550,6 +577,9 @@
 {/if}
 
 <style>
+  :global(html.no-pointer, html.no-pointer *) {
+    cursor: none !important;
+  }
   /* Shown only once it has lasted a moment: tiles come and go all the time. */
   .doing {
     position: absolute;

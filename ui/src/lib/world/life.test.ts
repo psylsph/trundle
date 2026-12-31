@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import type { Frame } from '../types'
 import { birdAt, flockOver } from './birds'
 import { faceOf, type Lump } from './face'
+import { Line } from './line'
 import { CAR, CARS, PAINTS, parkAlong, walksAlong, type Street } from './parking'
 import { readWalks, walkersOn, whereAt } from './people'
 import { Traffic } from './traffic'
@@ -215,6 +216,55 @@ describe('others on the road', () => {
   it('are given what room there is on a track', () => {
     for (const { d, left, aside } of ride([0.5], { homes: true, surface: 'gravel' }))
       if (Math.abs(d) < 3) expect(Math.abs(left - aside)).toBeGreaterThan(1)
+  })
+
+  it('never come the wrong way along a one-way road, nor on horseback', () => {
+    // Luck that brings a horse the other way. The one-way part is still to
+    // come, or only just behind.
+    for (const [from, to] of [[140, 600], [0, 60]]) {
+      const traffic = new Traffic(() => 0.1)
+      const faces: number[] = []
+      for (let i = 0; i < 800; i++) {
+        const e = i * 0.4
+        const f = frameAt(e)
+        const step = (x: number) => Math.max(0, Math.ceil((x - e) / 2))
+        const ways = [
+          { from: 0, id: 1, cls: 'primary', one_way: e >= from && e < to },
+          { from: step(from), id: 2, cls: 'primary', one_way: e < to },
+          { from: step(to), id: 3, cls: 'primary', one_way: false },
+        ]
+        traffic.move({ ...f, ways } as Frame, 0.05, false)
+        const [them] = traffic.cyclists()
+        if (them && e < to + 60) faces.push(Math.cos(them.heading))
+        if (e < to) expect(traffic.horses((x, n) => [x, -n])).toEqual([])
+      }
+      expect(faces.length).toBeGreaterThan(0)
+      expect(Math.min(...faces)).toBeGreaterThan(0.9)
+    }
+  })
+
+  it('are passed smoothly, though frames come a third as often as pictures', () => {
+    const traffic = new Traffic(() => 0.9)
+    const line = new Line()
+    const [aside, gap]: number[][] = [[], []]
+    let f = frameAt(0)
+    for (let i = 0; i < 60 * 90; i++) {
+      const dt = 1 / 60
+      if (i % 3 === 0) f = frameAt((i / 60) * 8)
+      traffic.move(f, dt, true)
+      line.move(f, dt)
+      const [them] = traffic.cyclists()
+      if (!them && aside.length) break
+      if (!them) continue
+      aside.push(traffic.aside(0))
+      gap.push(them.e - line.at(f).e)
+    }
+    expect(Math.min(...aside)).toBeLessThan(-1.5)
+    // How much the speed of it changes from one picture to the next.
+    const jolt = (v: number[]) =>
+      Math.max(...v.slice(2).map((x, i) => Math.abs(x - 2 * v[i + 1] + v[i])).slice(5))
+    expect(jolt(aside)).toBeLessThan(0.004)
+    expect(jolt(gap)).toBeLessThan(0.004)
   })
 
   it('are gone after a skip', () => {

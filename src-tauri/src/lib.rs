@@ -23,7 +23,9 @@ use tokio::sync::{Mutex as AsyncMutex, MutexGuard};
 
 use ride_core::area::AreaPack;
 use ride_core::company::{Companion, Friends, Ghost, Pace};
-use ride_core::engine::{DebugInfo, Engine, RideAction, RideConfig, SkipTo, Snapshot, Start};
+use ride_core::engine::{
+    DebugInfo, Engine, RideAction, RideConfig, SkipTo, Snapshot, Start, WayAhead,
+};
 use ride_core::generate::Wish;
 use ride_core::gpx::{Matched, Route};
 use ride_core::graph::Dir;
@@ -118,6 +120,8 @@ pub struct Frame {
     /// The start of that path, for taking corners and placing other riders:
     /// east, north and height, metres.
     pub road: Vec<[f64; 3]>,
+    /// The roads those points are on.
+    pub ways: Vec<WayAhead>,
     /// Ride time, excluding pauses.
     pub elapsed_s: f64,
     /// `[lon, lat]` of the edge of the map, when the road ahead runs out
@@ -1129,6 +1133,7 @@ async fn run_loop(state: AppState) {
                 bearing_deg: compass(snap.heading),
                 ahead: s.engine.profile_ahead(AHEAD_M, AHEAD_STEP_M),
                 road: s.engine.road_ahead(road_m, ROAD_STEP_M),
+                ways: s.engine.ways_ahead(road_m, ROAD_STEP_M),
                 elapsed_s: s.elapsed_s,
                 end_of_map: end_of_map(s, &snap),
                 map_loading: s.map_loading(),

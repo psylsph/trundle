@@ -2,6 +2,24 @@
 
 What each version of Trundle brought, newest first.
 
+## Not Yet Released
+
+### New
+- **Favourites:** star a route under Saved Routes, and it comes first in the Route menu.
+
+### Better
+- The green button says **Ride Now**, whether you start from home or follow a route.
+- In full screen, the mouse pointer disappears during a ride when it is not moving.
+- Movement is smoother in the detailed scenery.
+
+### Fixed
+- Horses and other cyclists no longer come the wrong way round roundabouts or along
+  dual carriageways.
+- Everyone's wheels are on the road, not a little way into it.
+- Friends, and the strip of road to come, go the way you will at a roundabout, not off
+  at its first exit.
+- No more judder when overtaking cyclists and horses.
+
 ## 1.1.0 (31 December 2026)
 
 ### New

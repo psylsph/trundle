@@ -3,7 +3,7 @@
 // be seen: nothing about the ride depends on them.
 import type { Frame } from '../types'
 import { pace, type Clothes, type Figure } from './figures'
-import { Path } from './line'
+import { Path, roadOf } from './line'
 import type { Seen } from './riders'
 import { clamp, lerp, smooth, type Point } from './util'
 
@@ -24,6 +24,8 @@ const PLACES = {
 }
 /** Horses keep further over, and are given more room. */
 const WIDE = 0.25
+/** Seconds to put right most of an error in how far off they are. */
+const TRUE_S = 0.3
 /** Moving over starts this far from them, and is done by here. */
 const BESIDE_M = [15, 5]
 
@@ -41,6 +43,8 @@ const HORSES: [Point, Point][] = [
   [[0.5, 0.49, 0.47], [0.36, 0.35, 0.34]],
   [[0.03, 0.022, 0.018], [0.012, 0.01, 0.009]],
 ]
+/** Which part of a point on the road says so (`roadOf`). */
+const ONE_WAY = 5
 const FLESH: Point = [0.62, 0.36, 0.24]
 
 interface Stranger {
@@ -65,12 +69,17 @@ export class Traffic {
   private behind: Point[] = []
   /** How far ahead of the rider they are. */
   private ahead = 0
+  /** How far the rider is along their road, and seconds since a frame said so.
+   * Only 20 frames a second do: in between, and smoothly, it is worked out. */
+  private mine = 0
+  private since = 0
 
   constructor(private luck: () => number = Math.random) {}
 
   /** Move everyone on by `dt` seconds of the ride. `homes`: people live here,
    * where there are no horses. */
   move(frame: Frame, dt: number, homes: boolean) {
+    this.since += dt
     if (frame !== this.last) this.take(frame)
     if (!this.who) {
       this.wait -= dt
@@ -80,7 +89,12 @@ export class Traffic {
     const { who } = this
     who.at += who.speed * dt * (who.against ? -1 : 1)
     who.went += who.speed * dt
-    this.ahead = who.at - this.along(who.path, frame.road[0])
+    const { speed } = frame.snap
+    const mine = this.along(who.path, frame.road[0]) + speed * Math.min(this.since, 0.1)
+    this.mine += speed * dt
+    const off = mine - this.mine
+    this.mine += Math.abs(off) > 5 ? off : off * (1 - Math.exp(-dt / TRUE_S))
+    this.ahead = who.at - this.mine
     const over = who.at > who.path.end - 1 || who.at < who.path.start + 1
     if (over || this.ahead < GONE_M || this.ahead > LOST_M) this.leave()
   }
@@ -92,7 +106,9 @@ export class Traffic {
 
   private take(frame: Frame) {
     this.last = frame
-    const here = frame.road[0]
+    this.since = 0
+    const road = roadOf(frame)
+    const here = road[0]
     if (!here) return
     const was = this.behind.at(-1)
     const moved = was ? Math.hypot(here[0] - was[0], here[1] - was[1]) : Infinity
@@ -106,9 +122,9 @@ export class Traffic {
     if (!who) return
     // Their road goes on as the rider's does, for as long as it is the same one.
     const end = who.path.pts[who.path.pts.length - 1]
-    const k = frame.road.findIndex((p) => Math.hypot(p[0] - end[0], p[1] - end[1]) < 6)
-    if (k < 0 || k > frame.road.length - 3) return
-    const on = frame.road.slice(k + 1).filter((p) => Math.hypot(p[0] - end[0], p[1] - end[1]) > 6)
+    const k = road.findIndex((p) => Math.hypot(p[0] - end[0], p[1] - end[1]) < 6)
+    if (k < 0 || k > road.length - 3) return
+    const on = road.slice(k + 1).filter((p) => Math.hypot(p[0] - end[0], p[1] - end[1]) > 6)
     if (on.length) {
       const { pts, start } = who.path
       const longer = new Path([...pts, ...on], 0, frame.snap.heading)
@@ -117,7 +133,8 @@ export class Traffic {
   }
 
   private meet(frame: Frame, homes: boolean) {
-    const { road, snap } = frame
+    const { snap } = frame
+    const road = roadOf(frame)
     // Not in the middle of anything, nor where the road is about to end.
     this.wait = 5
     if (road.length < 3 || snap.junction?.dead_end || snap.speed < 1) return
@@ -125,8 +142,11 @@ export class Traffic {
     const path = new Path([...past, ...road], past.length, snap.heading)
     if (path.end < 120) return
     const { luck } = this
-    const horse = !homes && luck() < 0.4
-    const against = luck() < 0.6
+    // Nobody comes the wrong way down a dual carriageway or round a roundabout,
+    // whether still to come or just left behind; nor are those for horses.
+    const single = path.pts.some((p) => p[ONE_WAY])
+    const horse = !homes && luck() < 0.4 && !single
+    const against = luck() < 0.6 && !single
     // Someone going the same way is only met if they are slower.
     const speed = horse ? 1.9 : against ? 5 + 3 * luck() : Math.min(5.5, snap.speed * 0.7)
     const pick = <T>(all: T[]): T => all[Math.min(all.length - 1, Math.floor(luck() * all.length))]
@@ -143,6 +163,7 @@ export class Traffic {
       went: 0,
     }
     this.ahead = this.who.at
+    this.mine = 0
   }
 
   /** How far along a path the rider is: the nearest place on it. */

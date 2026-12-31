@@ -150,6 +150,8 @@ export interface Frame {
   ahead: [number, number][]
   /** The start of the same path: east, north and height, metres. */
   road: [number, number, number][]
+  /** The roads that is along, each from one of its points on. */
+  ways?: { from: number; id: number; cls: string | null; one_way: boolean }[]
   elapsed_s: number
   /** [lon, lat] where the road ahead leaves the map, if it does. */
   end_of_map: [number, number] | null

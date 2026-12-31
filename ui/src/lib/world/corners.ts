@@ -1,6 +1,7 @@
 // The corners where roads meet: the kerb goes round in a curve, the tarmac
 // runs out to it, and the pavement follows it from one road into the other.
 import { BANK, DROPPED, KERB, PAVED, UPSTAND } from './pavement'
+import { CAMBER } from './ranks'
 import type { Road } from './square'
 import { lerp, smooth, type Mesher, type Point } from './util'
 
@@ -28,7 +29,6 @@ const RAMP = 2.8
 /** Its inner edges reach down this far, so that nobody sees in under them. */
 const SKIRT = 0.45
 /** Roads are this much lower at their edges than in the middle (`square.ts`). */
-export const CAMBER = 0.05
 const EDGE = [0, 0.12, 0.25, 0.5, 0.75, 1]
 
 /** One place round the kerb. */

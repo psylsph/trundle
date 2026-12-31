@@ -4,7 +4,7 @@ import * as THREE from 'three'
 import type { StretchMark } from '../types'
 import { STRETCH } from '../stretches'
 import { canvas, picture } from './draw'
-import { halfOf, type Road } from './square'
+import { halfOf } from './ranks'
 
 /** Above the road's own surface, and under the route painted on it, metres. */
 const LIFT = 0.14
@@ -66,7 +66,7 @@ export function createMarks(scene: THREE.Scene) {
 
   function gate(mark: StretchMark, k: number) {
     const { at, heading, cls } = mark.ends[k]
-    const half = halfOf({ cls } as Road)
+    const half = halfOf({ cls })
     const g = new THREE.Group()
     const line = new THREE.Mesh(own(new THREE.PlaneGeometry(half * 2 - 0.1, k ? DEEP : DEEP / 2)), k ? end : start)
     line.rotation.set(-Math.PI / 2, 0, -Math.PI / 2, 'YXZ')

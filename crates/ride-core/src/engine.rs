@@ -142,6 +142,17 @@ pub struct PlaceAhead {
     pub surface: Surface,
 }
 
+/// One of the roads that path is along.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct WayAhead {
+    /// How many steps along the path it begins.
+    pub from: usize,
+    pub id: SegmentId,
+    #[serde(rename = "cls")]
+    pub class: Option<String>,
+    pub one_way: bool,
+}
+
 /// One frame for the UI (§4.1).
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Snapshot {
@@ -696,9 +707,14 @@ impl Engine {
                 return;
             }
             let (segment, dir) = if on_ring {
-                self.ring_step(&ranked)
+                let (next, exit) = self.ring_step(&ranked, self.ring_exit);
+                self.ring_exit = exit;
+                next
             } else if let Some(ring) = nav::roundabout_exits(&self.area.graph, self.seg, self.dir) {
-                self.ring_enter(&ranked, &ring)
+                let chosen = self.chosen.take();
+                let (next, exit) = self.ring_enter((self.seg, self.dir), &ranked, &ring, chosen);
+                self.ring_exit = Some(exit);
+                next
             } else if nav::is_decision(&ranked) {
                 self.turn()
             } else {
@@ -744,15 +760,18 @@ impl Engine {
         (choice.hop.segment, choice.hop.dir)
     }
 
-    /// Fix the roundabout exit on entry and return the first ring segment.
-    fn ring_enter(&mut self, ranked: &[Exit], ring: &[Exit]) -> (SegmentId, Dir) {
-        let idx = self
-            .chosen
-            .take()
-            .or_else(|| self.route_ring((self.seg, self.dir), ring))
-            .unwrap_or_else(|| nav::roundabout_default(&self.area.graph, self.seg, ring))
+    /// Entering a roundabout: the first ring segment, and the exit to take.
+    fn ring_enter(
+        &self,
+        arriving: (SegmentId, Dir),
+        ranked: &[Exit],
+        ring: &[Exit],
+        chosen: Option<usize>,
+    ) -> ((SegmentId, Dir), (SegmentId, Dir)) {
+        let idx = chosen
+            .or_else(|| self.route_ring(arriving, ring))
+            .unwrap_or_else(|| nav::roundabout_default(&self.area.graph, arriving.0, ring))
             .min(ring.len() - 1);
-        self.ring_exit = Some((ring[idx].segment, ring[idx].dir));
         let first = ranked
             .iter()
             .find(|e| {
@@ -764,17 +783,21 @@ impl Engine {
                         .is_some_and(|s| s.tags.roundabout)
             })
             .unwrap_or(&ranked[0]);
-        (first.segment, first.dir)
+        (
+            (first.segment, first.dir),
+            (ring[idx].segment, ring[idx].dir),
+        )
     }
 
     /// At a ring node: leave by the fixed exit if it is here, else carry on.
-    fn ring_step(&mut self, ranked: &[Exit]) -> (SegmentId, Dir) {
-        if let Some(found) = ranked
-            .iter()
-            .find(|e| Some((e.segment, e.dir)) == self.ring_exit)
-        {
-            self.ring_exit = None;
-            return (found.segment, found.dir);
+    /// Where to, and the exit still to come.
+    fn ring_step(
+        &self,
+        ranked: &[Exit],
+        exit: Option<(SegmentId, Dir)>,
+    ) -> ((SegmentId, Dir), Option<(SegmentId, Dir)>) {
+        if let Some(found) = ranked.iter().find(|e| Some((e.segment, e.dir)) == exit) {
+            return ((found.segment, found.dir), None);
         }
         let is_ring = |e: &&Exit| {
             self.area
@@ -783,7 +806,7 @@ impl Engine {
                 .is_some_and(|s| s.tags.roundabout)
         };
         // Started or teleported onto the ring: take the first way off.
-        let next = if self.ring_exit.is_none() {
+        let next = if exit.is_none() {
             ranked.iter().find(|e| !e.uturn && !is_ring(e))
         } else {
             None
@@ -791,7 +814,7 @@ impl Engine {
         let next = next
             .or_else(|| ranked.iter().find(|e| !e.uturn && is_ring(e)))
             .unwrap_or(&ranked[0]);
-        (next.segment, next.dir)
+        ((next.segment, next.dir), exit)
     }
 
     /// Elevation ahead along the path the rider will take if nothing changes:
@@ -813,6 +836,26 @@ impl Engine {
                 Some([e, n, self.area.elev_at(at.segment, at.at_m)?])
             })
             .collect()
+    }
+
+    /// The roads those places are on.
+    pub fn ways_ahead(&self, horizon_m: f64, step_m: f64) -> Vec<WayAhead> {
+        let mut out: Vec<WayAhead> = Vec::new();
+        for (from, (_, at)) in self.path_ahead(horizon_m, step_m).iter().enumerate() {
+            if out.last().is_some_and(|way| way.id == at.segment) {
+                continue;
+            }
+            let Some(road) = self.area.graph.segment(at.segment) else {
+                break;
+            };
+            out.push(WayAhead {
+                from,
+                id: at.segment,
+                class: road.tags.highway.clone(),
+                one_way: road.tags.one_way,
+            });
+        }
+        out
     }
 
     /// The road `ahead_m` along that same path.
@@ -894,6 +937,7 @@ impl Engine {
         let (mut seg, mut dir, mut at) = (self.seg, self.dir, self.at_m);
         let mut chosen = self.chosen;
         let mut then = self.then;
+        let mut ring_exit = self.ring_exit;
         // The leg of the route to look for its next turning back from.
         let mut leg = 0;
         let mut d = 0.0;
@@ -930,7 +974,17 @@ impl Engine {
                 if ranked.is_empty() {
                     return out;
                 }
-                let next = if nav::is_decision(&ranked) {
+                let on_ring = self.area.graph.segment(seg);
+                let on_ring = on_ring.is_some_and(|s| s.tags.roundabout);
+                (seg, dir) = if on_ring {
+                    let (next, exit) = self.ring_step(&ranked, ring_exit);
+                    ring_exit = exit;
+                    next
+                } else if let Some(ring) = nav::roundabout_exits(&self.area.graph, seg, dir) {
+                    let (next, exit) = self.ring_enter((seg, dir), &ranked, &ring, chosen.take());
+                    ring_exit = Some(exit);
+                    next
+                } else if nav::is_decision(&ranked) {
                     let choices = nav::choices(&self.area.graph, seg, dir);
                     let pending = then.take();
                     let idx = chosen
@@ -939,12 +993,10 @@ impl Engine {
                         .unwrap_or(0)
                         .min(choices.len() - 1);
                     then = choices[idx].then.as_ref().map(|e| (e.segment, e.dir));
-                    choices[idx].hop.clone()
+                    (choices[idx].hop.segment, choices[idx].hop.dir)
                 } else {
-                    ranked[0].clone()
+                    (ranked[0].segment, ranked[0].dir)
                 };
-                seg = next.segment;
-                dir = next.dir;
                 at = match dir {
                     Dir::Forward => 0.0,
                     Dir::Reverse => self
@@ -1883,6 +1935,25 @@ mod tests {
         e.press(RideAction::SelectExit(2));
         ride_until(&mut e, |_, e| e.debug().segment >= 5);
         assert_eq!(e.debug().segment, 7);
+    }
+
+    #[test]
+    fn the_roads_ahead_say_where_traffic_goes_one_way() {
+        let e = engine(ring(), 0, 100.0);
+        let ways = e.ways_ahead(300.0, 10.0);
+        let found: Vec<_> = ways.iter().map(|w| (w.id, w.one_way)).collect();
+        // Half way round, and straight on, as it will be ridden.
+        assert_eq!(found, [(0, false), (1, true), (2, true), (6, false)]);
+        assert_eq!((ways[0].from, ways[1].from), (0, 11));
+        assert!(ways[3].from < e.road_ahead(300.0, 10.0).len());
+        // By the exit chosen, before it and on it.
+        let mut e = engine(ring(), 0, 100.0);
+        e.step(0.05, 0.0, RideAction::Camera);
+        e.press(RideAction::SelectExit(2));
+        for on in [0, 1, 2, 3] {
+            ride_until(&mut e, |_, e| e.debug().segment == on);
+            assert_eq!(e.ways_ahead(300.0, 10.0).last().unwrap().id, 7);
+        }
     }
 
     #[test]

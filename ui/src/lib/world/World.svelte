@@ -126,6 +126,7 @@
       const dt = Math.min(0.1, (now - last) / 1000)
       last = now
       if (!frame) return
+      if (!frame.debug.paused) line.move(frame, dt * frame.time_scale)
       shown = glide(shown, toView(eyeOf(frame, line)), dt, SWING.street)
       behind = glide(behind, toView(chaseOf(frame, line)), dt, SWING.street)
       out = keepLeft(out, frame.snap.surface, dt)

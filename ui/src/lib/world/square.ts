@@ -8,7 +8,8 @@
 import { buildBridge, roofOf, type BridgePart } from './bridges'
 import { buildGarden, lawnOf, plotsOf, waysOf, type Door, type Place, type Plot, type Way } from './gardens'
 import { offRoad, SOLID, sweep } from './clear'
-import { buildCorner, CAMBER, cornersOf, lengthOf, type Corner } from './corners'
+import { CAMBER, classOf, halfOf, isKnown, liftOf, rankOf } from './ranks'
+import { buildCorner, cornersOf, lengthOf, type Corner } from './corners'
 import { buildHouses } from './houses'
 import { along, headings } from './join'
 import { buildLamps } from './lamps'
@@ -99,37 +100,8 @@ const PIXELS = 512
 /** Houses are kept this far from the edge of a road, metres. */
 const CLEAR = 0.7
 
-const HALF: Record<string, number> = {
-  motorway: 5.5,
-  trunk: 4,
-  primary: 3.8,
-  secondary: 3.3,
-  tertiary: 2.9,
-  unclassified: 2.3,
-  residential: 2.7,
-  service: 1.8,
-  track: 1.5,
-  bridleway: 1.2,
-}
-/** Bigger roads lie on top where they meet. */
-const RANK: Record<string, number> = {
-  service: 1,
-  residential: 2,
-  living_street: 2,
-  unclassified: 3,
-  tertiary: 4,
-  secondary: 5,
-  primary: 6,
-  trunk: 7,
-  motorway: 8,
-}
 const VERGE = 2.4
 const LAP = 0.04
-const classOf = (road: Road) => (road.cls ?? 'unclassified').replace(/_link$/, '')
-export const halfOf = (road: Road) => HALF[classOf(road)] ?? 1.2
-const rankOf = (road: Road) => RANK[classOf(road)] ?? 0
-/** How far a road lies above its own height, so that crossing ones never tie. */
-const liftOf = (road: Road) => 0.02 + rankOf(road) * 0.014 + (road.id % 5) * 0.0015
 export type Skin = 'main' | 'lined' | 'plain' | 'track'
 export function skinOf(road: Road): Skin {
   if (road.rough) return 'track'
@@ -723,7 +695,7 @@ export function buildSquare(source: Source, ox: number, oy: number, day: number)
   const patchy = (salt: number, size: number, most: number) => (x: number, y: number) =>
     isWood(x, y) || noise((x + ox) / size, (y + oy) / size, salt) > most
   for (const road of [...roads].sort((a, b) => rankOf(b) - rankOf(a) || a.id - b.id)) {
-    if (classOf(road) === 'service' || road.bridge || HALF[classOf(road)] === undefined) continue
+    if (classOf(road.cls) === 'service' || road.bridge || !isKnown(road)) continue
     for (const side of [1, -1]) {
       const o = side * (halfOf(road) + 2.5)
       const line = road.pts.map((p, i) => {

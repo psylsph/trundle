@@ -16,6 +16,7 @@ import { knee } from './riders'
 import { teachShadows } from './shade'
 import type { Companion, Frame } from '../types'
 import { buildLamps, lampsAlong } from './lamps'
+import { liftOf } from './ranks'
 import { levelled, parse, skinOf, type Road } from './square'
 import { LAYER_U, styleOf } from './styles'
 import { clamp, hash, Mesher, rng } from './util'
@@ -736,6 +737,22 @@ describe('other riders', () => {
     expect(jo.heading).toBeCloseTo(Math.PI / 2)
     expect(jo.e).toBeLessThan(20)
     expect(jo.n).toBeCloseTo(20)
+  })
+
+  it('have their wheels on the road as it is drawn, or on the route painted there', () => {
+    const road = [[0, 0, 50], [30, 0, 50]]
+    const heights = ['service', 'tertiary', 'trunk_link'].map((cls) => {
+      const ways = [{ from: 0, id: 0, cls, one_way: false }]
+      const up = (left: number, over = {}) =>
+        new Line().rider({ snap: { position: [0, 0], heading: 0, speed: 7, surface: 'paved', ...over }, road, ways, tel: {}, company: [] } as unknown as Frame, left).up - 50
+      const way = { on_route: true, done: false, remaining_m: 900 }
+      expect(up(0)).toBeCloseTo(liftOf({ id: 0, cls }))
+      expect(up(0)).toBeGreaterThan(up(1.15))
+      expect(up(0.1, { route: way })).toBeCloseTo(0.15)
+      expect(up(1.15, { route: way })).toBeCloseTo(up(1.15))
+      return up(0)
+    })
+    expect(heights).toEqual([...heights].sort((a, b) => a - b))
   })
 
   it('are left out once behind or out of sight', () => {

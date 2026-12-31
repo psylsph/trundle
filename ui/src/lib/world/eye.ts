@@ -53,11 +53,12 @@ export function fromChase(v: View, left: number): Eye {
 }
 
 export function eyeOf(frame: Frame, line: Line): Eye {
-  const here = heightAhead(frame.ahead, 0)
+  const at = line.at(frame)
+  const here = heightAhead(frame.ahead, line.lead)
   return {
-    ...line.at(frame),
+    ...at,
     up: here,
-    pitch: Math.atan((heightAhead(frame.ahead, LOOK_M) - here) / LOOK_M - 0.01),
+    pitch: Math.atan((heightAhead(frame.ahead, line.lead + LOOK_M) - here) / LOOK_M - 0.01),
   }
 }
 

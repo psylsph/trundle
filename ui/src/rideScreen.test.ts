@@ -215,6 +215,39 @@ describe('ride screen', () => {
     expect(cell.textContent).toContain('Finding Heart')
   })
 
+  it('hides a still pointer in full screen, until it moves', () => {
+    const hidden = () => document.documentElement.classList.contains('no-pointer')
+    const move = (screenX: number) => window.dispatchEvent(new MouseEvent('pointermove', { screenX, screenY: 5 }))
+    vi.useFakeTimers()
+    try {
+      const inWindow = ride()
+      vi.advanceTimersByTime(10_000)
+      expect(hidden()).toBe(false)
+      inWindow.unmount()
+
+      display.full = true
+      const { unmount } = ride()
+      move(10)
+      vi.advanceTimersByTime(2_000)
+      expect(hidden()).toBe(false)
+      vi.advanceTimersByTime(2_000)
+      expect(hidden()).toBe(true)
+      // Reported, but it has not moved.
+      move(10)
+      expect(hidden()).toBe(true)
+      move(11)
+      expect(hidden()).toBe(false)
+      vi.advanceTimersByTime(4_000)
+      expect(hidden()).toBe(true)
+      // There again once the ride is over.
+      unmount()
+      expect(hidden()).toBe(false)
+    } finally {
+      display.full = false
+      vi.useRealTimers()
+    }
+  })
+
   it('changes the display during the ride, and keeps it', async () => {
     const { getByTestId, queryByTestId, getByText } = ride()
     getByText('Watts, 3 s')

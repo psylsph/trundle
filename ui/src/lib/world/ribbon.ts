@@ -3,8 +3,8 @@ import { lerp, Mesher, type Mesh, type Point } from './util'
 
 /** Half its width, and how far it is laid above the road: clear of the widest
  * road's own surface, metres. */
-const HALF = 0.2
-const LIFT = 0.15
+export const HALF = 0.2
+export const LIFT = 0.15
 /** How far ahead it is painted, metres. */
 export const AHEAD_M = 700
 /** And how far behind the bike it starts, out of sight of the camera there:
