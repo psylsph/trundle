@@ -9,16 +9,17 @@
     homeLine,
     mapOverlays,
     rideCommand,
-    rideStretches,
+    rideStretches, saveFeel,
     skipAhead,
     teleportAt,
   } from './bridge'
   import Company from './Company.svelte'
   import StretchCard from './StretchCard.svelte'
   import DebugPanel from './DebugPanel.svelte'
-  import { display } from './display.svelte'
+  import { display, keepDisplay } from './display.svelte'
   import { airNow } from './world/weather'
   import DisplaySettings from './DisplaySettings.svelte'
+  import RideSettings from './RideSettings.svelte'
   import { gradeColour, gradeInk } from './elevation'
   import ElevationStrip from './ElevationStrip.svelte'
   import { describeHeart, formatDistance, formatDuration, ZONE_COLOURS } from './format'
@@ -494,6 +495,14 @@
       onchange={() => (document.activeElement as HTMLElement | null)?.blur()}
       data-testid="display-settings"
     >
+      <RideSettings
+        bind:feel={display.feel}
+        bind:homeBy={display.homeBy}
+        onChange={() => {
+          keepDisplay()
+          saveFeel(display.feel).catch(report)
+        }}
+      />
       <DisplaySettings detailed={view === 'tp'} />
     </div>
   {/if}
@@ -674,6 +683,8 @@
     right: 0.6rem;
     width: 25rem;
     max-width: calc(100% - 1.2rem);
+    max-height: calc(100% - 1.2rem);
+    overflow-y: auto;
     box-sizing: border-box;
     display: flex;
     flex-direction: column;

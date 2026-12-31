@@ -89,11 +89,11 @@ Goes on the Submission options page. Testers will not have a trainer, so this ma
 No trainer, account or sign-in is needed to test this app.
 
 1. Start Trundle. If the set-up screen opens, press Cancel.
-2. Under Before You Ride, leave Trainer on "Simulated Bike (Test Mode)".
-3. Press Try the Demo Village. This works with no internet connection.
-4. Press 3 to pedal, and the Up and Down arrow keys to change power. Left and Right choose a way at junctions. Press Finish to end the ride.
+2. On the start screen, leave Trainer on "Simulated Bike (Test Mode)".
+3. Press Set Up Home, search for "Castleton, Derbyshire", choose the first result, click a road and press Save Home.
+4. Press Ride from Home, then 3 to pedal, and the Up and Down arrow keys to change power. Left and Right choose a way at junctions. Press Finish to end the ride.
 
-To test with real maps, press Set Up Home, search for "Castleton, Derbyshire", choose the first result, click a road and press Save Home. This downloads about 3.5 GB the first time: one map of England, and the heights round that place. Maps cover England only.
+Step 3 needs an internet connection. It downloads about 3.5 GB the first time: one map of England, and the heights round that place. Maps cover England only.
 
 Bluetooth is used only to connect to a smart trainer (Wahoo KICKR CORE) and a heart rate strap. Internet access is used only to search for places and download map data.
 

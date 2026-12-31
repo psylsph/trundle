@@ -78,6 +78,8 @@ export const display = $state({
   season: YEAR.find(([s]) => s === season)?.[0] ?? 'now',
   weather: SKIES.find(([w]) => w === weather)?.[0] ?? 'clear',
   sounds: SOUNDS.find(([s]) => s === sounds)?.[0] ?? 'quiet',
+  /** Share of the true gradient the trainer gives, percent; kept by the shell. */
+  feel: 50,
   homeBy: (localStorage.getItem('homeBy') === 'quiet' ? 'quiet' : 'short') as HomeBy,
   full: localStorage.getItem('fullScreen') === 'true',
 })

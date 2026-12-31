@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import App from './App.svelte'
 import Areas from './lib/Areas.svelte'
+import { display } from './lib/display.svelte'
 import type { RideOptions } from './lib/bridge'
 import type { OpenRoute, Progress, RouteWish } from './lib/types'
 
@@ -18,6 +19,9 @@ vi.mock('./lib/bridge', async (original) => ({
     unfinished: [],
   }),
   saveMass: async () => {},
+  saveFeel: async (pct: number) => {
+    feels.push(pct)
+  },
   prepareArea: async () => {
     home.made += 1
     return roads
@@ -43,7 +47,7 @@ vi.mock('./lib/bridge', async (original) => ({
   deleteEngland: async () => {
     kept.england = false
   },
-  listRides: async () => [ride],
+  listRides: async () => [ride, ...pretend],
   exportRide: async (file: string, _: string, trim: boolean) => {
     if (!trim) throw new Error('not private')
     return { path: `/tmp/${file}.fit`, name: 'Ashby Loop' }
@@ -224,6 +228,9 @@ const detail = vi.hoisted(() => ({
   ],
 }))
 
+const feels = vi.hoisted((): number[] => [])
+/** Simulated rides besides the real one. */
+const pretend = vi.hoisted((): object[] => [])
 const saved = vi.hoisted((): string[] => [])
 const titles = vi.hoisted(() => new Map<string, string>())
 const downloads = vi.hoisted((): { file: string; gpx: string }[] => [])
@@ -264,13 +271,13 @@ function labels(root: HTMLElement): string[] {
 
 async function start() {
   const screen = render(App)
-  await screen.findByText('Change Home or Weight')
+  await screen.findByText('Rider and Home')
   return screen
 }
 
 async function setup() {
   const screen = await start()
-  await fireEvent.click(screen.getByText('Change Home or Weight'))
+  await fireEvent.click(screen.getByText('Rider and Home'))
   return screen
 }
 
@@ -278,6 +285,8 @@ beforeEach(() => {
   localStorage.clear()
   saved.length = 0
   asked.length = 0
+  feels.length = 0
+  pretend.length = 0
 })
 
 describe('labels', () => {
@@ -387,10 +396,10 @@ describe('full screen', () => {
   it('has a button to close the app, which a window does not need', async () => {
     const screen = await start()
     expect(screen.queryByText('Quit Trundle')).toBeNull()
-    await fireEvent.change(screen.getByTestId('window'), { target: { value: 'full' } })
+    display.full = true
     await fireEvent.click(await screen.findByText('Quit Trundle'))
     expect(quits).toHaveLength(1)
-    await fireEvent.change(screen.getByTestId('window'), { target: { value: 'window' } })
+    display.full = false
     await vi.waitFor(() => expect(screen.queryByText('Quit Trundle')).toBeNull())
   })
 })
@@ -400,7 +409,7 @@ describe('the ride button', () => {
 
   it('rides from home when there are no saved routes', async () => {
     const screen = await start()
-    expect(screen.queryByTestId('test-route')).toBeNull()
+    expect(screen.queryByTestId('route-choice')).toBeNull()
     await fireEvent.click(screen.getByText('Ride from Home'))
     await screen.findByText('Error: no trainer in tests')
     expect(asked.map((a) => a.route)).toEqual([undefined])
@@ -420,21 +429,31 @@ describe('the ride button', () => {
     expect(asked.map((a) => a.route)).toEqual(['Hills', 'Hills'])
   })
 
-  it('starts from home on the KICKR, or when no route is chosen', async () => {
+  it('starts from home when no route is chosen, and keeps the choice on the KICKR', async () => {
     saved.push('Hills')
     let screen = await start()
-    await choose(await screen.findByTestId('test-route'), '')
+    await choose(await screen.findByTestId('route-choice'), '')
     expect(screen.getByText('Ride from Home')).toBeTruthy()
     screen.unmount()
 
     // Remembered, until another is chosen.
     screen = await start()
-    expect(await screen.findByTestId('test-route')).toHaveProperty('value', '')
-    await choose(screen.getByTestId('test-route'), 'Hills')
+    expect(await screen.findByTestId('route-choice')).toHaveProperty('value', '')
+    await choose(screen.getByTestId('route-choice'), 'Hills')
     expect(screen.getByText('Ride the Route')).toBeTruthy()
 
     await choose(screen.getByTestId('trainer'), 'kickr')
-    expect(screen.queryByTestId('test-route')).toBeNull()
+    expect(screen.getByTestId('route-choice')).toHaveProperty('value', 'Hills')
+    await fireEvent.click(screen.getByText('Ride the Route'))
+    await screen.findByText('Error: no trainer in tests')
+    expect(asked.map((a) => a.route)).toEqual(['Hills'])
+  })
+
+  it('starts from home on the KICKR until a route is chosen', async () => {
+    saved.push('Hills')
+    const screen = await start()
+    await choose(screen.getByTestId('trainer'), 'kickr')
+    expect(await screen.findByTestId('route-choice')).toHaveProperty('value', '')
     await fireEvent.click(screen.getByText('Ride from Home'))
     await screen.findByText('Error: no trainer in tests')
     expect(asked.map((a) => a.route)).toEqual([undefined])
@@ -476,26 +495,58 @@ describe('company', () => {
     expect(asked.at(-1)).toMatchObject({
       ghost: '1.ride',
       friends: ['easy', 'steady', 'brisk'],
-      demo: false,
       resume: null,
     })
   })
 })
 
-describe('heart rate zones', () => {
-  it('take a maximum, kept for next time, and clear one that cannot be', async () => {
-    const screen = await start()
-    await fireEvent.change(screen.getByTestId('heart-choice'), { target: { value: 'strap' } })
-    const box = screen.getByTestId('max-heart') as HTMLInputElement
-    const type = async (value: string) => {
-      await fireEvent.input(box, { target: { value } })
+describe('rider and home', () => {
+  it('keeps the heart rate, feel and way home when saved, and not when cancelled', async () => {
+    const change = async (screen: Awaited<ReturnType<typeof setup>>, heart: string) => {
+      const box = screen.getByTestId('max-heart') as HTMLInputElement
+      await fireEvent.input(box, { target: { value: heart } })
       await fireEvent.change(box)
+      await fireEvent.input(screen.getByTestId('feel'), { target: { value: '80' } })
+      await fireEvent.change(screen.getByTestId('home-by'), { target: { value: 'quiet' } })
+      return box
     }
-    await type('185')
+    const screen = await setup()
+    await change(screen, '185')
+    await fireEvent.click(screen.getByTestId('cancel'))
+    expect(localStorage.getItem('maxHeart')).toBeNull()
+    expect([feels.length, display.homeBy]).toEqual([0, 'short'])
+
+    await fireEvent.click(await screen.findByText('Rider and Home'))
+    // One that cannot be is cleared.
+    expect((await change(screen, '185185')).value).toBe('')
+    await change(screen, '185')
+    await fireEvent.click(screen.getByTestId('save-changes'))
+    await screen.findByTestId('settled')
     expect(localStorage.getItem('maxHeart')).toBe('185')
-    await type('185185')
-    expect(box.value).toBe('')
-    expect(localStorage.getItem('maxHeart')).toBe('')
+    expect(localStorage.getItem('homeBy')).toBe('quiet')
+    expect(feels).toEqual([80])
+    display.homeBy = 'short'
+  })
+})
+
+describe('the start screen', () => {
+  it('asks for a seed only with the simulated bike, and has no demo village', async () => {
+    const screen = await start()
+    expect(screen.getByTestId('seed')).toBeTruthy()
+    await fireEvent.change(screen.getByTestId('trainer'), { target: { value: 'kickr' } })
+    expect(screen.queryByTestId('seed')).toBeNull()
+    expect(screen.queryByText(/Demo/)).toBeNull()
+  })
+
+  it('hides simulated rides if asked, and remembers', async () => {
+    pretend.push({ ...ride, file: '2.ride', simulated: true })
+    const screen = await start()
+    await fireEvent.click(screen.getByText('Past Rides'))
+    await vi.waitFor(() => expect(screen.getAllByText('View')).toHaveLength(2))
+    await fireEvent.click(screen.getByTestId('hide-simulated'))
+    expect(screen.getAllByText('View')).toHaveLength(1)
+    expect(screen.queryByText('Simulated')).toBeNull()
+    expect(localStorage.getItem('hideSimulated')).toBe('true')
   })
 })
 

@@ -9,11 +9,22 @@ What each version of Trundle brought, newest first.
   coloured in, and how much of it you have covered.
 - **Quiet Roads:** tick it to keep made-up routes off main roads. Take Me Home
   can do the same, under Settings; it is usually a bit further.
+- Past Rides can hide simulated rides.
 
 ### Better
+- **A new start screen:** a picture of the road ahead in your season and weather,
+  your ride on the left and new routes on the right.
+- **Fewer questions before a ride.** How the ride looks and sounds is changed during a
+  ride, under Settings, and remembered. Weight, maximum heart rate, Gradient Feel
+  and Take Me Home are under **Rider and Home** (was Change Home or Weight).
+- The Route menu is there with a real trainer too, not only the simulated bike.
+- Gradient Feel can be changed during a ride.
+- The demo village is gone.
 - Puddles mirror houses, walls and cars as well as the sky.
 
 ### Fixed
+- Friends with a pace of their own wait until you pedal, and when you stop. They
+  used to ride off without you.
 - Rain and snow no longer fall under bridges.
 - Clipped hedges no longer look like camouflage in snow.
 

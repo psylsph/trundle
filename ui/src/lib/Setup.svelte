@@ -1,10 +1,13 @@
 <script lang="ts">
   // First run (implementation-plan §5.1): weight, find home,
   // make a map round it, click your own road and pick a direction.
-  import { areaBlocks, homeNow, prepareArea, savedAreas, saveMass, saveSetup, searchPlace, snapRoad } from './bridge'
-  import { areaDownload, closestBearing, compassName, parseLatLon } from './format'
+  import { areaBlocks, homeNow, prepareArea, savedAreas, saveFeel, saveMass, saveSetup, searchPlace, snapRoad } from './bridge'
+  import { keep } from './choices'
+  import { display, keepDisplay } from './display.svelte'
+  import { areaDownload, closestBearing, compassName, parseLatLon, readMaxHeart } from './format'
   import Downloading from './Downloading.svelte'
   import MapView from './MapView.svelte'
+  import RideSettings from './RideSettings.svelte'
   import type { Blocks, HomeNow, OpenArea, Place, Progress, Setup, SetupDraft, Snap } from './types'
 
   interface Props {
@@ -34,6 +37,18 @@
   // unfinished try at another area must not look like what is saved.
   // svelte-ignore state_referenced_locally
   let mass = $state(previous?.mass_kg ?? draft?.mass_kg ?? 85)
+  let maxHeart = $state(readMaxHeart(localStorage.getItem('maxHeart')))
+  let feel = $state(display.feel)
+  let homeBy = $state(display.homeBy)
+
+  /** What is kept apart from home and weight. */
+  async function saveRider() {
+    await saveFeel(feel)
+    Object.assign(display, { feel, homeBy })
+    keepDisplay()
+    keep('maxHeart', String(maxHeart ?? ''))
+  }
+
   /** Of the map being made, for when home on it is saved. */
   let radius = REACH_KM
   /** Another home begun but never saved. */
@@ -129,6 +144,7 @@
   /** Keep the saved home and change the weight; its map again if asked, or gone. */
   function saveChanges(saved: Setup) {
     attempt(async () => {
+      await saveRider()
       if (hasMap && !refresh) {
         await saveMass(mass)
       } else {
@@ -151,6 +167,7 @@
     const s = snap
     if (!s) return
     attempt(async () => {
+      await saveRider()
       await saveSetup({
         mass_kg: mass,
         radius_km: radius,
@@ -163,13 +180,31 @@
 
 {#if !geojson}
   <section class="form">
-    <h1>Set Up Your Rides</h1>
+    <h1>{previous ? 'Rider and Home' : 'Set Up Your Rides'}</h1>
     <section class="card">
       <h2>You</h2>
       <label>
         Rider Plus Bike, kg
         <input type="number" min="30" max="250" bind:value={mass} disabled={busy} />
       </label>
+      <label>
+        Maximum Heart Rate, for Zones
+        <input
+          type="number"
+          min="100"
+          max="230"
+          placeholder="Only With a Heart Rate Strap"
+          bind:value={maxHeart}
+          onchange={() => {
+            // Anything that cannot be one is cleared, not quietly ignored.
+            maxHeart = readMaxHeart(maxHeart)
+          }}
+          disabled={busy}
+          data-testid="max-heart"
+        />
+      </label>
+      <RideSettings bind:feel bind:homeBy disabled={busy} />
+      <p class="muted small">100% is the real hill. It changes only what the trainer pushes back.</p>
     </section>
     <section class="card">
       <h2>Home</h2>
@@ -336,6 +371,16 @@
     display: flex;
     flex-direction: column;
     gap: 0.3rem;
+  }
+  .card :global(.row) {
+    display: grid;
+    grid-template-columns: 8rem minmax(0, 1fr);
+    align-items: center;
+    gap: 0.8rem;
+  }
+  .card :global(.row select) {
+    box-sizing: border-box;
+    width: 100%;
   }
   .check {
     flex-direction: row;

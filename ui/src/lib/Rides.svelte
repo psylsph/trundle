@@ -1,5 +1,6 @@
 <script lang="ts">
   // Past rides, newest first, each exportable as a FIT file for Strava.
+  import { keep } from './choices'
   import { exportRide, listRides } from './bridge'
   import Exported from './Exported.svelte'
   import Ridden from './Ridden.svelte'
@@ -11,6 +12,8 @@
 
   let rides = $state<RideSummary[] | null>(null)
   let trim = $state(true)
+  let hideSim = $state(localStorage.getItem('hideSimulated') === 'true')
+  const shown = $derived((rides ?? []).filter((r) => !(hideSim && r.simulated)))
   let show = $state<'rides' | 'bests' | 'ridden'>('rides')
   /** The file of the ride being exported. */
   let busy = $state<string | null>(null)
@@ -58,6 +61,15 @@
     <input type="checkbox" bind:checked={trim} />
     Leave Out the First and Last 200 m, to Keep Your Front Door Private
   </label>
+  <label>
+    <input
+      type="checkbox"
+      bind:checked={hideSim}
+      onchange={() => keep('hideSimulated', String(hideSim))}
+      data-testid="hide-simulated"
+    />
+    Hide Simulated Rides
+  </label>
   {#if err}<p class="err" data-testid="rides-error">{err}</p>{/if}
   {#if exported}
     <Exported
@@ -66,9 +78,9 @@
       onError={report}
     />
   {/if}
-  {#if rides?.length === 0}<p>No rides yet.</p>{/if}
+  {#if rides && !shown.length}<p>{rides.length ? 'Only simulated rides so far.' : 'No rides yet.'}</p>{/if}
   <ul>
-    {#each rides ?? [] as ride (ride.file)}
+    {#each shown as ride (ride.file)}
       <li>
         <span>
           <b>{rideDate(ride.started_unix_ms)}</b>

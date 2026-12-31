@@ -432,6 +432,11 @@ impl Engine {
         self.area.graph.nearest(pos).map(|(seg, at, _)| (seg, at))
     }
 
+    /// The Gradient Feel slider, percent; the trainer eases over to it.
+    pub fn set_feel(&mut self, slider_pct: f64) {
+        self.cfg.feel.slider_pct = slider_pct;
+    }
+
     /// Debug panel gradient override (§4.4); `None` clears it.
     pub fn set_gradient_override(&mut self, pct: Option<f64>) {
         self.override_grade_pct = pct;

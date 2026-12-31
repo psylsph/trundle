@@ -17,7 +17,6 @@
   } from './lib/bridge'
   import { FRIENDS, pacesOf } from './lib/company'
   import { display, fillScreen } from './lib/display.svelte'
-  import DisplaySettings from './lib/DisplaySettings.svelte'
   import { describeRide, rideDate, readMaxHeart } from './lib/format'
   import Areas from './lib/Areas.svelte'
   import Downloading from './lib/Downloading.svelte'
@@ -27,6 +26,7 @@
   import RoutePreview from './lib/RoutePreview.svelte'
   import Pins from './lib/Pins.svelte'
   import type { Pin } from './lib/pins'
+  import { backdrop, picture } from './lib/backdrop'
   import Rides from './lib/Rides.svelte'
   import Routes from './lib/Routes.svelte'
   import Summary from './lib/Summary.svelte'
@@ -90,21 +90,19 @@
   let busy = $state(false)
   let real = $state(localStorage.getItem('trainer') === 'kickr')
   let heart = $state<HeartChoice>((localStorage.getItem('heart') as HeartChoice | null) ?? 'off')
-  let maxHeart = $state<number | null>(readMaxHeart(localStorage.getItem('maxHeart')))
   let friends = $state(localStorage.getItem('friends') ?? 'none')
-  let feel = $state(50)
   let err = $state<string | null>(null)
   let saved = $state<RideSummary | null>(null)
   /** That setup was saved, until something else is done. */
   let settled = $state<string | null>(null)
   /** Saved routes, newest first. */
   let routes = $state.raw<RouteCard[]>([])
-  /** The route last chosen for test mode: '' for none, null if never chosen. */
-  let testRoute = $state(localStorage.getItem('testRoute'))
-  /** What the ride button follows. Test mode rides a saved route if there is one. */
-  const practice = $derived.by(() => {
-    if (real || testRoute === '') return ''
-    return routes.find((r) => r.name === testRoute)?.name ?? routes[0]?.name ?? ''
+  /** The route last chosen, on either trainer: '' for none, null if never chosen. */
+  let chosen = $state(localStorage.getItem('testRoute'))
+  /** What the ride button follows. Until one is chosen, test mode takes the newest route. */
+  const following = $derived.by(() => {
+    if (chosen === '') return ''
+    return routes.find((r) => r.name === chosen)?.name ?? (real ? '' : (routes[0]?.name ?? ''))
   })
   const unfinished = $derived(app?.unfinished[0] ?? null)
 
@@ -114,7 +112,7 @@
     away = null
     try {
       app = await appInfo()
-      feel = app.feel_pct
+      display.feel = app.feel_pct
       // First run goes straight to setup.
       settingUp = !app.setup || !app.has_area
       opened = null
@@ -133,7 +131,6 @@
   }
 
   interface Ride {
-    demo?: boolean
     /** An unfinished ride to carry on with. */
     resume?: string
     /** A saved route to follow. */
@@ -144,7 +141,7 @@
     ghost?: string
   }
 
-  async function ride({ demo = false, resume, route: along, fromHome, ghost }: Ride = {}) {
+  async function ride({ resume, route: along, fromHome, ghost }: Ride = {}) {
     busy = true
     err = null
     saved = null
@@ -153,15 +150,14 @@
       if (!resume) keep('trainer', real ? 'kickr' : 'sim')
       keep('heart', heart)
       // Kept once ridden, so that a route added later does not take its place.
-      if (along && along === practice) keep('testRoute', along)
+      if (along && along === following) keep('testRoute', along)
       const trainer = await connect(
         {
           seed: Number(seed) || 7,
-          demo,
           real,
-          feelPct: feel,
+          feelPct: display.feel,
           heart,
-          maxHeartBpm: heart === 'off' ? null : readMaxHeart(maxHeart),
+          maxHeartBpm: heart === 'off' ? null : readMaxHeart(localStorage.getItem('maxHeart')),
           resume: resume ?? null,
           route: along,
           fromHome,
@@ -391,10 +387,36 @@
   {:else if showRides}
     <Rides onClose={() => (showRides = false)} onOpen={(file) => (viewing = file)} />
   {:else}
-    <section class="start">
-      <div class="column">
-        <h1>Trundle</h1>
-        <p class="lede">The roads round home, on the turbo.</p>
+    <section
+      class="start"
+      style:background-image="linear-gradient(#14232bd9, #14232b00 32%), url({picture(backdrop(display.season, display.weather, new Date()))})"
+    >
+      <header>
+        <div>
+          <h1>Trundle</h1>
+          <p class="lede">The roads round home, on the turbo.</p>
+        </div>
+        <nav>
+      <button class="ghost" onclick={() => {
+        settled = null
+        settingUp = true
+      }} disabled={busy}>
+        {!app?.setup ? 'Set Up Home' : app.has_area ? 'Rider and Home' : 'Make the Map Again'}
+      </button>
+      <button class="ghost" onclick={() => (showRides = true)} disabled={busy}>
+        Past Rides
+      </button>
+      <button class="ghost" onclick={() => (showAreas = true)} disabled={busy}>
+        Saved Maps
+      </button>
+      {#if display.full}
+        <!-- The window's own close button is out of sight. -->
+        <button class="ghost" onclick={quit}>Quit Trundle</button>
+      {/if}
+        </nav>
+      </header>
+      <div class="panels">
+      <div class="panel kit">
       {#if saved}
         <p class="note" data-testid="ride-saved">Ride saved: {describeRide(saved)}.</p>
       {/if}
@@ -402,7 +424,7 @@
         <p class="note" data-testid="settled">{settled}</p>
       {/if}
       {#if app && !(app.setup && app.has_area)}
-        <!-- Why most of the buttons below cannot be pressed. -->
+        <!-- Why the ride button cannot be pressed. -->
         <p class="note" data-testid="no-area">
           {app.setup
             ? 'The map round your home has been deleted. Make it again to ride or open a route.'
@@ -426,58 +448,16 @@
       {/if}
       <button
         class="go"
-        onclick={() => ride({ route: practice || undefined })}
+        onclick={() => ride({ route: following || undefined })}
         disabled={busy || !app?.setup || !app.has_area}
         data-testid="ride-home"
       >
         {#if busy}
           {real ? 'Finding Trainer…' : 'Loading…'}
         {:else}
-          {practice ? 'Ride the Route' : 'Ride from Home'}
+          {following ? 'Ride the Route' : 'Ride from Home'}
         {/if}
       </button>
-      {#if app?.setup && app.has_area}
-        <Generate
-          bind:wish
-          {busy}
-          places={pins.length}
-          from={away}
-          onPlaces={() => {
-            err = null
-            showPins = true
-          }}
-          onGenerate={generate}
-        />
-      {/if}
-      <button
-        class="ghost"
-        onclick={() => (showRoutes = true)}
-        disabled={busy || !app?.setup || !app.has_area}
-      >
-        Import or Open a Route
-      </button>
-      <button class="ghost" onclick={() => {
-        settled = null
-        settingUp = true
-      }} disabled={busy}>
-        {!app?.setup ? 'Set Up Home' : app.has_area ? 'Change Home or Weight' : 'Make the Map Again'}
-      </button>
-      <button class="ghost" onclick={() => ride({ demo: true })} disabled={busy} data-testid="connect-sim">
-        Try the Demo Village
-      </button>
-      <button class="ghost" onclick={() => (showRides = true)} disabled={busy}>
-        Past Rides
-      </button>
-      <button class="ghost" onclick={() => (showAreas = true)} disabled={busy}>
-        Saved Maps
-      </button>
-      {#if display.full}
-        <!-- The window's own close button is out of sight. -->
-        <button class="ghost" onclick={quit}>Quit Trundle</button>
-      {/if}
-      </div>
-      <div class="column kit">
-      <h2>Before You Ride</h2>
       <label class="row">
         Trainer
         <select
@@ -500,25 +480,6 @@
           {/if}
         </select>
       </label>
-      {#if heart !== 'off'}
-        <label class="row">
-          Maximum Heart Rate
-          <input
-            type="number"
-            min="100"
-            max="230"
-            placeholder="For Zones"
-            bind:value={maxHeart}
-            onchange={() => {
-              // Anything that cannot be one is cleared, not quietly ignored.
-              maxHeart = readMaxHeart(maxHeart)
-              keep('maxHeart', String(maxHeart ?? ''))
-            }}
-            disabled={busy}
-            data-testid="max-heart"
-          />
-        </label>
-      {/if}
       <label class="row">
         Ride With
         <select
@@ -532,26 +493,17 @@
           {/each}
         </select>
       </label>
-      <DisplaySettings disabled={busy} />
-      <label class="row">
-        Gradient Feel
-        <span class="slider">
-          <input type="range" min="0" max="100" step="5" bind:value={feel} disabled={busy} />
-          <span class="value">{feel}%</span>
-        </span>
-      </label>
-      <p class="muted small hint">100% is the real hill. It changes only what the trainer pushes back.</p>
-      {#if !real && routes.length}
+      {#if routes.length}
         <label class="row">
           Route
           <select
-            value={practice}
+            value={following}
             onchange={(e) => {
-              testRoute = e.currentTarget.value
-              keep('testRoute', testRoute)
+              chosen = e.currentTarget.value
+              keep('testRoute', chosen)
             }}
             disabled={busy}
-            data-testid="test-route"
+            data-testid="route-choice"
           >
             {#each routes as { name, title } (name)}
               <option value={name}>{title}</option>
@@ -568,6 +520,30 @@
       {/if}
       {#if err}<p class="err" data-testid="connect-error">{err}</p>{/if}
       </div>
+      {#if app?.setup && app.has_area}
+      <div class="panel">
+        <h2>Somewhere New</h2>
+        <Generate
+          bind:wish
+          {busy}
+          places={pins.length}
+          from={away}
+          onPlaces={() => {
+            err = null
+            showPins = true
+          }}
+          onGenerate={generate}
+        />
+      <button
+        class="ghost"
+        onclick={() => (showRoutes = true)}
+        disabled={busy || !app?.setup || !app.has_area}
+      >
+        Import or Open a Route
+      </button>
+      </div>
+      {/if}
+      </div>
     </section>
   {/if}
 </main>
@@ -583,30 +559,48 @@
     flex-direction: column;
     overflow: auto;
   }
+  /* The road ahead: a panel either side of it, and the riders between. */
   .start {
-    margin: auto;
-    width: min(56rem, 100% - 3rem);
-    display: grid;
-    grid-template-columns: minmax(18rem, 5fr) minmax(24rem, 7fr);
-    gap: 2.5rem;
-    align-items: stretch;
-    padding: 1.5rem 0;
+    box-sizing: border-box;
+    flex: 1 0 auto;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 1.5rem;
+    padding: 1.8rem 2.5rem 2.5rem;
+    background-position: 100% 100%;
+    background-size: cover;
   }
-  .column {
+  .start header {
+    justify-content: space-between;
+    align-items: flex-start;
+    padding: 0;
+    background: none;
+  }
+  nav {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+  }
+  .panels {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 24.5rem));
+    justify-content: space-between;
+    align-items: end;
+    gap: 1rem;
+  }
+  .panel {
     display: flex;
     flex-direction: column;
     gap: 0.7rem;
-  }
-  .kit {
+    padding: 1.2rem;
+    border-radius: 12px;
     background: var(--panel);
-    border-radius: 10px;
-    padding: 1.4rem 1.5rem;
-    gap: 1rem;
   }
   /* One column of names and one of equal-width controls. */
   .kit :global(.row) {
     display: grid;
-    grid-template-columns: 7rem minmax(0, 1fr);
+    grid-template-columns: 6.6rem minmax(0, 1fr);
     align-items: center;
     gap: 0.8rem;
   }
@@ -615,27 +609,14 @@
     box-sizing: border-box;
     width: 100%;
   }
-  .slider {
-    display: flex;
-    align-items: center;
-    gap: 0.7rem;
-  }
-  .slider input {
-    flex: 1;
-    min-width: 0;
-    margin: 0;
-  }
-  .value {
-    min-width: 3rem;
-    text-align: right;
-    font-variant-numeric: tabular-nums;
-  }
-  .hint {
-    margin: -0.5rem 0 0 7.8rem;
+  @media (max-width: 1000px) {
+    .start {
+      padding: 1rem;
+    }
   }
   /* Narrower than the app window allows, but not than a browser tab. */
   @media (max-width: 760px) {
-    .start {
+    .panels {
       grid-template-columns: minmax(0, 1fr);
     }
   }
@@ -644,14 +625,11 @@
     font: 700 4rem/1 var(--figures);
   }
   h2 {
-    margin: 0 0 0.4rem;
-    padding-bottom: 0.7rem;
-    border-bottom: 1px solid var(--edge);
+    margin: 0;
     font-size: 1.35rem;
   }
   .lede {
-    margin: 0 0 0.8rem;
-    color: var(--muted);
+    margin: 0.3rem 0 0;
     font-size: 1.2rem;
   }
   /* The ride button is a green direction sign. */
@@ -723,6 +701,9 @@
   }
   .note p {
     margin: 0 0 0.5rem;
+  }
+  .note button {
+    margin: 0 0.3rem 0.4rem 0;
   }
   main :global(button.ghost) {
     background: var(--panel);

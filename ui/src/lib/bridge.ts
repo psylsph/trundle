@@ -100,25 +100,29 @@ export async function saveMass(massKg: number): Promise<void> {
   await invoke('save_mass', { massKg })
 }
 
+/** Keep the Gradient Feel, and use it at once on a ride under way. */
+export async function saveFeel(feelPct: number): Promise<void> {
+  await invoke('save_feel', { feelPct })
+}
+
 export async function saveSetup(setup: Setup): Promise<void> {
   await invoke('save_setup', { setup })
 }
 
 export interface RideOptions {
   seed: number
-  demo: boolean
   real: boolean
   feelPct: number
   heart: HeartChoice
   /** The rider's highest heart rate, for the zones. */
   maxHeartBpm?: number | null
-  /** An unfinished ride to carry on with; it decides `demo` and `real`. */
+  /** An unfinished ride to carry on with; it decides `real`. */
   resume: string | null
   /** The name of a saved GPX route to follow. */
   route?: string | null
   /** Begin with the way from home to where that route starts. */
   fromHome?: boolean
-  /** A finished ride to race, by file name; it decides `demo`. */
+  /** A finished ride to race, by file name. */
   ghost?: string | null
   /** Friends to ride with, by pace. */
   friends?: string[]

@@ -45,6 +45,9 @@ vi.mock('./lib/bridge', () => ({
     seen.sent.push(to)
     return [4000, 3000]
   },
+  saveFeel: async (pct: number) => {
+    seen.sent.push(pct)
+  },
   fullScreen: async (on: boolean | null) => on ?? true,
   rideCommand: async (cmd: RideCmd) => {
     seen.sent.push(cmd)
@@ -233,9 +236,17 @@ describe('ride screen', () => {
     expect(localStorage.getItem('sceneryDetail')).toBe('high')
     await fireEvent.change(getByTestId('scenery'), { target: { value: 'simple' } })
 
+    expect(seen.sent).toEqual([])
+    const feel = getByTestId('feel')
+    await fireEvent.input(feel, { target: { value: '70' } })
+    await fireEvent.change(feel)
+    expect(seen.sent).toEqual([70])
+    await fireEvent.change(getByTestId('home-by'), { target: { value: 'quiet' } })
+    expect(localStorage.getItem('homeBy')).toBe('quiet')
+    display.homeBy = 'short'
+
     await fireEvent.keyDown(window, { code: 'Escape' })
     expect(queryByTestId('display-settings')).toBeNull()
-    expect(seen.sent).toEqual([])
   })
 
   it('offers the way home, then shows it in place of the route', async () => {

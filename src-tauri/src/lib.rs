@@ -234,7 +234,6 @@ enum HeartChoice {
 #[serde(rename_all = "camelCase")]
 struct RideOptions {
     seed: u64,
-    demo: bool,
     real: bool,
     feel_pct: f64,
     heart: HeartChoice,
@@ -2290,8 +2289,21 @@ async fn save_setup(setup: Setup, state: State<'_, AppState>) -> Result<(), Stri
     Ok(())
 }
 
-/// Connect the chosen bike and start riding, from home or round the demo
-/// village. `seed` fixes the noise stream so two runs are byte-identical (§5).
+/// Keep the Gradient Feel for next time, and use it at once on a ride under way.
+#[tauri::command]
+async fn save_feel(feel_pct: f64, state: State<'_, AppState>) -> Result<(), String> {
+    let feel_pct = feel_pct.clamp(0.0, 100.0);
+    state
+        .store
+        .put("feel", &feel_pct.to_string())
+        .map_err(|e| e.to_string())?;
+    if let Some(s) = state.session.lock().await.as_mut() {
+        s.engine.set_feel(feel_pct);
+    }
+    Ok(())
+}
+
+/// Connect the chosen bike and start riding from home. `seed` fixes the noise stream so two runs are byte-identical (§5).
 /// `resume` names an unfinished ride to carry on with; that ride then decides
 /// the place and the kind of trainer.
 #[tauri::command]
@@ -2302,7 +2314,6 @@ async fn connect(
 ) -> Result<TrainerInfo, String> {
     let RideOptions {
         seed,
-        demo,
         real,
         feel_pct,
         heart,
@@ -2358,7 +2369,7 @@ async fn connect(
                 rides::read_finished(&state.rides_dir(), file).map_err(|e| e.to_string())?;
             (earlier.header.demo, real && !earlier.header.demo)
         }
-        (None, None) => (demo, real),
+        (None, None) => (false, real),
     };
     let map_dir = match demo {
         true => state.area_dir(),
@@ -3008,6 +3019,7 @@ pub fn run() {
             home_now,
             save_setup,
             save_mass,
+            save_feel,
             kept_choices,
             keep_choices,
             save_unfinished,

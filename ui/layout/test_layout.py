@@ -141,7 +141,7 @@ class Page:
 
     def open_setup(self):
         self.js("[...document.querySelectorAll('button')]"
-                ".find((b) => b.textContent.includes('Change Home')).click()")
+                ".find((b) => b.textContent.includes('Rider and Home')).click()")
         self.wait_for("document.querySelector('.form')")
 
     def controls(self):
@@ -174,7 +174,7 @@ class Layout(unittest.TestCase):
             if c['tag'] == 'select':
                 # WebKitGTK's own menu list adds padding and clips the text.
                 self.assertEqual(c['appearance'], 'none', name)
-                if c['id'] == 'test-route':
+                if c['id'] == 'route-choice':
                     # Named by the rider, so any length: shortened with dots.
                     self.assertEqual(c['ending'], 'ellipsis', name)
                 else:
@@ -190,21 +190,11 @@ class Layout(unittest.TestCase):
             # The settings share one column: same left edge, same width.
             made = ('terrain', 'shape')
             selects = [c for c in page.controls() if c['tag'] == 'select' and c['id'] not in made]
-            route = page.js("!!document.querySelector('[data-testid=test-route]')")
-            self.assertEqual(len(selects), 9 if route else 8)
+            self.assertEqual(len(selects), 4)
             self.assertEqual(len({round(c['left']) for c in selects}), 1)
             self.assertEqual(len({round(c['width']) for c in selects}), 1)
 
         self.every_page(check)
-
-    def test_route_choice_is_for_test_mode(self):
-        for trainer, there in (('kickr', False), ('sim', True)):
-            page = Page(self.url, SIZES[0], trainer)
-            try:
-                self.assertEqual(
-                    page.js("!!document.querySelector('[data-testid=test-route]')"), there)
-            finally:
-                page.close()
 
     def test_summary_screen(self):
         def check(page):

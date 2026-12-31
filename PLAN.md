@@ -192,7 +192,8 @@ signedness, `0x11` latency, time widths) live in `fixtures/ftms/byte-layout.md`
 
 ### Gradient feel
 
-- **Gradient feel** slider, 0–100 %, default 50 %. Scales what the trainer
+- **Gradient feel** slider, 0–100 %, default 50 %, under Rider and Home and in
+  Settings during a ride. Scales what the trainer
   receives, not the on-screen gradient or virtual speed.
 - Pipeline: engine target → 0.5 s look-ahead (tunable) → feel scale →
   rate-limit 2 pp/s → clamp to reported range → send at ≤2 Hz on change.
@@ -229,8 +230,9 @@ Data back, so test mode exercises everything except the radio.
 
 ### Route
 
-Test mode follows a saved GPX route when there is one, so that it has real hills
-and turns to ride. It is picked on the start screen; the one last ridden is kept.
+The start screen has a menu of saved routes, whichever trainer is used, and keeps
+the choice. Until one is chosen the KICKR starts from home, and test mode follows
+the newest route, so that it has real hills and turns to ride.
 Routes stay in the app data dir, never in the repo: they show where the rider
 lives.
 
@@ -320,7 +322,9 @@ gravel, 38 on gravel and 32 on ground. The screen says Braking; friends brake to
 **Drafting** (`company.rs`). Behind another rider CdA is up to 35 % less, fading
 over about 6 m and gone by 20; more riders in front add a little, to 40 % at
 most. A Match My Pace group keeps within 4 to 7 m on tarmac, two by two, and
-strings out off road. The screen says how much less wind there is.
+strings out off road. The screen says how much less wind there is. Friends with
+their own pace sit up once 40 m ahead (80 off road), and while the rider stands
+still so does everyone else, those behind coming up first.
 
 ## 7. Map and elevation data
 
@@ -548,8 +552,12 @@ Visual stages:
   - Ride sounds (`sound.ts`) are made with Web Audio, not recordings, and follow
     speed, surface and coasting (under 5 W). On, at the quiet level, by default; if they cannot be
     played the ride is silent and nothing else changes.
-  - Settings (window, power shown, rider's view, scenery detail, sounds) can be
-    changed during a ride: Settings button or D. F11 fills the screen. Automatic
+  - Settings (gradient feel, take me home, window, power shown, rider's view,
+    scenery detail, sounds) are changed during a ride, and kept: Settings button
+    or D. The start screen is a picture of one bend in the Peak District, never
+    of home, in the rider's season and weather (`backdrop.ts`), with the ride on
+    the left and new routes on the right. It asks only what a ride has to know first. Weight,
+    highest heart rate, gradient feel and take me home are under Rider and Home. F11 fills the screen. Automatic
     detail steps down when slow; a chosen level stays.
   - `ride-data::scene` cuts the map into 240 m squares aligned to BNG metres
     (roads, shapes, heights on a 4 m grid); a web worker (`ui/src/lib/world/`)

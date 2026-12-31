@@ -40,7 +40,7 @@ const CLOSE_M: [f64; 2] = [5.0, 20.0];
 const FAR_M: [f64; 2] = [40.0, 80.0];
 /// This far off is worth a remark.
 const APART_M: [f64; 2] = [30.0, 80.0];
-/// They never let the gap grow beyond this.
+/// They never fall further behind than this.
 const TETHER_M: f64 = 150.0;
 /// Where each of a group matching the rider's pace rides: metres ahead. Most are
 /// in front, where they can be seen; no two are close enough to touch.
@@ -48,6 +48,10 @@ const PLACES_M: [f64; 5] = [7.0, 10.5, -4.0, 14.0, -7.5];
 /// On the road they ride two abreast, wheel to wheel. The screens put the first
 /// and fourth in the rider's own line, and the others beside it.
 const ROAD_PLACES_M: [f64; 5] = [4.0, 4.3, -3.0, 7.0, 7.3];
+/// Slower than this the rider is standing still, m/s, and so does everyone else:
+/// those behind come up first, to this far back.
+const STANDING: f64 = 0.5;
+const STOPS_BEHIND_M: f64 = 3.0;
 /// They drift this far about it, each in their own time, so they look alive.
 const DRIFT_M: [f64; 2] = [0.2, 0.8];
 const DRIFT_S: f64 = 23.0;
@@ -287,6 +291,14 @@ impl Friends {
                 None => (0.0, Surface::Paved),
             };
             let f = &mut self.friends[i];
+            // Never off without the rider.
+            let to_come = -f.ahead_m - STOPS_BEHIND_M - 2.0 * i as f64;
+            if snap.speed < STANDING && to_come <= f.v * f.v / (2.0 * BRAKES) {
+                f.v = (f.v - BRAKES * dt).max(0.0);
+                f.ahead_m += (f.v - snap.speed) * dt;
+                continue;
+            }
+            let was = f.v;
             let free = physics::step(
                 &self.rider.on(surface),
                 f.v,
@@ -298,10 +310,11 @@ impl Friends {
             // Behind, they brake where the rider does, near enough.
             let safe = engine.safe_speed(ahead_m.max(0.0), free);
             f.v = pace::brake(f.v, free, safe, surface, dt);
-            // At the end of the tether they go at the rider's speed.
-            if (f.ahead_m >= TETHER_M && f.v > snap.speed)
-                || (f.ahead_m <= -TETHER_M && f.v < snap.speed)
-            {
+            // Far enough in front, they sit up until the rider is with them; at
+            // the end of the tether behind, they go at the rider's speed.
+            if f.ahead_m >= FAR_M[off_road] && f.v > snap.speed {
+                f.v = (was - BRAKES * dt).max(snap.speed).min(f.v);
+            } else if f.ahead_m <= -TETHER_M && f.v < snap.speed {
                 f.v = snap.speed;
             }
             f.ahead_m += (f.v - snap.speed) * dt;
@@ -318,7 +331,7 @@ impl Friends {
             + DRIFT_M[off_road] * swing.sin();
         let closing = ((place - f.ahead_m) * CLOSING).clamp(-CLOSING_MAX, CLOSING_MAX);
         // Nobody creeps about while the rider stands still.
-        let want = if speed < 0.5 {
+        let want = if speed < STANDING {
             0.0
         } else {
             (speed + closing).max(0.0)
@@ -622,7 +635,10 @@ mod tests {
             let all = friends.companions(&engine);
             assert_eq!(all.len(), 2);
             for c in all {
-                assert!(c.ahead_m.abs() <= TETHER_M + 1.0, "{power_w} W: {c:?}");
+                assert!(
+                    c.ahead_m <= FAR_M[0] + 5.0 && c.ahead_m >= -TETHER_M - 1.0,
+                    "{power_w} W: {c:?}"
+                );
                 let x = engine.pose().0[0];
                 assert!(
                     (c.position[0] - x - c.ahead_m).abs() < 3.0,
@@ -631,6 +647,40 @@ mod tests {
             }
             assert!(heard.len() > 1, "{heard:?}");
         }
+    }
+
+    #[test]
+    fn everyone_waits_until_you_pedal_and_when_you_stop() {
+        let all = [Pace::Easy, Pace::Steady, Pace::Brisk, Pace::Match];
+        let mut engine = engine(road(20_000.0));
+        let mut friends = Friends::new(&all, RiderParams::default());
+        let places = |f: &Friends| f.friends.iter().map(|f| f.ahead_m).collect::<Vec<_>>();
+        let lined_up = places(&friends);
+        let mut go = |friends: &mut Friends, power_w: f64, seconds: u32| {
+            for _ in 0..seconds * 20 {
+                let snap = engine.step(0.05, power_w, RideAction::Camera);
+                friends.step(0.05, &engine, &snap);
+            }
+        };
+        go(&mut friends, 0.0, 60);
+        assert_eq!(places(&friends), lined_up);
+        assert!(friends.saying.is_none());
+
+        // Rolling to a stop, nobody rides off, or on once the rider stands.
+        go(&mut friends, 170.0, 60);
+        assert!(friends.friends.iter().all(|f| f.v > 3.0));
+        go(&mut friends, 0.0, 400);
+        let stood = places(&friends);
+        assert!(friends.friends.iter().all(|f| f.v == 0.0), "{friends:?}");
+        assert!(stood.iter().all(|m| *m < FAR_M[0] + 10.0), "{stood:?}");
+        go(&mut friends, 0.0, 60);
+        assert_eq!(places(&friends), stood);
+
+        // Those left behind come up to the rider, and stop there.
+        friends.friends[0].ahead_m = -60.0;
+        go(&mut friends, 0.0, 60);
+        let back = friends.friends[0].ahead_m;
+        assert!((-5.0..-1.0).contains(&back), "{back}");
     }
 
     #[test]
