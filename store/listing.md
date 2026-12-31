@@ -1,4 +1,4 @@
-# Microsoft Store Listing (Version 0.1.9)
+# Microsoft Store Listing (Version 1.0.0)
 
 Each part matches a box on the Store listing page in Partner Center.
 
@@ -24,7 +24,7 @@ OR FOLLOW A ROUTE
 Ask for a route by distance, terrain and shape, on or off road, and Trundle makes one up from your door. Or import a GPX file and ride that.
 
 SEE WHERE YOU ARE
-Switch between a flat map, a 3D map and the rider's view. Turn on Detailed Scenery (a trial feature that likes a good graphics card) for hedges, trees, houses and changing light.
+Switch between a flat map, a 3D map and the rider's view. Turn on Detailed Scenery (it likes a good graphics card) for hedges, trees and houses, through the seasons, the time of day and the weather.
 
 COMPANY IF YOU WANT IT
 Ride with simulated friends at an easy, steady or brisk pace, or a group that matches yours. Or race the ghost of one of your own past rides.
@@ -93,7 +93,7 @@ No trainer, account or sign-in is needed to test this app.
 3. Press Try the Demo Village. This works with no internet connection.
 4. Press 3 to pedal, and the Up and Down arrow keys to change power. Left and Right choose a way at junctions. Press Finish to end the ride.
 
-To test with real maps, press Set Up Home, search for "Castleton, Derbyshire", choose the first result, click a road and press Save Home. At the smallest radius (5 km) this downloads about 0.5 GB. Maps cover England only.
+To test with real maps, press Set Up Home, search for "Castleton, Derbyshire", choose the first result, click a road and press Save Home. This downloads about 3.5 GB the first time: one map of England, and the heights round that place. Maps cover England only.
 
 Bluetooth is used only to connect to a smart trainer (Wahoo KICKR CORE) and a heart rate strap. Internet access is used only to search for places and download map data.
 

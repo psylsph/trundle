@@ -273,6 +273,8 @@ jobs:
           tag_name: ${{ github.ref_name }}
           name: "Trundle ${{ github.ref_name }}"
           body: |
+            What is new: [CHANGELOG.md](https://github.com/psylsph/trundle/blob/main/CHANGELOG.md)
+
             ## Which file should I download?
 
             | File prefix | Platform |

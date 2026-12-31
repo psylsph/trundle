@@ -1,0 +1,115 @@
+# Change Log
+
+What each version of Trundle brought, newest first.
+
+## 1.0.0 (31 December 2026)
+
+The first full version: every feature planned for it is built and has been ridden.
+
+### New
+- **One map of England** for roads and buildings, 1.7 GB, downloaded with your
+  first map. It replaces map servers that were often too busy to answer, and
+  nobody is told which part of it you use. Saved Maps lists it, and clears up
+  unfinished downloads.
+- **Weather** in the detailed scenery: Clear, Cloudy, Mist, Rain, Snow or
+  Changeable, which goes from one to another as you ride. It changes what you
+  see and hear, never how the ride feels.
+- **Summer sunshine:** a higher, stronger sun and a bluer sky from June to August.
+- Riders wear proper helmets, with vents and straps.
+- This change log.
+
+### Better
+- Setup shows where home is, no longer asks for an area size, and says when it
+  has saved.
+- Rides start in 1st person.
+- Pavements and kerbs go round corners in a curve, and driveways reach the road.
+- The F1 Debug button is gone from the ride screen. The F1 key still opens the panel.
+
+### Fixed
+- The end of a side road no longer pokes through the road it joins.
+
+## 0.1.12 (31 December 2026)
+
+- Passing cyclists wave, and you wave back.
+- People have faces, and horses walk.
+- Parked cars are smoother, reflect the street, and there are fewer of them.
+- On Linux, Trundle draws on the separate graphics card if there is one.
+
+## 0.1.11 (30 December 2026)
+
+- Climbs and sprints to race against your own best time.
+- Scenery that follows the seasons, or the one you choose.
+- Life on the road: cyclists, people walking, horses, parked cars, sheep and birds.
+- 3rd person view, from behind your bike.
+- Braking for bends, and an easier ride close behind others.
+- Heart rate zones in colour, and a shorter bar at the top of the ride.
+- Rooms behind windows, brick bridges and drop handlebars.
+- Exported rides carry a name.
+
+## 0.1.10 (30 December 2026)
+
+- Places to Pass: made-up routes go by landmarks and cafes picked on the map.
+- Routes from anywhere in England, not only from home.
+- Fixed cliffs that now and then showed beside the road in the 3D map.
+- Licensed under the GPL, version 3.
+
+## 0.1.9 (30 December 2026)
+
+- Houses of many kinds, with gardens, and thicker grass.
+- Stronger daylight, with shadows into the distance.
+- Off-road rides keep to the middle of the track.
+
+## 0.1.8 (30 December 2026)
+
+- Routes from komoot, by way of your browser.
+- Names for saved routes, and a map of each.
+
+## 0.1.7 (30 December 2026)
+
+- A route away from home gets a map of its own.
+- Roads no longer run through houses.
+- Plainer messages about what the map is doing.
+
+## 0.1.6 (30 December 2026)
+
+- Ride sounds: wind, tyres, loose stones and the freewheel.
+- Home areas out to 10 km, and frames a second in the corner.
+- The 3D ground takes a quarter of the memory it did.
+
+## 0.1.5 (30 December 2026)
+
+- Detailed scenery: tarmac, pavements, houses, trees, bridges, time of day and
+  street lights, all built from the map.
+- Off-road riding: bridleways and byways, with slower ground.
+- Buildings from Ordnance Survey where OpenStreetMap has none.
+- Downloaded Maps: see, delete or move home to the areas you have.
+- Settings during a ride, and full screen.
+
+## 0.1.4 (29 December 2026)
+
+- Heart rate zones during the ride and in the summary.
+- Skip ahead along a route.
+- At the end of a route: finish, cool down or keep riding.
+- Export a ride as plain indoor cycling, without its map.
+
+## 0.1.3 (29 December 2026)
+
+- Ride with a group of friends that matches your pace.
+- Railway bridges over the roads in the 3D map.
+
+## 0.1.2 (29 December 2026)
+
+- The 3D ground is drawn faster, and roads pass under railways properly.
+
+## 0.1.1 (29 December 2026)
+
+- Generate Route: made to order by distance, hills and shape.
+- Riding friends, the ghost of a past ride, and Take Me Home.
+- GPX routes to follow, and a summary after each ride.
+- More map loads by itself as you near its edge.
+
+## 0.1.0 (29 December 2026)
+
+- The first version: ride the real roads round home on a Wahoo KICKR CORE, with
+  resistance that follows the true gradient. Junction choices, 2D and 3D maps,
+  heart rate, ride recording, and FIT export.

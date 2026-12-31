@@ -4,7 +4,8 @@ What to do next, in priority order, plus live status. The stable spec — what
 the app is, the decisions behind it, and how it is built — is in
 [PLAN.md](PLAN.md).
 
-Status as of 31 December 2026, version 0.1.12.
+Status as of 31 December 2026, version 1.0.0. What each version
+brought is in [CHANGELOG.md](CHANGELOG.md).
 
 ## Where we are
 
@@ -191,7 +192,7 @@ routes directly (partners only, and its terms allow only its own export).
 | 9 | Real trainer: `FtmsTrainer` + `BtleLink`, reconnect/fade/auto-pause, feel slider | ✅ (Stage 3 gate met: 56-minute ride) |
 | 10 | v1: recorder + crash recovery, past rides + FIT, heart rate, summary, GPX, take me home, generated routes, friends/ghost | ✅ |
 | 11 | Stage B pitched map live; Stage C built and checked on Windows | ✅ |
-| 12 | Packaging: rename, data-dir migration, release installers | ✅ (v0.1.12) |
+| 12 | Packaging: rename, data-dir migration, release installers | ✅ (v1.0.0) |
 
 ## Validation record (Stage 0 spikes and real rides)
 
