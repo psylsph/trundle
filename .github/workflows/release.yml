@@ -275,11 +275,13 @@ jobs:
           body: |
             What is new: [CHANGELOG.md](https://github.com/psylsph/trundle/blob/main/CHANGELOG.md)
 
+            **On Windows, the easy way is the [Microsoft Store](https://apps.microsoft.com/detail/9nhptb3ztbjp).** A new version can take a few days to reach it.
+
             ## Which file should I download?
 
             | File prefix | Platform |
             |---|---|
-            | `Windows-MSI-...msi` | **Windows** 10/11, x86_64 — the main build |
+            | `Windows-MSI-...msi` | **Windows** 10/11, x86_64 — without the Store |
             | `Windows-Store-MSIX-...msix` | **Microsoft Store submission** — unsigned package, not for direct installation |
             | `Linux-Debian-x86_64-...deb` | **Linux** — Debian/Ubuntu (x86_64) |
             | `Linux-RPM-x86_64-...rpm` | **Linux** — Fedora/RHEL/openSUSE (x86_64) |

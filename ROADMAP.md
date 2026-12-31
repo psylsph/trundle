@@ -15,7 +15,8 @@ ghost of a past ride, heart rate (strap matched the watch), ride recording
 with crash recovery, FIT export (Strava accepted an upload), the summary
 screen, the pitched Stage B 3D map, and off-road riding (bridleways and
 byways, surface-aware resistance, Off-Road routes). Windows is the main
-machine; releases ship MSI, MSIX, DEB, RPM and AppImage.
+machine; releases ship MSI, MSIX, DEB, RPM and AppImage, and it is
+in the [Microsoft Store](https://apps.microsoft.com/detail/9nhptb3ztbjp).
 
 What is left is mostly verification on the bike, small gaps, and a backlog.
 

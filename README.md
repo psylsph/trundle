@@ -5,6 +5,7 @@
 [![Buy Me a Coffee](https://cdn.buymeacoffee.com/buttons/v2/default-blue.png)](https://www.buymeacoffee.com/psylsph)
 
 **[psylsph.github.io/trundle](https://psylsph.github.io/trundle)** — screenshots and downloads.
+On Windows, **[get it from the Microsoft Store](https://apps.microsoft.com/detail/9nhptb3ztbjp)**.
 
 **Ride the roads round home on your turbo trainer.**
 
@@ -54,18 +55,21 @@ What each version brought is in [CHANGELOG.md](CHANGELOG.md).
 
 ## Download
 
-Grab the installer for your platform from the
+**Windows:** [get Trundle from the Microsoft Store](https://apps.microsoft.com/detail/9nhptb3ztbjp). It installs without
+warnings, and the Store keeps it up to date.
+
+**Linux, or Windows without the Store:** grab the installer for your platform from the
 [releases page](https://github.com/psylsph/trundle/releases/latest):
 
 | File | Platform |
 | --- | --- |
-| `Windows-MSI-...msi` | **Windows** 10/11, x86_64 — the main build |
-| `Windows-Store-MSIX-...msix` | Microsoft Store submission — unsigned, not for direct installation |
+| `Windows-MSI-...msi` | **Windows** 10/11, x86_64 — without the Store |
+| `Windows-Store-MSIX-...msix` | The package sent to the Store — unsigned, not for direct installation |
 | `Linux-Debian-x86_64-...deb` | **Linux** — Debian/Ubuntu (x86_64) |
 | `Linux-RPM-x86_64-...rpm` | **Linux** — Fedora/RHEL/openSUSE (x86_64) |
 | `Linux-AppImage-x86_64-...AppImage` | **Linux** — any distro (x86_64), portable, no install |
 
-> **Windows:** the installers are not code-signed, so SmartScreen may warn
+> **Windows:** the MSI is not code-signed, so SmartScreen may warn
 > about an unknown publisher — *More info → Run anyway*.
 
 You need Bluetooth LE and a KICKR CORE (or another FTMS trainer) to ride for
