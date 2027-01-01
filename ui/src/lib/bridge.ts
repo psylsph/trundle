@@ -56,7 +56,7 @@ export async function backupSignIn(): Promise<boolean> {
 }
 
 /** What was sent; null if stopped or gone wrong, which the status tells. */
-export async function backupNow(): Promise<{ rides: number; routes: number } | null> {
+export async function backupNow(): Promise<{ rides: number; routes: number; arrived: number } | null> {
   return invoke('backup_now')
 }
 
@@ -69,9 +69,9 @@ export async function backupCancel(): Promise<void> {
   await invoke('backup_cancel')
 }
 
-/** Whether simulated rides are backed up too. */
-export async function backupSimulated(on: boolean): Promise<void> {
-  await invoke('backup_simulated', { on })
+/** Whether simulated rides are backed up too, and whether routes come from other computers. */
+export async function backupChoose(simulated: boolean, shareRoutes: boolean): Promise<void> {
+  await invoke('backup_choose', { simulated, shareRoutes })
 }
 
 /** Turn it off and forget the sign-in; what is in Google Drive stays. */

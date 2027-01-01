@@ -62,9 +62,6 @@ FTP over time can be estimated from those rides too. Each step gets its own yes:
 - **Fill In the Map** — a made-up route that takes in as many roads near home not ridden
   yet as it can, for the distance asked. Joins Roads Ridden (`ride-core::ridden`) to the
   route maker (`ride-core::generate`).
-- **Routes on every computer** — routes added or named in one copy of Trundle appear in the
-  rider's others by themselves, through the Google Drive backup. Restore does it by hand already.
-  One deleted must not come back, so each copy remembers which it has had.
 
 1. **Waypoints on GPX routes** — generated routes have them (Places to Pass);
    a loaded route could be led through picked places the same way.

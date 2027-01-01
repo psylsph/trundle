@@ -71,7 +71,7 @@ One per box.
 - Roads Ridden: a map of every road you have covered
 - Export rides as FIT files, with an option to hide where you live
 - Downloaded areas work offline
-- Optional backup of rides, routes and settings to your own Google Drive
+- Optional backup to your own Google Drive, which also keeps your routes the same on each computer
 - Try it without a trainer, using a simulated bike
 - No account, no adverts, no tracking
 

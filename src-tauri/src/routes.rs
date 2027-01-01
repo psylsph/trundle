@@ -112,7 +112,7 @@ const TITLES: &str = "titles.json";
 const LONGEST_TITLE: usize = 80;
 
 /// The rider's own names for routes, by the names of their files.
-pub fn titles(dir: &Path) -> BTreeMap<String, String> {
+fn titles(dir: &Path) -> BTreeMap<String, String> {
     std::fs::read_to_string(dir.join(TITLES))
         .ok()
         .and_then(|s| serde_json::from_str(&s).ok())
@@ -149,13 +149,29 @@ fn retitle(dir: &Path, name: &str, title: &str) -> std::io::Result<()> {
     std::fs::rename(part, dir.join(TITLES))
 }
 
+/// The rider's own names for routes, by the checksums of their files: another
+/// computer may keep the same route under another file name.
+pub fn titles_by_sum(dir: &Path) -> BTreeMap<String, String> {
+    let named = titles(dir).into_iter();
+    named
+        .filter_map(|(name, title)| Some((sum_of(dir, &name)?, title)))
+        .collect()
+}
+
+fn sum_of(dir: &Path, name: &str) -> Option<String> {
+    Some(ride_backup::sha256(
+        &std::fs::read(find(dir, name).ok()?).ok()?,
+    ))
+}
+
 /// Take in names given on another computer, for saved routes with none here.
 pub fn adopt_titles(dir: &Path, theirs: &BTreeMap<String, String>) -> std::io::Result<()> {
     let ours = titles(dir);
-    let here = saved(dir);
-    for (name, title) in theirs {
-        if here.contains(name) && !ours.contains_key(name) {
-            retitle(dir, name, title)?;
+    for name in saved(dir) {
+        if !ours.contains_key(&name)
+            && let Some(title) = sum_of(dir, &name).and_then(|sum| theirs.get(&sum))
+        {
+            retitle(dir, &name, title)?;
         }
     }
     Ok(())

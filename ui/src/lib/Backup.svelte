@@ -1,6 +1,6 @@
 <script lang="ts">
   // Copies of rides, routes and settings in the rider's own Google Drive.
-  import { backupCancel, backupNow, backupOff, backupRestore, backupSignIn, backupSimulated, backupStatus } from './bridge'
+  import { backupCancel, backupChoose, backupNow, backupOff, backupRestore, backupSignIn, backupStatus } from './bridge'
   import { rideDate } from './format'
   import type { BackupStatus, Restored } from './types'
 
@@ -52,6 +52,7 @@
         sent.rides + sent.routes
           ? `${both(sent)} sent to Google Drive.`
           : 'Everything is in Google Drive already.'
+      if (sent.arrived) said += ` ${count(sent.arrived, 'route')} came from your other computers.`
     }
   }
 
@@ -65,6 +66,13 @@
           ? null
           : 'Nothing was missing from this computer.'
   }
+
+  const choose = (to: Partial<BackupStatus>) =>
+    attempt(async () => {
+      if (!status) return
+      const { simulated, share_routes } = { ...status, ...to }
+      await backupChoose(simulated, share_routes)
+    })
 
   async function bringBack() {
     const restored = await backupRestore()
@@ -91,6 +99,7 @@
     </p>
     <ul>
       <li>It sends your rides (not simulated ones), routes and settings, which include your weight and where home is.</li>
+      <li>Routes appear in every copy of Trundle signed in to the same Drive, unless you turn that off.</li>
       <li>Trundle can see only the files it made, and nothing else in your Drive.</li>
       <li>Maps are not sent, as they can be downloaded again.</li>
     </ul>
@@ -126,14 +135,25 @@
         type="checkbox"
         checked={status.simulated}
         disabled={busy}
-        onchange={(e) => {
-          const on = e.currentTarget.checked
-          attempt(() => backupSimulated(on))
-        }}
+        onchange={(e) => choose({ simulated: e.currentTarget.checked })}
         data-testid="backup-simulated"
       />
       Back Up Simulated Rides Too
     </label>
+    <label>
+      <input
+        type="checkbox"
+        checked={status.share_routes}
+        disabled={busy}
+        onchange={(e) => choose({ share_routes: e.currentTarget.checked })}
+        data-testid="backup-share"
+      />
+      Keep Routes the Same on All My Computers
+    </label>
+    <p class="muted small">
+      Routes you add on one computer appear on the others signed in to the same Drive. One you
+      delete goes from this computer only.
+    </p>
     <p class="muted small">
       Restore brings back rides and routes that are not on this computer, ones you deleted here
       among them. It changes nothing that is here. Turning off leaves what is in Google Drive.

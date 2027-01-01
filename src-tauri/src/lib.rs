@@ -1473,6 +1473,7 @@ async fn fetch_route_map(
         }
         None => name,
     };
+    state.backup.soon();
     loader::save(&routes::map_dir(&dir, &name), &pack, &coverage).map_err(|e| e.to_string())?;
     let state = state.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
@@ -1497,6 +1498,7 @@ fn add_route(
     let route = look_at(&state, name, title, &routes::track(&gpx)?)?;
     if route.preview.is_some() {
         routes::save(&dir, &file, &gpx).map_err(|e| format!("the route was not saved: {e}"))?;
+        state.backup.soon();
     }
     Ok(route)
 }
@@ -1646,7 +1648,9 @@ fn list_routes(state: State<'_, AppState>) -> Vec<routes::RouteCard> {
 
 #[tauri::command]
 fn rename_route(name: String, title: String, state: State<'_, AppState>) -> Result<(), String> {
-    routes::rename(&state.routes_dir(), &name, &title)
+    routes::rename(&state.routes_dir(), &name, &title)?;
+    state.backup.soon();
+    Ok(())
 }
 
 /// Open komoot in the browser, and from now on look out for
@@ -3149,7 +3153,7 @@ pub fn run() {
             backup::backup_restore,
             backup::backup_cancel,
             backup::backup_off,
-            backup::backup_simulated
+            backup::backup_choose
         ])
         .build(context)
         .expect("error while building tauri application")

@@ -13,6 +13,8 @@ const off: BackupStatus = {
   total: 0,
   last_unix_ms: null,
   simulated: false,
+  share_routes: true,
+  arrived: 0,
   problem: null,
   urgent: false,
 }
@@ -45,7 +47,7 @@ vi.mock('./lib/bridge', async (original) => ({
   },
   backupNow: async () => {
     world.calls.push('send')
-    return { rides: 1, routes: 0 }
+    return { rides: 1, routes: 0, arrived: 2 }
   },
   backupRestore: async () => {
     world.calls.push('restore')
@@ -54,8 +56,8 @@ vi.mock('./lib/bridge', async (original) => ({
   backupCancel: async () => {
     world.calls.push('cancel')
   },
-  backupSimulated: async (on: boolean) => {
-    world.calls.push(`simulated ${on}`)
+  backupChoose: async (simulated: boolean, share: boolean) => {
+    world.calls.push(`simulated ${simulated}, share ${share}`)
   },
   backupOff: async () => {
     world.calls.push('off')
@@ -93,7 +95,7 @@ describe('backup', () => {
     expect(world.calls).toEqual([])
     await fireEvent.click(button)
     expect((await screen.findByTestId('backup-said')).textContent).toBe(
-      '1 ride and 0 routes sent to Google Drive.',
+      '1 ride and 0 routes sent to Google Drive. 2 routes came from your other computers.',
     )
     expect(world.calls).toEqual(['sign in', 'send'])
     expect((await screen.findByTestId('backup-last')).textContent).toContain('Last backed up on 1 Jan 1970')
@@ -126,13 +128,17 @@ describe('backup', () => {
     expect(screen.getByTestId('backup-failed').textContent).toContain('9.ride')
   })
 
-  it('leaves simulated rides out until asked', async () => {
+  it('leaves simulated rides out and shares routes until told otherwise', async () => {
     world.status = { ...on }
     const screen = await open()
     const box = (await screen.findByTestId('backup-simulated')) as HTMLInputElement
     expect(box.checked).toBe(false)
     await fireEvent.click(box)
-    expect(world.calls).toEqual(['simulated true'])
+    await vi.waitFor(() => expect(box.disabled).toBe(false))
+    const share = screen.getByTestId('backup-share') as HTMLInputElement
+    expect(share.checked).toBe(true)
+    await fireEvent.click(share)
+    expect(world.calls).toEqual(['simulated true, share true', 'simulated false, share false'])
   })
 
   it('turns off', async () => {

@@ -61,7 +61,7 @@ window.__TAURI_INTERNALS__ = {
           type: 'Feature', properties: { id: 1, name: 'A Rather Long Name for a Lane', class: 'tertiary', rough: false }, geometry: { type: 'LineString', coordinates } })) } },
         make_routes: [1, 2].map(() => ({ name: '42 km Rolling Loop North West', gpx: '', preview: route })),
         backup_status: window.backup ? { ...window.backup } : { available: true, on: false, working: null, done: 0, total: 0,
-          last_unix_ms: null, simulated: false, problem: null, urgent: false },
+          last_unix_ms: null, simulated: false, share_routes: true, arrived: 0, problem: null, urgent: false },
         home_now: { road: 'A Rather Long Name for a Lane', near: 'A Rather Long Name for a Village', position: [-1, 51], roads: { type: 'FeatureCollection', features: [[[-1.1, 51], [-0.9, 51.02]], [[-1, 50.93], [-1, 51.08]]].map((coordinates) => ({
           type: 'Feature', properties: { id: 1, name: 'A Rather Long Name for a Lane', class: 'tertiary', rough: false }, geometry: { type: 'LineString', coordinates } })) } },
         area_blocks: { total: 66, missing: 0, england: false },
@@ -333,6 +333,10 @@ class Layout(unittest.TestCase):
                 "[...document.querySelectorAll('.card')].map((c) =>"
                 " c.querySelector('h2').getBoundingClientRect().top"
                 " > c.getBoundingClientRect().top)"), [True, True])
+            if page.js('innerWidth') > 1000:
+                self.assertLessEqual(page.js(
+                    "(() => { const m = document.querySelector('main');"
+                    " return m.scrollHeight - m.clientHeight })()"), 0, 'setup has to be scrolled')
             controls = page.controls()
             by_id = {c['id']: c for c in controls if c['id']}
             save, cancel = by_id['save-changes'], by_id['cancel']

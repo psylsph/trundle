@@ -214,7 +214,7 @@
           </span>
         </div>
         {#if naming?.name !== r.name}
-          {@const starred = favourites.includes(r.name)}
+          {const starred = $derived(favourites.includes(r.name))}
           <span class="buttons">
             <button
               class="ghost star"

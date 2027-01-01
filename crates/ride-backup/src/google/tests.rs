@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 use super::*;
 use crate::sha256;
-use crate::sync::{Held, Item, back_up, restore};
+use crate::sync::{Held, Item, back_up, restore, sums};
 
 struct Asked {
     method: String,
@@ -253,7 +253,8 @@ async fn files_go_into_folders_and_come_back() {
         got.push((r.name.clone(), String::from_utf8(bytes).unwrap()));
         Ok(())
     };
-    restore(&drive(endpoints), &all[..2], &mut keep, &quiet)
+    let drive = drive(endpoints);
+    restore(&drive, &Kind::ALL, sums(&all[..2]), &mut keep, &quiet)
         .await
         .unwrap();
     let want = [("Loop.gpx", "loop"), ("settings-a.json", "{1}")];

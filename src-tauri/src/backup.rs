@@ -1,17 +1,21 @@
 //! Backing up to the rider's own Google Drive, and putting it back: what goes,
 //! when, and where the sign-in is kept. `ride-backup` does the sending.
 //!
+//! Routes also go the other way by themselves, unless the rider says not, so that every
+//! copy of Trundle signed in to the same Drive has them all. One deleted here is not
+//! fetched again.
+//!
 //! Nothing is sent until the rider signs in. Maps are never sent, as they can be
 //! made again. Putting back only ever adds: nothing here is overwritten.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use ride_backup::google::{Client, Drive, Endpoints, sign_in};
 use ride_backup::sync::{self, Held, Item, Report};
-use ride_backup::{BackupError, Kind, Remote};
+use ride_backup::{BackupError, Cloud, Kind, Remote};
 use ride_data::pavements::CORRECTIONS;
 use ride_data::store::{Setup, SetupDraft};
 use ride_record::log::Ride;
@@ -24,10 +28,8 @@ use crate::{AppState, routes};
 
 /// After Trundle opens, once its own start is out of the way.
 const AT_START: Duration = Duration::from_secs(15);
-/// Before another go when Google could not be reached.
-const AGAIN: Duration = Duration::from_secs(30 * 60);
-/// While all is well, for routes and settings changed since.
-const EVERY: Duration = Duration::from_secs(6 * 60 * 60);
+/// Between one go and the next, for changes here and routes from elsewhere.
+const EVERY: Duration = Duration::from_secs(30 * 60);
 /// Being offline is worth a word on the start screen after this long.
 const TOO_LONG_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 /// What the password store lists it under.
@@ -48,6 +50,8 @@ struct Now {
     done: usize,
     total: usize,
     problem: Option<Problem>,
+    /// Routes that came from other computers since Trundle opened.
+    arrived: usize,
 }
 
 #[derive(Clone, Serialize)]
@@ -110,6 +114,11 @@ struct Kept {
     last_unix_ms: Option<i64>,
     /// Rides on the simulated bike go too.
     simulated: bool,
+    /// Routes from the rider's other computers are not fetched.
+    routes_apart: bool,
+    /// Checksums of routes, and of others' settings, that this computer has had: a
+    /// route deleted here stays deleted.
+    seen: BTreeSet<String>,
 }
 
 fn words(e: impl std::fmt::Display) -> String {
@@ -178,6 +187,7 @@ struct Bundle {
     setup: Option<Setup>,
     feel: Option<String>,
     choices: BTreeMap<String, String>,
+    /// The rider's names for routes, by the checksums of their files.
     titles: BTreeMap<String, String>,
     pavements: BTreeMap<String, String>,
 }
@@ -217,7 +227,7 @@ fn gather(state: &AppState, simulated: bool) -> Result<Vec<Item>, String> {
         choices: choices
             .and_then(|json| serde_json::from_str(&json).ok())
             .unwrap_or_default(),
-        titles: routes::titles(&routes_dir),
+        titles: routes::titles_by_sum(&routes_dir),
         pavements: corrections(&pavements).unwrap_or_default(),
     };
     all.push(Item {
@@ -273,6 +283,46 @@ fn put_back(
     Ok(())
 }
 
+/// Take what this computer has never had: routes from the rider's others, and the
+/// names given to them. Returns how many routes came.
+async fn fetch_routes(
+    state: &AppState,
+    cloud: &dyn Cloud,
+    items: &[Item],
+) -> Result<usize, BackupError> {
+    let io = BackupError::Io;
+    let mut kept = kept(state).map_err(io)?;
+    let mut held = sync::sums(items);
+    let routes = held.iter().filter(|(kind, _)| *kind == Kind::Route);
+    kept.seen.extend(routes.map(|(_, sum)| sum.clone()));
+    // Before anything can go wrong: one of these may be deleted before next time.
+    keep(state, &kept).map_err(io)?;
+    if kept.routes_apart {
+        return Ok(0);
+    }
+    let kinds = [Kind::Route, Kind::Settings];
+    for kind in kinds {
+        held.extend(kept.seen.iter().map(|sum| (kind, sum.clone())));
+    }
+    let mut take = |remote: &Remote, bytes: Vec<u8>| {
+        if remote.kind == Kind::Settings {
+            let theirs: Bundle = serde_json::from_slice(&bytes).map_err(words)?;
+            routes::adopt_titles(&state.routes_dir(), &theirs.titles).map_err(words)?;
+        } else {
+            put_back(state, remote, &bytes, &mut false)?;
+            state.backup.now.lock().unwrap().arrived += 1;
+        }
+        kept.seen.insert(remote.sha256.clone());
+        // Each at once, as the rider can stop this at any time.
+        keep(state, &kept)
+    };
+    let report = sync::restore(cloud, &kinds, held, &mut take, &|_, _| {}).await?;
+    for why in &report.failed {
+        eprintln!("not fetched: {why}");
+    }
+    Ok(report.routes)
+}
+
 /// Names and corrections are added to those here. The rider and home are taken
 /// only where none is set up, as somewhere to carry on from: its map has to be made.
 fn put_back_settings(state: &AppState, bytes: &[u8], rider: &mut bool) -> Result<(), String> {
@@ -322,8 +372,9 @@ async fn gathered(state: &AppState, simulated: bool) -> Result<Vec<Item>, Backup
         .map_err(BackupError::Io)
 }
 
-/// Send what is new. `None` if the rider stopped it.
-async fn back_up(state: &AppState) -> Result<Option<Report>, BackupError> {
+/// Send what is new, then fetch routes from elsewhere: what was sent, and how many
+/// came. `None` if the rider stopped it.
+async fn back_up(state: &AppState) -> Result<Option<(Report, usize)>, BackupError> {
     let io = BackupError::Io;
     let _busy = state.backup.busy.lock().await;
     let _working = state.backup.working("backing_up");
@@ -332,20 +383,21 @@ async fn back_up(state: &AppState) -> Result<Option<Report>, BackupError> {
         let drive = drive(&kept).await?;
         let items = gathered(state, kept.simulated).await?;
         let progress = |done, total| state.backup.progress(done, total);
-        sync::back_up(&drive, &items, &progress).await
+        let sent = sync::back_up(&drive, &items, &progress).await?;
+        Ok((sent, fetch_routes(state, &drive, &items).await?))
     };
     let done = tokio::select! {
         done = work => done,
         () = state.backup.cancel.notified() => return Ok(None),
     };
     match &done {
-        Ok(report) if report.failed.is_empty() => {
+        Ok((report, _)) if report.failed.is_empty() => {
             let mut kept = kept(state).map_err(io)?;
             kept.last_unix_ms = Some(now_ms());
             keep(state, &kept).map_err(io)?;
             state.backup.settle(None);
         }
-        Ok(report) => {
+        Ok((report, _)) => {
             let n = report.failed.len();
             let files = if n == 1 { "file was" } else { "files were" };
             state.backup.settle(Some(Problem {
@@ -359,7 +411,8 @@ async fn back_up(state: &AppState) -> Result<Option<Report>, BackupError> {
     done.map(Some)
 }
 
-/// Back up by itself: soon after the start, after each ride, and now and then.
+/// Back up by itself: soon after the start, after each ride or change to the routes,
+/// and now and then.
 /// Never during a ride, which needs the computer more.
 pub async fn keep_up(state: AppState) {
     if client().is_none() {
@@ -377,7 +430,6 @@ pub async fn keep_up(state: AppState) {
         }
         if let Err(e) = back_up(&state).await {
             eprintln!("not backed up: {e}");
-            wait = AGAIN;
         }
     }
 }
@@ -394,6 +446,9 @@ pub struct Status {
     last_unix_ms: Option<i64>,
     problem: Option<Problem>,
     simulated: bool,
+    share_routes: bool,
+    /// Routes that came from other computers since Trundle opened.
+    arrived: usize,
     /// The problem needs the rider, so the start screen should say so.
     urgent: bool,
 }
@@ -414,6 +469,8 @@ pub fn backup_status(state: State<'_, AppState>) -> Result<Status, String> {
         total: now.total,
         last_unix_ms: kept.last_unix_ms,
         simulated: kept.simulated,
+        share_routes: !kept.routes_apart,
+        arrived: now.arrived,
         urgent: problem.as_ref().is_some_and(|p| !(p.offline && lately)),
         problem,
     })
@@ -448,6 +505,8 @@ pub async fn backup_sign_in(
 pub struct Sent {
     rides: usize,
     routes: usize,
+    /// Routes that came from the rider's other computers.
+    arrived: usize,
 }
 
 /// Back up now. Nothing comes back if it was stopped, or went wrong in a way that
@@ -455,11 +514,11 @@ pub struct Sent {
 #[tauri::command]
 pub async fn backup_now(state: State<'_, AppState>) -> Result<Option<Sent>, String> {
     Ok(match back_up(&state).await {
-        Ok(Some(Report {
-            rides,
-            routes,
-            failed,
-        })) if failed.is_empty() => Some(Sent { rides, routes }),
+        Ok(Some((sent, arrived))) if sent.failed.is_empty() => Some(Sent {
+            rides: sent.rides,
+            routes: sent.routes,
+            arrived,
+        }),
         _ => None,
     })
 }
@@ -487,7 +546,7 @@ pub async fn backup_restore(state: State<'_, AppState>) -> Result<Option<Restore
         let progress = |done, total| state.backup.progress(done, total);
         let mut keep =
             |remote: &Remote, bytes: Vec<u8>| put_back(&state, remote, &bytes, &mut rider);
-        sync::restore(&drive, &items, &mut keep, &progress).await
+        sync::restore(&drive, &Kind::ALL, sync::sums(&items), &mut keep, &progress).await
     };
     let report = tokio::select! {
         done = work => done.map_err(words)?,
@@ -501,13 +560,19 @@ pub async fn backup_restore(state: State<'_, AppState>) -> Result<Option<Restore
     }))
 }
 
-/// Whether rides on the simulated bike are backed up too. Ones already sent stay there.
+/// The rider's choices: whether rides on the simulated bike are backed up too (ones
+/// already sent stay there), and whether routes come from their other computers.
 #[tauri::command]
-pub async fn backup_simulated(on: bool, state: State<'_, AppState>) -> Result<(), String> {
+pub async fn backup_choose(
+    simulated: bool,
+    share_routes: bool,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
     // Waits for work under way, which writes what is kept when it ends.
     let _busy = state.backup.busy.lock().await;
     let mut kept = kept(&state)?;
-    kept.simulated = on;
+    kept.simulated = simulated;
+    kept.routes_apart = !share_routes;
     keep(&state, &kept)?;
     state.backup.soon();
     Ok(())
@@ -602,7 +667,8 @@ mod tests {
         let items = gather(to, true).unwrap();
         let mut rider = false;
         let mut keep = |r: &Remote, bytes: Vec<u8>| put_back(to, r, &bytes, &mut rider);
-        let report = sync::restore(cloud, &items, &mut keep, &|_, _| {})
+        let held = sync::sums(&items);
+        let report = sync::restore(cloud, &Kind::ALL, held, &mut keep, &|_, _| {})
             .await
             .unwrap();
         (report, rider)
@@ -653,7 +719,7 @@ mod tests {
         assert_eq!((report.rides, report.routes, rider), (2, 1, true));
         assert_eq!(report.failed, [""; 0]);
         assert_eq!(rides::finished(&new.rides_dir()).len(), 2);
-        assert_eq!(routes::titles(&new.routes_dir())["Loop"], "Sunday");
+        assert_eq!(routes::title(&new.routes_dir(), "Loop", None), "Sunday");
         let fixed = corrections(&new.data_dir.join("areas/pavements.json")).unwrap();
         assert_eq!(fixed["A"], "north");
         let draft = new.store.draft().unwrap().unwrap();
@@ -665,6 +731,58 @@ mod tests {
 
         let (again, _) = fetch(&new, &cloud).await;
         assert_eq!(again, Report::default());
+    }
+
+    #[tokio::test]
+    async fn routes_appear_on_the_other_computer_once() {
+        let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (one, two) = (computer(a.path()), computer(b.path()));
+        let cloud = PretendCloud::default();
+        // As each does by itself: send, then fetch.
+        let turn = async |who: &AppState| {
+            let items = gather(who, false).unwrap();
+            sync::back_up(&cloud, &items, &|_, _| {}).await.unwrap();
+            fetch_routes(who, &cloud, &items).await.unwrap()
+        };
+        set_up(&one, 92.0);
+        ride(&one, 1, true);
+        routes::save(&one.routes_dir(), "Loop.gpx", GPX).unwrap();
+        routes::rename(&one.routes_dir(), "Loop", "Sunday").unwrap();
+        // Another route that happens to have the same file name.
+        let other = GPX.replace("54.41", "54.42");
+        routes::save(&two.routes_dir(), "Loop.gpx", &other).unwrap();
+        turn(&one).await;
+
+        // Not if the rider wants them apart.
+        let apart = |routes_apart| {
+            let kept = Kept {
+                routes_apart,
+                ..kept(&two).unwrap()
+            };
+            keep(&two, &kept).unwrap();
+        };
+        apart(true);
+        assert_eq!(turn(&two).await, 0);
+        apart(false);
+        assert_eq!(turn(&two).await, 1);
+        let dir = two.routes_dir();
+        assert_eq!(routes::saved(&dir).len(), 2);
+        // The name goes with the route, not with the one called the same.
+        assert_eq!(routes::title(&dir, "Loop 2", None), "Sunday");
+        assert_eq!(routes::title(&dir, "Loop", None), "Loop");
+        // Only routes: rides and home wait for Restore.
+        assert!(rides::finished(&two.rides_dir()).is_empty());
+        assert_eq!(two.store.draft().unwrap(), None);
+        assert_eq!(turn(&one).await, 1);
+        assert_eq!((turn(&one).await, turn(&two).await), (0, 0));
+
+        // Deleted on one, it stays away there and stays put on the other.
+        routes::delete(&dir, "Loop 2").unwrap();
+        assert_eq!((turn(&two).await, turn(&one).await), (0, 0));
+        assert_eq!(routes::saved(&dir), ["Loop"]);
+        assert_eq!(routes::saved(&one.routes_dir()).len(), 2);
+        // Until it is asked for.
+        assert_eq!(fetch(&two, &cloud).await.0.routes, 1);
     }
 
     #[test]
@@ -730,7 +848,7 @@ mod tests {
         assert_eq!(two.store.draft().unwrap(), None);
         let choices = two.store.get("choices").unwrap().unwrap();
         assert_eq!(choices, r#"{"ftp":"200"}"#);
-        assert_eq!(routes::titles(&two.routes_dir())["Loop"], "Mine");
+        assert_eq!(routes::title(&two.routes_dir(), "Loop", None), "Mine");
         let fixed = corrections(&two.data_dir.join(fixes)).unwrap();
         assert_eq!((&*fixed["A"], &*fixed["B"]), ("south", "both"));
     }

@@ -479,6 +479,10 @@ export interface BackupStatus {
   last_unix_ms: number | null
   /** Simulated rides are backed up too. */
   simulated: boolean
+  /** Routes come from the rider's other computers by themselves. */
+  share_routes: boolean
+  /** How many have since Trundle opened. */
+  arrived: number
   problem: { said: string; sign_in: boolean; offline: boolean } | null
   /** The problem needs the rider. */
   urgent: boolean

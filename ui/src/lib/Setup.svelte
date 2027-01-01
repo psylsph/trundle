@@ -378,6 +378,18 @@
     gap: 0.9rem;
     padding: 1rem 0;
   }
+  /* Side by side where there is room, so that nothing has to be scrolled to. */
+  @media (min-width: 1000px) {
+    .form {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      align-items: start;
+      width: min(66rem, 94%);
+    }
+    .form > :global(:not(.card)) {
+      grid-column: 1 / -1;
+    }
+  }
   h1 {
     margin: 0;
   }

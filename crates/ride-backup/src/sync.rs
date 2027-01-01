@@ -28,6 +28,21 @@ impl Item {
             Held::File(path) => std::fs::read(path).map_err(|e| BackupError::Io(e.to_string())),
         }
     }
+
+    /// Deleted since it was listed, which is no failure.
+    fn is_gone(&self) -> bool {
+        matches!(&self.held, Held::File(path) if !path.exists())
+    }
+}
+
+/// Files as they are known: by kind and [`sha256`].
+pub type Sums = HashSet<(Kind, String)>;
+
+pub fn sums(items: &[Item]) -> Sums {
+    items
+        .iter()
+        .filter_map(|i| Some((i.kind, sha256(&i.read().ok()?))))
+        .collect()
 }
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -68,13 +83,13 @@ pub async fn back_up(
     progress: Progress<'_>,
 ) -> Result<Report, BackupError> {
     let there = cloud.list().await?;
-    let mut held: HashSet<(Kind, String)> =
-        there.iter().map(|r| (r.kind, r.sha256.clone())).collect();
+    let mut held: Sums = there.iter().map(|r| (r.kind, r.sha256.clone())).collect();
     let mut report = Report::default();
     for (i, item) in items.iter().enumerate() {
         progress(i, items.len());
         let bytes = match item.read() {
             Ok(bytes) => bytes,
+            Err(_) if item.is_gone() => continue,
             Err(e) => {
                 report.fail(&item.name, e)?;
                 continue;
@@ -108,21 +123,18 @@ pub async fn back_up(
 /// Keeps a fetched file, or says why not.
 pub type Keep<'a> = &'a mut (dyn FnMut(&Remote, Vec<u8>) -> Result<(), String> + Send);
 
-/// Fetch what is not among `items`, and hand it to `keep`: rides, then routes, then
-/// settings from the newest back.
+/// Fetch files of these kinds that are not in `held`, and hand them to `keep`: rides, then
+/// routes, then settings from the newest back.
 pub async fn restore(
     cloud: &dyn Cloud,
-    items: &[Item],
+    kinds: &[Kind],
+    mut held: Sums,
     keep: Keep<'_>,
     progress: Progress<'_>,
 ) -> Result<Report, BackupError> {
     let mut there = cloud.list().await?;
     there.sort_by(|a, b| a.kind.cmp(&b.kind).then(b.modified.cmp(&a.modified)));
-    let mut held: HashSet<(Kind, String)> = items
-        .iter()
-        .filter_map(|i| Some((i.kind, sha256(&i.read().ok()?))))
-        .collect();
-    there.retain(|r| held.insert((r.kind, r.sha256.clone())));
+    there.retain(|r| kinds.contains(&r.kind) && held.insert((r.kind, r.sha256.clone())));
     let mut report = Report::default();
     for (i, remote) in there.iter().enumerate() {
         progress(i, there.len());
@@ -198,12 +210,14 @@ mod tests {
     #[tokio::test]
     async fn one_bad_file_does_not_stop_the_rest_but_a_full_drive_does() {
         let cloud = PretendCloud::default();
-        let gone = Item {
-            held: Held::File("/nowhere/0.ride".into()),
+        let file = |path: std::path::PathBuf| Item {
+            held: Held::File(path),
             ..item(Kind::Ride, "0.ride", "")
         };
         let items = [
-            gone,
+            // Deleted meanwhile, and one that cannot be read.
+            file("/nowhere/0.ride".into()),
+            file(std::env::temp_dir()),
             item(Kind::Ride, "1.ride", "one"),
             item(Kind::Ride, "2.ride", "two"),
         ];
@@ -234,7 +248,7 @@ mod tests {
             got.push(r.name.clone());
             Ok(())
         };
-        let report = restore(&cloud, &all[2..3], &mut keep, &quiet)
+        let report = restore(&cloud, &Kind::ALL, sums(&all[2..3]), &mut keep, &quiet)
             .await
             .unwrap();
         assert_eq!(got, ["2.ride", "new", "old"]);

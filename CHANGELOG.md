@@ -10,8 +10,14 @@ What each version of Trundle brought, newest first.
   copied there after each ride and when Trundle starts. Restore brings them back, on a new
   computer too. It is off until you turn it on, and Trundle can see only the files it made.
   Simulated rides are left out unless you ask for them.
+- **The same routes on every computer:** with Backup on, a route added in one copy of Trundle
+  appears in your others by itself. One you delete goes from that computer only. A tick box turns it off.
 - **Delete simulated rides**, one by one or all at once, under Past Rides. They go from Climbs
   and Sprints and Roads Ridden too.
+
+### Better
+
+- Rider and Home fits the window without scrolling.
 
 ## 2.4.0 (31 December 2026)
 

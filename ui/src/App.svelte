@@ -139,7 +139,12 @@
     if (!idle) return
     const look = () =>
       backupStatus().then(
-        (s) => (backup = s),
+        async (s) => {
+          const came = s.arrived !== (backup?.arrived ?? 0)
+          backup = s
+          // Routes added on another computer join the menu.
+          if (came) routes = await listRoutes()
+        },
         () => {},
       )
     look()
