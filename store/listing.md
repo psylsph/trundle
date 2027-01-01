@@ -1,4 +1,4 @@
-# Microsoft Store Listing (Version 2.6.1)
+# Microsoft Store Listing (Version 2.7.0)
 
 Each part matches a box on the Store listing page in Partner Center.
 
@@ -36,7 +36,7 @@ ANY SEASON, ANY WEATHER
 With Detailed Scenery, ride in spring, summer, autumn or winter, in sun, mist, rain or snow, from morning to dusk.
 
 TRAIN IF YOU WANT TO
-Hold Power (beta) keeps the trainer at a steady power instead of following the hills. After the ride, see your Weighted Power and Training Load.
+Hold Power (beta) keeps the trainer at a steady power instead of following the hills. After the ride, see where you went on the map, with graphs of your power, speed, heart rate and cadence, and your Weighted Power and Training Load.
 
 MADE FOR YOUR LEGS
 Gradient Feel sets how much of each hill the trainer gives you, from none to all of it. Connect a Bluetooth heart rate strap to see your heart rate and zones as you ride.
@@ -67,7 +67,7 @@ One per box.
 - Hold Power (beta): a steady power in place of the hills (ERG)
 - Ride with simulated friends, or race the ghost of a past ride
 - Bluetooth heart rate, with zones
-- Ride summaries with power, speed, cadence, climbing, heart rate and training load
+- Ride summaries with a map, graphs of power, speed, cadence, height and heart rate, and training load
 - Roads Ridden: a map of every road you have covered, and made-up routes to fill in the rest
 - Export rides as FIT files, with an option to hide where you live
 - Downloaded areas work offline

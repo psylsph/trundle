@@ -44,6 +44,8 @@
     bearing?: number
     /** Keep the camera on the marker (riding). */
     follow?: boolean
+    /** One part of a page that scrolls: the wheel is the page's, and buttons zoom. */
+    inPage?: boolean
     /** Where to start looking when not following, [lon, lat]. */
     centre?: [number, number] | null
     /** Where the road ahead leaves the map, [lon, lat]. */
@@ -82,6 +84,7 @@
     position = null,
     bearing = 0,
     follow = false,
+    inPage = false,
     centre = null,
     end = null,
     dem = null,
@@ -741,12 +744,16 @@
     if (!map) return
     map.setCenterClampedToGround(!follow)
     for (const gesture of [map.dragPan, map.scrollZoom]) {
-      if (follow) gesture.disable()
+      if (follow || (inPage && gesture === map.scrollZoom)) gesture.disable()
       else gesture.enable()
     }
   })
 
   function zoomBy(delta: number) {
+    if (!follow) {
+      map?.zoomTo(map.getZoom() + delta)
+      return
+    }
     zoomWanted = Math.min(19, Math.max(12, zoomWanted + delta))
   }
 
@@ -760,7 +767,7 @@
   {#if follow && mode === 'fp' && eye && geojson}
     <MiniMap {geojson} position={eye.position} bearing={eye.bearing} trail={trailLine} {stretches} />
   {/if}
-  {#if follow && mode !== 'fp'}
+  {#if (follow && mode !== 'fp') || inPage}
     <div class="zoom">
       <button type="button" aria-label="Zoom In" onclick={() => zoomBy(1)}>+</button>
       <button type="button" aria-label="Zoom Out" onclick={() => zoomBy(-1)}>−</button>

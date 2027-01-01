@@ -322,7 +322,29 @@ export interface RideDetail extends RideSummary {
   /** Seconds in each of the five heart rate zones. */
   zone_seconds: number[] | null
   line: [number, number][]
-  profile: [number, number][]
+  graph: GraphPoint[]
+}
+
+/** A few seconds of a ride. Null is not known, never nought. */
+export interface GraphPoint {
+  time_s: number
+  distance_m: number
+  /** `[lon, lat]`. */
+  at: [number, number]
+  height_m: number
+  speed_mps: number
+  power_w: number | null
+  cadence_rpm: number | null
+  heart_rate_bpm: number | null
+}
+
+/** What lies under a past ride, and where on it the ride went. */
+export interface RideGround {
+  roads: unknown
+  /** Woods, water and buildings, as far as they are kept. */
+  ground: unknown | null
+  /** In pieces, one more each time the rider skipped ahead. */
+  track: [number, number][][]
 }
 
 /** A GPX file fitted to the roads. */

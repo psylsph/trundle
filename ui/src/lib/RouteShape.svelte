@@ -5,11 +5,12 @@
   type Line = [number, number][]
   interface Props {
     line: Line
-    profile: Line
+    /** Its hills, if they are to be drawn too. */
+    profile?: Line
     /** Parts of the line off the roads, which stand out. */
     own?: Line[]
   }
-  let { line, profile, own = [] }: Props = $props()
+  let { line, profile = [], own = [] }: Props = $props()
   const start = $derived(outline(line).slice(1).split('L')[0].split(' '))
 </script>
 
@@ -22,9 +23,11 @@
     <circle cx={start[0]} cy={start[1]} r="2.5" />
   {/if}
 </svg>
-<svg class="profile" viewBox="0 0 100 30" preserveAspectRatio="none" role="img" aria-label="Elevation">
-  <path d={profilePath(profile)} />
-</svg>
+{#if profile.length}
+  <svg class="profile" viewBox="0 0 100 30" preserveAspectRatio="none" role="img" aria-label="Elevation">
+    <path d={profilePath(profile)} />
+  </svg>
+{/if}
 
 <style>
   svg {

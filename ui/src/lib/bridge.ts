@@ -20,6 +20,7 @@ import type {
   Sent,
   RideCmd,
   RideDetail,
+  RideGround,
   RideMap,
   RideSummary,
   Stretch,
@@ -192,6 +193,11 @@ export async function deleteSimulatedRides(files: string[]): Promise<void> {
 
 export async function rideDetail(file: string): Promise<RideDetail> {
   return invoke('ride_detail', { file })
+}
+
+/** The map it was ridden on; null if that is not kept. */
+export async function rideGround(file: string): Promise<RideGround | null> {
+  return invoke('ride_ground', { file })
 }
 
 /** Climbs and sprints ridden. Pretend rides are kept apart. */

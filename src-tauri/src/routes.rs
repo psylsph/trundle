@@ -16,7 +16,7 @@ use ride_core::ridden::Ridden;
 use ride_data::coords::{bng_to_wgs84, wgs84_to_bng};
 use ride_data::graphbuild::ElevationSource;
 use ride_data::paths;
-use ride_record::log::Ride;
+use ride_record::log::{Ride, Sample};
 use ride_record::rides::{self, Summary};
 
 /// As fine as the roads themselves, so the trail stays on them round bends.
@@ -60,7 +60,48 @@ pub struct RideDetail {
     /// Seconds in each heart rate zone.
     pub zone_seconds: Option<[u32; 5]>,
     pub line: Vec<[f64; 2]>,
-    pub profile: Vec<[f64; 2]>,
+    pub graph: Vec<GraphPoint>,
+}
+
+/// A few seconds of a ride, for its graphs. `None` is not known, never nought.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct GraphPoint {
+    pub time_s: f64,
+    pub distance_m: f64,
+    /// `[lon, lat]`.
+    pub at: [f64; 2],
+    pub height_m: f64,
+    pub speed_mps: f64,
+    pub power_w: Option<f64>,
+    pub cadence_rpm: Option<f64>,
+    pub heart_rate_bpm: Option<f64>,
+}
+
+/// Most points in a graph: more than this is only jitter.
+const GRAPH_POINTS: usize = 600;
+
+fn graph(samples: &[Sample]) -> Vec<GraphPoint> {
+    let mean = |piece: &[Sample], of: fn(&Sample) -> Option<f64>| {
+        let known: Vec<f64> = piece.iter().filter_map(of).collect();
+        (!known.is_empty()).then(|| known.iter().sum::<f64>() / known.len() as f64)
+    };
+    samples
+        .chunks(samples.len().div_ceil(GRAPH_POINTS).max(1))
+        .filter_map(|piece| {
+            let last = piece.last()?;
+            Some(GraphPoint {
+                time_s: last.elapsed_s,
+                distance_m: last.distance_m,
+                at: lonlat(last.position)?,
+                height_m: last.elevation_m,
+                speed_mps: mean(piece, |s| Some(s.speed_mps))?,
+                // With the trainer out of touch, there is no telling.
+                power_w: mean(piece, |s| s.connected.then_some(s.power_w)),
+                cadence_rpm: mean(piece, |s| s.connected.then_some(s.cadence_rpm)),
+                heart_rate_bpm: mean(piece, |s| s.heart_rate_bpm.map(f64::from)),
+            })
+        })
+        .collect()
 }
 
 /// Map to fetch, in 2.5 km blocks of heights: all of it, and what is not here.
@@ -613,7 +654,7 @@ pub fn detail(summary: Summary, ride: &Ride) -> RideDetail {
         .map(|s| s.cadence_rpm)
         .filter(|&c| c > 0.0)
         .collect();
-    let max = |f: fn(&ride_record::log::Sample) -> f64| samples.iter().map(f).fold(0.0, f64::max);
+    let max = |f: fn(&Sample) -> f64| samples.iter().map(f).fold(0.0, f64::max);
     // A point every few seconds is plenty to draw.
     let every = samples.len() / 1500 + 1;
     RideDetail {
@@ -630,11 +671,7 @@ pub fn detail(summary: Summary, ride: &Ride) -> RideDetail {
             .step_by(every)
             .filter_map(|s| lonlat(s.position))
             .collect(),
-        profile: samples
-            .iter()
-            .step_by(every)
-            .map(|s| [s.distance_m, s.elevation_m])
-            .collect(),
+        graph: graph(samples),
         summary,
     }
 }
@@ -642,6 +679,39 @@ pub fn detail(summary: Summary, ride: &Ride) -> RideDetail {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn graphs_are_evened_out_and_leave_gaps_where_nothing_was_known() {
+        let sample = |i: u32| Sample {
+            elapsed_s: f64::from(i),
+            position: [450_000.0 + f64::from(i), 200_000.0],
+            at_m: 0.0,
+            elevation_m: 50.0,
+            distance_m: f64::from(i),
+            speed_mps: 5.0,
+            power_w: if i <= 1200 {
+                f64::from(i % 2) * 200.0
+            } else {
+                0.0
+            },
+            cadence_rpm: 80.0,
+            grade_sent_pct: 0.0,
+            segment: 0,
+            forward: true,
+            connected: i <= 1200,
+            heart_rate_bpm: (i > 1200).then_some(140),
+        };
+        let long: Vec<_> = (1..=2400).map(sample).collect();
+        let points = graph(&long);
+        assert_eq!(points.len(), GRAPH_POINTS);
+        let (first, last) = (&points[0], &points[GRAPH_POINTS - 1]);
+        assert_eq!((first.time_s, first.power_w), (4.0, Some(100.0)));
+        assert_eq!(first.heart_rate_bpm, None);
+        assert_eq!((last.time_s, last.heart_rate_bpm), (2400.0, Some(140.0)));
+        assert_eq!((last.power_w, last.cadence_rpm), (None, None));
+        assert_eq!(graph(&long[..3]).len(), 3);
+        assert!(graph(&[]).is_empty());
+    }
 
     #[test]
     fn a_route_abroad_says_so() {

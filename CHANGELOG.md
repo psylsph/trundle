@@ -2,6 +2,14 @@
 
 What each version of Trundle brought, newest first.
 
+## 2.7.0 (1 January 2027)
+
+### New
+
+- **Ride Summary** shows your ride on the map it was ridden on, in place of a bare line.
+- **Graphs** in the Ride Summary: height, power, speed, heart rate and cadence, by time or by
+  distance. Point at them to read them all at one place, and the map shows where that was.
+
 ## 2.6.1 (1 January 2027)
 
 ### Better

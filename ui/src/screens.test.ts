@@ -62,6 +62,7 @@ vi.mock('./lib/bridge', async (original) => ({
     quits.push(1)
   },
   rideDetail: async () => detail,
+  rideGround: async () => null,
   listStretches: async (simulated: boolean) =>
     simulated
       ? []
@@ -230,10 +231,16 @@ const detail = vi.hoisted(() => ({
     [-1, 51],
     [-1.01, 51.01],
   ],
-  profile: [
-    [0, 100],
-    [500, 130],
-  ],
+  graph: [0, 1, 2].map((i) => ({
+    time_s: i * 60,
+    distance_m: i * 400,
+    at: [-1 - i / 200, 51 + i / 200],
+    height_m: 100 + i * 15,
+    speed_mps: 6,
+    power_w: 200 + i * 10,
+    cadence_rpm: null,
+    heart_rate_bpm: 140,
+  })),
 }))
 
 const feels = vi.hoisted((): number[] => [])
@@ -248,7 +255,7 @@ const preview = vi.hoisted(() => ({
   climbing_m: 210,
   matched_pct: 91.4,
   line: detail.line,
-  profile: detail.profile,
+  profile: [[0, 100], [500, 130]],
   own_m: 0,
   own: [],
   to_start_m: null as number | null,
@@ -384,6 +391,21 @@ describe('ride summary', () => {
     expect(labels(screen.container).filter((l) => lowerCased(l).length)).toEqual([])
     await fireEvent.click(screen.getByText('Done'))
     expect(screen.getByText('View')).toBeTruthy()
+  })
+
+  it('reads every graph at one place, and leaves out what was not recorded', async () => {
+    const screen = await start()
+    await fireEvent.click(screen.getByText('Past Rides'))
+    await fireEvent.click(await screen.findByText('View'))
+    const graphs = await screen.findByTestId('graphs')
+    expect(graphs.textContent).toContain('Heart Rate')
+    expect(graphs.textContent).not.toContain('Cadence')
+    await fireEvent.keyDown(screen.getByRole('slider'), { key: 'End' })
+    expect(screen.getByTestId('graph-at').textContent).toBe('2:00, 0.80 km')
+    expect(graphs.textContent).toContain('220 W')
+    await fireEvent.click(screen.getByText('By Distance'))
+    expect(graphs.textContent).toContain('0.2 km')
+    expect(localStorage.getItem('graphBy')).toBe('distance')
   })
 
   it('gives the training load for the FTP of the day, else for the one set now', async () => {

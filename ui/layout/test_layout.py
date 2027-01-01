@@ -38,7 +38,10 @@ const ride = { file: 'a', started_unix_ms: 0, simulated: false, demo: false, tra
   duration_s: 9000, distance_m: 60000, climbing_m: 900, average_power_w: 180,
   average_heart_rate_bpm: 140, zone_seconds: [600, 2400, 4200, 1500, 300], average_speed_mps: 6, max_speed_mps: 17, max_power_w: 900, weighted_power_w: 215, ftp_w: 240,
   average_cadence_rpm: 85, max_heart_rate_bpm: 175,
-  line: [[-1, 51], [-1.02, 51.01], [-1.01, 51.03]], profile: [[0, 90], [900, 150], [2000, 110]] };
+  line: [[-1, 51], [-1.02, 51.01], [-1.01, 51.03]], profile: [[0, 90], [900, 150], [2000, 110]],
+  graph: Array.from({ length: 600 }, (_, i) => ({ time_s: i * 15, distance_m: i * 100, at: [-1 - i / 30000, 51 + i / 60000],
+    height_m: 120 + 60 * Math.sin(i / 50), speed_mps: 7 - 3 * Math.cos(i / 50), power_w: i > 300 && i < 320 ? null : 180 + 60 * Math.sin(i / 9),
+    cadence_rpm: 85 + 8 * Math.sin(i / 5), heart_rate_bpm: 130 + Math.round(25 * Math.sin(i / 70)) })) };
 const route = { distance_m: 42000, climbing_m: 500, matched_pct: 90, line: ride.line,
   profile: ride.profile, own_m: 2300, own: [ride.line.slice(1)], to_start_m: 8400 };
 window.__TAURI_INTERNALS__ = {
@@ -50,6 +53,8 @@ window.__TAURI_INTERNALS__ = {
           name, kind: i ? 'sprint' : 'climb', length_m: 1490, gain_m: 60,
           efforts: [{ file: 'a', started_unix_ms: 1.79e12, time_s: 312 }] })),
         list_ridden: { rides: 3, pretend: true, start: [-1, 51], on: [ride.line], off: [], ridden_m: 84000, roads_m: 1210000,
+          roads: { type: 'FeatureCollection', features: [{ type: 'Feature', properties: { id: 1, name: 'Lane', class: 'tertiary', rough: false }, geometry: { type: 'LineString', coordinates: ride.line } }] } },
+        ride_ground: window.noMap ? null : { ground: null, track: [ride.graph.map((p) => p.at)],
           roads: { type: 'FeatureCollection', features: [{ type: 'Feature', properties: { id: 1, name: 'Lane', class: 'tertiary', rough: false }, geometry: { type: 'LineString', coordinates: ride.line } }] } },
         list_rides: [ride, { ...ride, file: 'b', simulated: true }], ride_detail: ride, list_routes: ['Sunday Loop', 'A Rather Long Name for a Route Through Several Villages'].map((title, i) => ({
           name: title, title, distance_m: 42000, saved_unix_ms: 1.79e12, ready: !i,
@@ -212,9 +217,21 @@ class Layout(unittest.TestCase):
             self.check_controls(page)
             page.js("[...document.querySelectorAll('.rides .buttons button')][0].click()")
             page.wait_for("document.querySelector('.rides li')")
-            page.click('View', '.summary dd')
+            page.click('View', '.summary canvas')
             self.check_controls(page)
-            self.assert_shape(page)
+            # The map and five graphs have their room, one under the other.
+            tall = "[...document.querySelectorAll('[data-testid=ride-map], .plot svg')].map((e) => {" \
+                   " const r = e.getBoundingClientRect(); return [r.top, r.bottom, r.width] })"
+            boxes = page.js(tall)
+            self.assertEqual(len(boxes), 6)
+            for above, below in zip(boxes, boxes[1:]):
+                self.assertLess(above[1], below[0])
+            self.assertGreater(min(b[2] for b in boxes), 300)
+            # Without a map kept, the bare line.
+            page.js('(window.noMap = true)')
+            page.click('Done', '.rides li')
+            page.click('View', '.summary .shape')
+            self.check_controls(page)
 
         self.every_page(check)
 

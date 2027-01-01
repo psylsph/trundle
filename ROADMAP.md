@@ -4,7 +4,7 @@ What to do next, in priority order, plus live status. The stable spec — what
 the app is, the decisions behind it, and how it is built — is in
 [PLAN.md](PLAN.md).
 
-Status as of 1 January 2027, version 2.6.1. What each version
+Status as of 1 January 2027, version 2.7.0. What each version
 brought is in [CHANGELOG.md](CHANGELOG.md).
 
 ## Where we are
@@ -53,7 +53,9 @@ rides too. Each step gets its own yes:
   as the rider expected. Still to be seen for real: that, and Restore
 - Step 2, **next, waiting for Garmin's zip** (asked for 2027-01-01, in place of Strava's, whose
   download is broken): check what it holds against the plan, then import it; its rides join Past Rides
-- Step 3: map and graphs for a ride: heart rate, power, speed, height
+- Step 3: map and graphs in the Ride Summary: out in 2.7.0 for Trundle's own rides, ahead of
+  step 2 as the rider asked (2027-01-01); not yet seen on the Windows computer. Imported rides get
+  the same once there are any
 - Step 4: Stats: distance by month and year, heart rate, FTP over time, best power, training load
 - Step 5: ride a past ride again as a route; outdoor rides in Roads Ridden and Fill In the Map
 - Perhaps after: send rides to intervals.icu, which is free
@@ -223,7 +225,7 @@ routes directly (partners only, and its terms allow only its own export).
 | 9 | Real trainer: `FtmsTrainer` + `BtleLink`, reconnect/fade/auto-pause, feel slider | ✅ (Stage 3 gate met: 56-minute ride) |
 | 10 | v1: recorder + crash recovery, past rides + FIT, heart rate, summary, GPX, take me home, generated routes, friends/ghost | ✅ |
 | 11 | Stage B pitched map live; Stage C built and checked on Windows | ✅ |
-| 12 | Packaging: rename, data-dir migration, release installers | ✅ (v2.6.1) |
+| 12 | Packaging: rename, data-dir migration, release installers | ✅ (v2.7.0) |
 
 ## Validation record (Stage 0 spikes and real rides)
 

@@ -962,6 +962,24 @@ impl AppState {
             .unwrap_or_else(|| self.area_dir())
     }
 
+    /// The map with the most of a past ride on it, if that is most of the ride.
+    fn map_under(&self, samples: &[Sample]) -> Option<PathBuf> {
+        let on = |c: &Coverage| {
+            let held = |s: &&Sample| c.contains(s.position[0], s.position[1]);
+            samples.iter().filter(held).count()
+        };
+        let routes = self.route_maps().into_iter();
+        let mut maps: Vec<_> = routes
+            .map(|(name, c)| (on(&c), routes::map_dir(&self.routes_dir(), &name)))
+            .collect();
+        // Last, so that it wins a draw.
+        if let Ok(home) = loader::coverage(&self.area_dir()) {
+            maps.push((on(&home), self.area_dir()));
+        }
+        let (held, dir) = maps.into_iter().max_by_key(|m| m.0)?;
+        (held * 2 > samples.len()).then_some(dir)
+    }
+
     /// Where the map being ridden is saved; between rides, home's.
     async fn map_dir(&self) -> PathBuf {
         match self.session.lock().await.as_ref() {
@@ -1710,6 +1728,55 @@ fn ride_detail(file: String, state: State<'_, AppState>) -> Result<routes::RideD
     let ride = rides::read_finished(&dir, &file).map_err(|e| e.to_string())?;
     let summary = Summary::of(file, &ride);
     Ok(routes::detail(summary, &ride))
+}
+
+/// What lies under a past ride, and where on it the ride went, `[lon, lat]`.
+#[derive(Serialize)]
+struct RideGround {
+    roads: serde_json::Value,
+    /// Woods, water and buildings, as far as they are kept.
+    ground: Option<serde_json::Value>,
+    /// In pieces, one more each time the rider skipped ahead.
+    track: Vec<Vec<[f64; 2]>>,
+}
+
+/// `None` if no map kept has most of the ride on it.
+fn ride_ground_of(state: &AppState, file: &str) -> Result<Option<RideGround>, String> {
+    let ride = rides::read_finished(&state.rides_dir(), file).map_err(|e| e.to_string())?;
+    let (roads, ground) = if ride.header.demo {
+        (geojson_of(&demo_area()?), None)
+    } else {
+        let Some(dir) = state.map_under(&ride.samples) else {
+            return Ok(None);
+        };
+        let (area, coverage) = loader::load(&dir).map_err(|e| e.to_string())?;
+        // Only there to look at: the map does without.
+        let ground = one_file_overlays(&dir).or_else(|| {
+            let cache = AreaCache::open(state.data_dir.join("areas")).ok()?;
+            Some(overlays::saved(&cache, &coverage.road_tiles()).ok()?.0)
+        });
+        (geojson_of(&area), ground)
+    };
+    let track = rides::tracks(&ride.samples)
+        .into_iter()
+        .map(|piece| piece.into_iter().map(lonlat).collect())
+        .collect();
+    Ok(Some(RideGround {
+        roads,
+        ground,
+        track,
+    }))
+}
+
+#[tauri::command]
+async fn ride_ground(
+    file: String,
+    state: State<'_, AppState>,
+) -> Result<Option<RideGround>, String> {
+    let state = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || ride_ground_of(&state, &file))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 /// Where the rider has been, over the map round home. Lines are `[lon, lat]`.
@@ -3123,6 +3190,7 @@ pub fn run() {
             list_rides,
             delete_simulated_rides,
             ride_detail,
+            ride_ground,
             list_stretches,
             list_ridden,
             add_route,
@@ -3322,6 +3390,20 @@ mod tests {
             state.map_dir_for(None, Some(&race(&near))),
             state.area_dir()
         );
+
+        // So does the map behind its summary, if there is one.
+        let ridden = |points: &[[f64; 2]]| -> Vec<Sample> {
+            let at = |&position: &[f64; 2]| Sample {
+                position,
+                ..sample(&area, 0, 0.0)
+            };
+            points.iter().map(at).collect()
+        };
+        assert_eq!(state.map_under(&ridden(&near)), Some(state.area_dir()));
+        assert_eq!(state.map_under(&ridden(&far)), Some(own.clone()));
+        let abroad: Vec<_> = near.iter().map(|&[e, n]| [e, n + 90_000.0]).collect();
+        assert_eq!(state.map_under(&ridden(&abroad)), None);
+        assert_eq!(state.map_under(&[]), None);
 
         // Another route saved under its name does not take over its map.
         std::fs::remove_file(routes_dir.join("Far.gpx")).unwrap();

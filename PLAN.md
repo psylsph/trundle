@@ -581,8 +581,11 @@ the lists now read every log whole, which hundreds of rides would make slow.
 
 **Looking at a ride.** Past Rides lists both kinds, by year, with where each is from. An
 imported ride opens in the summary screen with its map, and every ride gets a graph of heart
-rate, power, speed and height against time or distance. What a ride did not record is
-left out, never drawn as nought.
+rate, power, cadence, speed and height against time or distance. What a ride did not record is
+left out, never drawn as nought. Built for Trundle's own rides: `ride_ground` finds the kept map
+with most of the ride on it (home's or a route's own), else the summary draws the bare line.
+Graphs (`RideGraphs.svelte`, `graph.ts`) have up to 600 points, each the mean of a few seconds, so their
+peaks are lower than Top Power. One reading goes across all of them, and the map marks the place.
 
 **Stats**, a tab of Past Rides, for a year or all time, indoors and outdoors together or apart:
 - Distance, time, climbing and number of rides: totals, by month, and this year's

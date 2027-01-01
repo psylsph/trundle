@@ -1,6 +1,6 @@
 <script lang="ts">
-  // One finished ride: where it went, the figures, and the FIT export.
-  import { exportRide, listStretches, rideDetail } from './bridge'
+  // One finished ride: where it went, the figures, the graphs, and the FIT export.
+  import { exportRide, listStretches, rideDetail, rideGround } from './bridge'
   import Exported from './Exported.svelte'
   import {
     fileLabel,
@@ -12,9 +12,14 @@
     trainingLoad,
     ZONE_COLOURS,
   } from './format'
+  import { headingAt } from './graph'
+  import type { Landmark } from './landmarks'
+  import MapView from './MapView.svelte'
+  import { britain, type Town } from './places'
+  import RideGraphs from './RideGraphs.svelte'
   import RouteShape from './RouteShape.svelte'
   import { describeStretch, resultsOf, type Result } from './stretches'
-  import type { Exported as Done, RideDetail } from './types'
+  import type { Exported as Done, RideDetail, RideGround } from './types'
 
   interface Props {
     file: string
@@ -26,7 +31,12 @@
   }
   let { file, starting = false, onRace, onClose }: Props = $props()
 
-  let ride = $state<RideDetail | null>(null)
+  let ride = $state.raw<RideDetail | null>(null)
+  /** Null without a map; undefined until that is known. */
+  let ground = $state.raw<RideGround | null | undefined>(undefined)
+  let towns = $state.raw<Town[]>([])
+  /** The point of the graphs being read, which the map shows. */
+  let reading = $state<number | null>(null)
   let results = $state<Result[]>([])
   let trim = $state(true)
   let busy = $state(false)
@@ -47,7 +57,15 @@
         results = resultsOf(all, file)
       })
       .catch(report)
+    // Only there to look at: the bare line will do.
+    rideGround(file).then((g) => (ground = g), () => (ground = null))
+    britain().then((b) => (towns = b.towns), () => {})
   })
+
+  const names = $derived(
+    towns.map(([name, lon, lat]): Landmark => ({ name, kind: 'village', at: [lon, lat] })),
+  )
+  const spot = $derived(reading ?? 0)
 
   /** The FTP of the day, or for a ride without one, today's. */
   const ftp = $derived(ride?.ftp_w ?? readFtp(localStorage.getItem('ftp')))
@@ -134,7 +152,28 @@
         {/each}
       </div>
     {/if}
-    <RouteShape line={ride.line} profile={ride.profile} />
+    {#if ground === null}
+      <RouteShape line={ride.line} />
+    {:else}
+      <div class="map" data-testid="ride-map">
+        {#if ground}
+          <MapView
+            geojson={ground.roads}
+            overlays={ground.ground}
+            ridden={{ on: ground.track, off: [] }}
+            position={ride.graph[spot]?.at ?? null}
+            bearing={headingAt(ride.graph, spot)}
+            landmarks={names}
+            inPage
+          />
+        {:else}
+          <p class="muted">Opening the Map…</p>
+        {/if}
+      </div>
+    {/if}
+    {#if ride.graph.length > 1}
+      <RideGraphs points={ride.graph} onPoint={(i) => (reading = i)} />
+    {/if}
     <label>
       <input type="checkbox" bind:checked={trim} />
       Leave Out the First and Last 200 m, to Keep Your Front Door Private
@@ -183,6 +222,16 @@
   dd {
     margin: 0;
     font: 700 1.8rem/1.2 var(--figures);
+  }
+  .map {
+    height: 24rem;
+    flex: none;
+    border-radius: 10px;
+    overflow: hidden;
+    background: var(--panel);
+  }
+  .map p {
+    padding: 1rem;
   }
   .zones {
     display: grid;
