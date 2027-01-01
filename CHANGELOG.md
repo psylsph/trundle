@@ -17,6 +17,8 @@ What each version of Trundle brought, newest first.
 
 ### Better
 
+- One menu along the top goes to every main screen and stays there, in place of the buttons in
+  the corner and a Back button on each screen. Routes has its own place in it.
 - Rider and Home fits the window without scrolling.
 
 ## 2.4.0 (31 December 2026)

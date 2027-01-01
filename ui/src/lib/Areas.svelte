@@ -5,15 +5,15 @@
   import type { OpenArea, SavedArea, SavedAreas } from './types'
 
   interface Props {
-    onClose: () => void
+    /** What is being done, if anything: not a time to leave. */
+    busy?: unknown
     /** An area's map, to pick a new home on. */
     onMove: (area: OpenArea) => void
   }
 
-  let { onClose, onMove }: Props = $props()
+  let { busy = $bindable(null), onMove }: Props = $props()
 
   let kept = $state.raw<SavedAreas | null>(null)
-  let busy = $state<string | null>(null)
   let err = $state<string | null>(null)
   /** The area (or `england`) asked to be deleted, until that is confirmed. */
   let doomed = $state<string | null>(null)
@@ -176,10 +176,7 @@
       </li>
     {/if}
   </ul>
-  <div class="actions">
-    {#if busy}<span class="muted">{busy}</span>{/if}
-    <button class="ghost" onclick={onClose} disabled={busy !== null}>Back</button>
-  </div>
+  {#if busy}<p class="muted">{busy}</p>{/if}
 </section>
 
 <style>

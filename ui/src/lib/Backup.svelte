@@ -4,17 +4,22 @@
   import { rideDate } from './format'
   import type { BackupStatus, Restored } from './types'
 
-  /** Told whether the rider's settings came back, which the other screens must read afresh. */
-  let { onClose }: { onClose: (rider: boolean) => void } = $props()
+  interface Props {
+    /** Something was asked for here and has not finished. */
+    busy?: unknown
+    /** There is no menu to leave by. */
+    alone: boolean
+    /** Told whether the rider's settings came back, which the other screens must read afresh. */
+    onClose: (rider: boolean) => void
+  }
+  let { busy: asked = $bindable(false), alone, onClose }: Props = $props()
 
   let status = $state.raw<BackupStatus | null>(null)
   let said = $state<string | null>(null)
   let failed = $state.raw<string[]>([])
   let err = $state<string | null>(null)
   let rider = $state(false)
-  /** Something was asked for here and has not finished. */
-  let asked = $state(false)
-  const busy = $derived(asked || !!status?.working)
+  const busy = $derived(!!asked || !!status?.working)
 
   const look = () =>
     backupStatus().then(
@@ -184,9 +189,11 @@
     {#if status?.working}
       <button class="ghost" onclick={() => backupCancel()} data-testid="backup-cancel">Cancel</button>
     {/if}
-    <button class="ghost" disabled={asked} onclick={() => onClose(rider)}>
-      {rider ? 'Continue' : 'Back'}
-    </button>
+    {#if alone}
+      <button class="ghost" disabled={!!asked} onclick={() => onClose(rider)}>
+        {rider ? 'Continue' : 'Back'}
+      </button>
+    {/if}
   </div>
 </section>
 

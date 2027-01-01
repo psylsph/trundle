@@ -23,6 +23,7 @@
   import Backup from './lib/Backup.svelte'
   import Downloading from './lib/Downloading.svelte'
   import Generate from './lib/Generate.svelte'
+  import Menu, { type Place } from './lib/Menu.svelte'
   import Ride from './lib/Ride.svelte'
   import RouteOffMap from './lib/RouteOffMap.svelte'
   import RoutePreview from './lib/RoutePreview.svelte'
@@ -115,6 +116,45 @@
     return routes.find((r) => r.name === chosen)?.name ?? (real ? '' : (routes[0]?.name ?? ''))
   })
   const unfinished = $derived(app?.unfinished[0] ?? null)
+
+  /** Which of the menu's screens is showing, or the one that what is showing came from. */
+  const place = $derived<Place>(
+    showBackup
+      ? 'backup'
+      : settingUp
+        ? 'setup'
+        : showRoutes
+          ? 'routes'
+          : showAreas
+            ? 'areas'
+            : showRides
+              ? 'rides'
+              : 'ride',
+  )
+  /** Not over a ride or a closer look at something, nor before there is a home to come back to. */
+  const menu = $derived(
+    !info &&
+      (showBackup || settingUp
+        ? !!app?.setup
+        : !viewing && !route && !made.length && !showPins),
+  )
+  /** What the screen showing is doing, if leaving would spoil it. */
+  let working = $state<unknown>(null)
+  $effect(() => {
+    void place
+    working = null
+  })
+  const places = $derived<{ to: Place; label: string; disabled?: boolean }[]>([
+    { to: 'ride', label: 'Ride' },
+    { to: 'routes', label: 'Routes', disabled: !app?.setup || !app.has_area },
+    { to: 'rides', label: 'Past Rides' },
+    { to: 'areas', label: 'Saved Maps' },
+    {
+      to: 'setup',
+      label: !app?.setup ? 'Set Up Home' : app.has_area ? 'Rider and Home' : 'Make the Map Again',
+    },
+    ...(backup?.available ? [{ to: 'backup' as const, label: 'Backup' }] : []),
+  ])
 
   async function load() {
     // Home may have moved to another map.
@@ -291,11 +331,30 @@
     }
   }
 
-  async function closeRoutes() {
-    showRoutes = false
-    looking = false
-    stopDownloads().catch(() => {})
+  /** From one main screen to another, by the menu. */
+  async function go(to: Place) {
+    if (to === place) return
+    const from = place
+    err = null
+    settled = null
+    opened = null
+    settingUp = to === 'setup'
+    showRoutes = to === 'routes'
+    showRides = to === 'rides'
+    showAreas = to === 'areas'
+    showBackup = to === 'backup'
+    if (from === 'routes') {
+      looking = false
+      stopDownloads().catch(() => {})
+    }
+    if (from === 'areas') {
+      await load()
+      // Without its map, home has to be set up again before a ride.
+      settingUp = to === 'setup' || (to === 'ride' && settingUp)
+      return
+    }
     try {
+      app = await appInfo()
       routes = await listRoutes()
     } catch (e) {
       err = String(e)
@@ -339,10 +398,21 @@
 <svelte:window onkeydown={onKey} />
 
 <main>
+  {#if menu}
+    <Menu
+      at={place}
+      {places}
+      disabled={busy || !!working}
+      onGo={go}
+      onQuit={display.full ? quit : undefined}
+    />
+  {/if}
   {#if info}
     <Ride {frame} {info} geojson={map?.roads ?? null} route={map?.route} onFinish={finish} onMapGrown={redraw} />
   {:else if showBackup}
     <Backup
+      bind:busy={working}
+      alone={!menu}
       onClose={(rider) => {
         showBackup = false
         // Settings are read as the screens start, so start them again.
@@ -352,6 +422,7 @@
     />
   {:else if settingUp}
     <Setup
+      bind:busy={working}
       previous={app?.setup ?? null}
       draft={app?.draft ?? null}
       {opened}
@@ -416,16 +487,12 @@
       home={app?.setup?.home ?? null}
       bind:looking
       bind:favourites
-      onClose={closeRoutes}
+      bind:busy={working}
       onOpen={(r) => (route = r)}
     />
   {:else if showAreas}
     <Areas
-      onClose={() => {
-        showAreas = false
-        // Without its map, home has to be set up again.
-        load()
-      }}
+      bind:busy={working}
       onMove={(area) => {
         opened = area
         showAreas = false
@@ -433,7 +500,7 @@
       }}
     />
   {:else if showRides}
-    <Rides onClose={() => (showRides = false)} onOpen={(file) => (viewing = file)} />
+    <Rides onOpen={(file) => (viewing = file)} />
   {:else}
     <section
       class="start"
@@ -444,27 +511,6 @@
           <h1>Trundle</h1>
           <p class="lede">The roads round home, on the turbo.</p>
         </div>
-        <nav>
-      <button class="ghost" onclick={() => {
-        settled = null
-        settingUp = true
-      }} disabled={busy}>
-        {!app?.setup ? 'Set Up Home' : app.has_area ? 'Rider and Home' : 'Make the Map Again'}
-      </button>
-      <button class="ghost" onclick={() => (showRides = true)} disabled={busy}>
-        Past Rides
-      </button>
-      <button class="ghost" onclick={() => (showAreas = true)} disabled={busy}>
-        Saved Maps
-      </button>
-      {#if backup?.available}
-        <button class="ghost" onclick={() => (showBackup = true)} disabled={busy}>Backup</button>
-      {/if}
-      {#if display.full}
-        <!-- The window's own close button is out of sight. -->
-        <button class="ghost" onclick={quit}>Quit Trundle</button>
-      {/if}
-        </nav>
       </header>
       <div class="panels">
       <div class="panel kit">
@@ -477,7 +523,7 @@
       {#if backup?.urgent && backup.problem}
         <div class="note" data-testid="backup-trouble">
           <p>Your rides are not being backed up. {backup.problem.said}</p>
-          <button class="ghost" onclick={() => (showBackup = true)} disabled={busy}>Open Backup</button>
+          <button class="ghost" onclick={() => go('backup')} disabled={busy}>Open Backup</button>
         </div>
       {/if}
       {#if app && !(app.setup && app.has_area)}
@@ -598,7 +644,7 @@
         />
       <button
         class="ghost"
-        onclick={() => (showRoutes = true)}
+        onclick={() => go('routes')}
         disabled={busy || !app?.setup || !app.has_area}
       >
         Import or Open a Route
@@ -634,15 +680,8 @@
     background-size: cover;
   }
   .start header {
-    justify-content: space-between;
-    align-items: flex-start;
     padding: 0;
     background: none;
-  }
-  nav {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.5rem;
   }
   .panels {
     display: grid;

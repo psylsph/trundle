@@ -21,11 +21,22 @@
     /** With what to tell the rider. */
     onDone: (said: string) => void
     onCancel: () => void
+    /** Working on something: not a time to leave. */
+    busy?: unknown
     /** To the backup screen; not there if this copy cannot back up. */
     onRestore?: () => void
   }
 
-  let { previous, hasMap, draft, opened = null, onDone, onCancel, onRestore }: Props = $props()
+  let {
+    previous,
+    hasMap,
+    draft,
+    opened = null,
+    busy = $bindable(false),
+    onDone,
+    onCancel,
+    onRestore,
+  }: Props = $props()
 
   /** How far round a new home the map reaches. It grows by itself from there,
    * and a much bigger one is slow to draw. */
@@ -69,7 +80,6 @@
   let places = $state<Place[]>([])
   let refresh = $state(false)
   let progress = $state<Progress | null>(null)
-  let busy = $state(false)
   let err = $state<string | null>(null)
 
   // svelte-ignore state_referenced_locally
@@ -189,7 +199,7 @@
       <h2>You</h2>
       <label>
         Rider Plus Bike, kg
-        <input type="number" min="30" max="250" bind:value={mass} disabled={busy} />
+        <input type="number" min="30" max="250" bind:value={mass} disabled={!!busy} />
       </label>
       <label>
         Maximum Heart Rate, for Zones
@@ -202,7 +212,7 @@
             // Anything that cannot be one is cleared, not quietly ignored.
             maxHeart = readMaxHeart(maxHeart)
           }}
-          disabled={busy}
+          disabled={!!busy}
           data-testid="max-heart"
         />
       </label>
@@ -216,14 +226,14 @@
           onchange={() => {
             ftp = readFtp(ftp)
           }}
-          disabled={busy}
+          disabled={!!busy}
           data-testid="ftp"
         />
       </label>
       <p class="muted small">
         Zones need a heart rate strap. FTP is the most power you can hold for an hour.
       </p>
-      <RideSettings bind:feel bind:homeBy disabled={busy} />
+      <RideSettings bind:feel bind:homeBy disabled={!!busy} />
       <p class="muted small">100% is the real hill. It changes only what the trainer pushes back.</p>
     </section>
     <section class="card">
@@ -254,14 +264,14 @@
         {/if}
         <button
           class="ghost"
-          disabled={busy}
+          disabled={!!busy}
           onclick={() => download({ name: 'Your Saved Home', lat: home.lat, lon: home.lon })}
         >
           Move Home on the Map
         </button>
         {#if hasMap}
           <label class="check">
-            <input type="checkbox" bind:checked={refresh} disabled={busy} />
+            <input type="checkbox" bind:checked={refresh} disabled={!!busy} />
             Download Its Height Data Again
           </label>
           {#if refresh}
@@ -275,7 +285,7 @@
         </p>
         <button
           class={{ ghost: home !== null }}
-          disabled={busy}
+          disabled={!!busy}
           onclick={() => begun && download(begun)}
           data-testid="known-place"
         >
@@ -284,7 +294,7 @@
       {/if}
       {#if !home && onRestore}
         <p class="muted small">Used Trundle before, and backed it up?</p>
-        <button class="ghost" disabled={busy} onclick={onRestore} data-testid="restore">
+        <button class="ghost" disabled={!!busy} onclick={onRestore} data-testid="restore">
           Restore from Google Drive
         </button>
       {/if}
@@ -302,14 +312,14 @@
             id="home-query"
             type="text"
             bind:value={query}
-            disabled={busy}
+            disabled={!!busy}
             data-testid="home-query"
           />
-          <button disabled={busy || query.trim() === ''}>Search</button>
+          <button disabled={!!busy || query.trim() === ''}>Search</button>
         </div>
       </form>
       {#each places as place (place.name + place.lat)}
-        <button class="ghost place" disabled={busy} onclick={() => download(place)}>
+        <button class="ghost place" disabled={!!busy} onclick={() => download(place)}>
           {place.name}
         </button>
       {/each}
@@ -331,10 +341,10 @@
     {/if}
     {#if err}<p class="err">{err}</p>{/if}
     <div class="actions">
-      <button class="ghost" disabled={busy} onclick={onCancel} data-testid="cancel">Cancel</button>
+      <button class="ghost" disabled={!!busy} onclick={onCancel} data-testid="cancel">Cancel</button>
       {#if previous}
         <button
-          disabled={busy || !mass}
+          disabled={!!busy || !mass}
           onclick={() => previous && saveChanges(previous)}
           data-testid="save-changes"
         >
@@ -359,7 +369,7 @@
         </button>
       {/each}
     {/if}
-    <button disabled={busy || !snap} onclick={save} data-testid="save-home">Save Home</button>
+    <button disabled={!!busy || !snap} onclick={save} data-testid="save-home">Save Home</button>
     {#if err}<span class="err">{err}</span>{/if}
     <span class="spacer"></span>
     <button class="ghost" onclick={() => (opened ? onCancel() : (geojson = null))}>Back</button>

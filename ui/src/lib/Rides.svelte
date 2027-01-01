@@ -9,7 +9,7 @@
   import { describeRide, fileLabel, rideDate } from './format'
   import type { Exported as Done, RideSummary } from './types'
 
-  let { onClose, onOpen }: { onClose: () => void; onOpen: (file: string) => void } = $props()
+  let { onOpen }: { onOpen: (file: string) => void } = $props()
 
   let rides = $state<RideSummary[] | null>(null)
   let trim = $state(true)
@@ -154,7 +154,6 @@
     {/each}
   </ul>
   {/if}
-  <button class="ghost" onclick={onClose}>Back</button>
 </section>
 
 <style>

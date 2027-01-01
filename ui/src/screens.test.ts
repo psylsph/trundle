@@ -417,6 +417,37 @@ describe('exporting a ride', () => {
   })
 })
 
+describe('the menu', () => {
+  const here = (screen: Awaited<ReturnType<typeof start>>) =>
+    screen.container.querySelector('nav [aria-current=page]')?.textContent?.trim()
+
+  it('stays on every main screen and says which it is', async () => {
+    const screen = await start()
+    expect(here(screen)).toBe('Ride')
+    for (const [name, sign] of [
+      ['Routes', 'Saved Routes'],
+      ['Past Rides', 'Climbs and Sprints'],
+      ['Saved Maps', '1.7 GB kept on this computer.'],
+      ['Rider and Home', 'You'],
+      ['Ride', 'Ride Now'],
+    ]) {
+      await fireEvent.click(screen.getByRole('button', { name }))
+      await screen.findByText(sign)
+      expect(here(screen)).toBe(name)
+    }
+  })
+
+  it('makes way for a closer look, and comes back after', async () => {
+    const screen = await start()
+    await fireEvent.click(screen.getByText('Past Rides'))
+    await fireEvent.click(await screen.findByText('View'))
+    await screen.findByText('Top Power')
+    expect(screen.queryByRole('navigation')).toBeNull()
+    await fireEvent.click(screen.getByText('Done'))
+    expect(here(screen)).toBe('Past Rides')
+  })
+})
+
 describe('deleting simulated rides', () => {
   it('asks first, and is not offered for a real ride', async () => {
     for (const n of [7, 8, 9]) pretend.push({ ...ride, file: `${n}.ride`, simulated: true })
@@ -641,7 +672,7 @@ describe('routes', () => {
     await fireEvent.click(screen.getByText('Import or Open a Route'))
     await fireEvent.click(await screen.findByLabelText('Favourite Hills'))
     expect(screen.getByLabelText('Favourite Hills').getAttribute('aria-pressed')).toBe('true')
-    await fireEvent.click(screen.getByText('Back'))
+    await fireEvent.click(screen.getByText('Ride'))
     const grouped = [['Favourites', 'Hills'], ['Other Routes', 'New', 'Pub'], 'None, Start from Home']
     expect(menu(screen)).toEqual(grouped)
     // The star changes the order only, not what is ridden.
@@ -877,7 +908,7 @@ describe('routes', () => {
     await fireEvent.click(screen.getByText('Save for Later'))
     await screen.findAllByText('30 km hilly North 3')
     expect(saved).toEqual(['30 km hilly North 3'])
-    await fireEvent.click(screen.getByText('Back'))
+    await fireEvent.click(screen.getByText('Ride'))
 
     await fireEvent.click(screen.getByText('Generate Route'))
     await fireEvent.click(await screen.findByText('Ride This Route'))
@@ -889,7 +920,7 @@ describe('routes', () => {
 
 describe('saved maps', () => {
   it('counts the map of England, and deletes it once that is confirmed', async () => {
-    const screen = render(Areas, { props: { onClose: () => {}, onMove: () => {} } })
+    const screen = render(Areas, { props: { onMove: () => {} } })
     expect((await screen.findByTestId('england')).textContent).toContain('1.7 GB')
     expect(screen.getByText('1.7 GB kept on this computer.')).toBeTruthy()
     await fireEvent.click(screen.getByText('Delete'))

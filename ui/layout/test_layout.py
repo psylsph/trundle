@@ -312,7 +312,7 @@ class Layout(unittest.TestCase):
             self.check_controls(page)
             page.js("window.backup.working = null")
             page.wait_for("document.querySelector('[data-testid=backup-problem]')")
-            page.click('Back', '[data-testid=backup-trouble]')
+            page.click('Ride', '[data-testid=backup-trouble]')
             self.check_controls(page)
 
         self.every_page(check)

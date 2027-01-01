@@ -24,16 +24,22 @@
     looking: boolean
     /** Names of the starred routes. */
     favourites: string[]
-    onClose: () => void
+    /** Loading or saving: not a time to leave. */
+    busy?: unknown
     onOpen: (route: OpenRoute) => void
   }
-  let { home, looking = $bindable(), favourites = $bindable(), onClose, onOpen }: Props = $props()
+  let {
+    home,
+    looking = $bindable(),
+    favourites = $bindable(),
+    busy = $bindable(false),
+    onOpen,
+  }: Props = $props()
 
   const LOOK_EVERY_MS = 1500
 
   let routes = $state.raw<RouteCard[] | null>(null)
   let land = $state.raw(NO_MAP)
-  let busy = $state(false)
   let err = $state<string | null>(null)
   /** The route asked to be deleted, until that is confirmed. */
   let doomed = $state<string | null>(null)
@@ -146,9 +152,8 @@
   <header>
     <h1>Saved Routes</h1>
     <div class="actions">
-      <button class="ghost" onclick={onClose} disabled={busy}>Back</button>
-      <button class="ghost" onclick={komoot} disabled={busy}>My Komoot Routes</button>
-      <button onclick={() => chooser?.click()} disabled={busy}>
+      <button class="ghost" onclick={komoot} disabled={!!busy}>My Komoot Routes</button>
+      <button onclick={() => chooser?.click()} disabled={!!busy}>
         {busy ? 'Loading…' : 'Import a GPX File'}
       </button>
     </div>
@@ -229,21 +234,21 @@
             </button>
             {#if doomed === r.name}
               <button class="ghost" onclick={() => (doomed = null)}>Keep</button>
-              <button class="danger" onclick={() => remove(r.name)} disabled={busy}>
+              <button class="danger" onclick={() => remove(r.name)} disabled={!!busy}>
                 Delete for Good
               </button>
             {:else}
-              <button class="ghost" onclick={() => (doomed = r.name)} disabled={busy}>Delete</button>
+              <button class="ghost" onclick={() => (doomed = r.name)} disabled={!!busy}>Delete</button>
               <button
                 class="ghost"
                 onclick={() => (naming = { name: r.name, title: r.title })}
-                disabled={busy}
+                disabled={!!busy}
               >
                 Rename
               </button>
               <button
                 onclick={() => attempt(async () => onOpen(await openRoute(r.name)))}
-                disabled={busy}
+                disabled={!!busy}
               >
                 Open
               </button>
@@ -275,8 +280,9 @@
   .routes {
     box-sizing: border-box;
     width: min(100rem, 96vw);
-    height: 100vh;
-    margin: auto;
+    flex: 1;
+    min-height: 0;
+    margin: 0 auto;
     padding: 1.2rem 0;
     display: grid;
     grid-template: auto minmax(0, 1fr) / minmax(0, 1fr) minmax(0, 1fr);
@@ -284,7 +290,7 @@
   }
   .routes.alone {
     width: min(40rem, 92vw);
-    height: auto;
+    flex: none;
     display: block;
   }
   header {
@@ -419,7 +425,7 @@
   /* One above the other in a small window. */
   @media (max-width: 1000px) {
     .routes {
-      height: auto;
+      flex: none;
       grid-template: auto 15rem auto / minmax(0, 1fr);
     }
     .where {
