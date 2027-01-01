@@ -102,11 +102,14 @@ impl Drop for Working<'_> {
 
 /// What is remembered about it, beside the settings but never backed up.
 #[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
 struct Kept {
     /// Tells this computer's settings file from others': random.
     computer: String,
     on: bool,
     last_unix_ms: Option<i64>,
+    /// Rides on the simulated bike go too.
+    simulated: bool,
 }
 
 fn words(e: impl std::fmt::Display) -> String {
@@ -187,11 +190,12 @@ fn corrections(path: &Path) -> Option<BTreeMap<String, String>> {
     }
 }
 
-/// Everything here that should have a copy.
-fn gather(state: &AppState) -> Result<Vec<Item>, String> {
+/// Everything here that could have a copy; `simulated` to take in those rides.
+fn gather(state: &AppState, simulated: bool) -> Result<Vec<Item>, String> {
     let (rides_dir, routes_dir) = (state.rides_dir(), state.routes_dir());
     let mut all: Vec<Item> = rides::finished(&rides_dir)
         .into_iter()
+        .filter(|r| simulated || !r.simulated)
         .map(|r| Item {
             kind: Kind::Ride,
             held: Held::File(rides_dir.join(&r.file)),
@@ -310,9 +314,9 @@ fn now_ms() -> i64 {
     since.map_or(0, |d| d.as_millis() as i64)
 }
 
-async fn gathered(state: &AppState) -> Result<Vec<Item>, BackupError> {
+async fn gathered(state: &AppState, simulated: bool) -> Result<Vec<Item>, BackupError> {
     let state = state.clone();
-    tauri::async_runtime::spawn_blocking(move || gather(&state))
+    tauri::async_runtime::spawn_blocking(move || gather(&state, simulated))
         .await
         .map_err(|e| BackupError::Io(e.to_string()))?
         .map_err(BackupError::Io)
@@ -324,8 +328,9 @@ async fn back_up(state: &AppState) -> Result<Option<Report>, BackupError> {
     let _busy = state.backup.busy.lock().await;
     let _working = state.backup.working("backing_up");
     let work = async {
-        let drive = drive(&kept(state).map_err(io)?).await?;
-        let items = gathered(state).await?;
+        let kept = kept(state).map_err(io)?;
+        let drive = drive(&kept).await?;
+        let items = gathered(state, kept.simulated).await?;
         let progress = |done, total| state.backup.progress(done, total);
         sync::back_up(&drive, &items, &progress).await
     };
@@ -388,6 +393,7 @@ pub struct Status {
     total: usize,
     last_unix_ms: Option<i64>,
     problem: Option<Problem>,
+    simulated: bool,
     /// The problem needs the rider, so the start screen should say so.
     urgent: bool,
 }
@@ -407,6 +413,7 @@ pub fn backup_status(state: State<'_, AppState>) -> Result<Status, String> {
         done: now.done,
         total: now.total,
         last_unix_ms: kept.last_unix_ms,
+        simulated: kept.simulated,
         urgent: problem.as_ref().is_some_and(|p| !(p.offline && lately)),
         problem,
     })
@@ -475,7 +482,8 @@ pub async fn backup_restore(state: State<'_, AppState>) -> Result<Option<Restore
     let mut rider = false;
     let work = async {
         let drive = drive(&kept(&state).map_err(BackupError::Io)?).await?;
-        let items = gathered(&state).await?;
+        // Simulated ones too: they are here, so they are not missing.
+        let items = gathered(&state, true).await?;
         let progress = |done, total| state.backup.progress(done, total);
         let mut keep =
             |remote: &Remote, bytes: Vec<u8>| put_back(&state, remote, &bytes, &mut rider);
@@ -491,6 +499,18 @@ pub async fn backup_restore(state: State<'_, AppState>) -> Result<Option<Restore
         rider,
         failed: report.failed,
     }))
+}
+
+/// Whether rides on the simulated bike are backed up too. Ones already sent stay there.
+#[tauri::command]
+pub async fn backup_simulated(on: bool, state: State<'_, AppState>) -> Result<(), String> {
+    // Waits for work under way, which writes what is kept when it ends.
+    let _busy = state.backup.busy.lock().await;
+    let mut kept = kept(&state)?;
+    kept.simulated = on;
+    keep(&state, &kept)?;
+    state.backup.soon();
+    Ok(())
 }
 
 /// Stop whatever it is doing.
@@ -533,9 +553,13 @@ mod tests {
     }
 
     fn ride(state: &AppState, started_unix_ms: i64, finished: bool) {
+        ride_on(state, started_unix_ms, finished, false);
+    }
+
+    fn ride_on(state: &AppState, started_unix_ms: i64, finished: bool, simulated: bool) {
         let header = Header {
             started_unix_ms,
-            simulated: true,
+            simulated,
             demo: true,
             trainer: "t".into(),
             mass_kg: 85.0,
@@ -569,13 +593,13 @@ mod tests {
     }
 
     async fn send(from: &AppState, cloud: &PretendCloud) {
-        let items = gather(from).unwrap();
+        let items = gather(from, false).unwrap();
         let report = sync::back_up(cloud, &items, &|_, _| {}).await.unwrap();
         assert_eq!(report.failed, [""; 0]);
     }
 
     async fn fetch(to: &AppState, cloud: &PretendCloud) -> (Report, bool) {
-        let items = gather(to).unwrap();
+        let items = gather(to, true).unwrap();
         let mut rider = false;
         let mut keep = |r: &Remote, bytes: Vec<u8>| put_back(to, r, &bytes, &mut rider);
         let report = sync::restore(cloud, &items, &mut keep, &|_, _| {})
@@ -641,6 +665,22 @@ mod tests {
 
         let (again, _) = fetch(&new, &cloud).await;
         assert_eq!(again, Report::default());
+    }
+
+    #[test]
+    fn simulated_rides_stay_here_unless_asked_for() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = computer(dir.path());
+        ride_on(&state, 1, true, true);
+        ride_on(&state, 2, true, false);
+        let rides = |simulated| {
+            let all = gather(&state, simulated).unwrap();
+            let rides = all.into_iter().filter(|i| i.kind == Kind::Ride);
+            rides.map(|i| i.name).collect::<Vec<_>>()
+        };
+        assert!(!kept(&state).unwrap().simulated);
+        assert_eq!(rides(false), ["2.ride"]);
+        assert_eq!(rides(true), ["2.ride", "1.ride"]);
     }
 
     #[tokio::test]

@@ -1,6 +1,6 @@
 <script lang="ts">
   // Copies of rides, routes and settings in the rider's own Google Drive.
-  import { backupCancel, backupNow, backupOff, backupRestore, backupSignIn, backupStatus } from './bridge'
+  import { backupCancel, backupNow, backupOff, backupRestore, backupSignIn, backupSimulated, backupStatus } from './bridge'
   import { rideDate } from './format'
   import type { BackupStatus, Restored } from './types'
 
@@ -90,7 +90,7 @@
       added by themselves after each ride.
     </p>
     <ul>
-      <li>It sends your rides, routes and settings, which include your weight and where home is.</li>
+      <li>It sends your rides (not simulated ones), routes and settings, which include your weight and where home is.</li>
       <li>Trundle can see only the files it made, and nothing else in your Drive.</li>
       <li>Maps are not sent, as they can be downloaded again.</li>
     </ul>
@@ -121,6 +121,19 @@
       <button class="ghost" disabled={busy} onclick={() => attempt(bringBack)}>Restore</button>
       <button class="ghost" disabled={busy} onclick={() => attempt(backupOff)}>Turn Off</button>
     </div>
+    <label>
+      <input
+        type="checkbox"
+        checked={status.simulated}
+        disabled={busy}
+        onchange={(e) => {
+          const on = e.currentTarget.checked
+          attempt(() => backupSimulated(on))
+        }}
+        data-testid="backup-simulated"
+      />
+      Back Up Simulated Rides Too
+    </label>
     <p class="muted small">
       Restore brings back rides and routes that are not on this computer, ones you deleted here
       among them. It changes nothing that is here. Turning off leaves what is in Google Drive.

@@ -477,6 +477,8 @@ export interface BackupStatus {
   done: number
   total: number
   last_unix_ms: number | null
+  /** Simulated rides are backed up too. */
+  simulated: boolean
   problem: { said: string; sign_in: boolean; offline: boolean } | null
   /** The problem needs the rider. */
   urgent: boolean

@@ -1387,6 +1387,12 @@ fn list_rides(state: State<'_, AppState>) -> Vec<Summary> {
     titled(&state, rides::finished(&state.rides_dir()))
 }
 
+/// Delete rides made with the simulated bike; real ones are refused.
+#[tauri::command(async)]
+fn delete_simulated_rides(files: Vec<String>, state: State<'_, AppState>) -> Result<(), String> {
+    rides::delete_simulated(&state.rides_dir(), &files).map_err(|e| e.to_string())
+}
+
 /// Rides with their routes as the screens call them, not as their files are.
 fn titled(state: &AppState, mut rides: Vec<Summary>) -> Vec<Summary> {
     let dir = state.routes_dir();
@@ -3100,6 +3106,7 @@ pub fn run() {
             keep_choices,
             save_unfinished,
             list_rides,
+            delete_simulated_rides,
             ride_detail,
             list_stretches,
             list_ridden,
@@ -3141,7 +3148,8 @@ pub fn run() {
             backup::backup_now,
             backup::backup_restore,
             backup::backup_cancel,
-            backup::backup_off
+            backup::backup_off,
+            backup::backup_simulated
         ])
         .build(context)
         .expect("error while building tauri application")

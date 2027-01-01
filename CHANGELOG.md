@@ -9,6 +9,9 @@ What each version of Trundle brought, newest first.
 - **Backup** to your own Google Drive: sign in once, and your rides, routes and settings are
   copied there after each ride and when Trundle starts. Restore brings them back, on a new
   computer too. It is off until you turn it on, and Trundle can see only the files it made.
+  Simulated rides are left out unless you ask for them.
+- **Delete simulated rides**, one by one or all at once, under Past Rides. They go from Climbs
+  and Sprints and Roads Ridden too.
 
 ## 2.4.0 (31 December 2026)
 

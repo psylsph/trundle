@@ -51,7 +51,7 @@ window.__TAURI_INTERNALS__ = {
           efforts: [{ file: 'a', started_unix_ms: 1.79e12, time_s: 312 }] })),
         list_ridden: { rides: 3, pretend: true, start: [-1, 51], on: [ride.line], off: [], ridden_m: 84000, roads_m: 1210000,
           roads: { type: 'FeatureCollection', features: [{ type: 'Feature', properties: { id: 1, name: 'Lane', class: 'tertiary', rough: false }, geometry: { type: 'LineString', coordinates: ride.line } }] } },
-        list_rides: [ride], ride_detail: ride, list_routes: ['Sunday Loop', 'A Rather Long Name for a Route Through Several Villages'].map((title, i) => ({
+        list_rides: [ride, { ...ride, file: 'b', simulated: true }], ride_detail: ride, list_routes: ['Sunday Loop', 'A Rather Long Name for a Route Through Several Villages'].map((title, i) => ({
           name: title, title, distance_m: 42000, saved_unix_ms: 1.79e12, ready: !i,
           line: ride.line.map(([x, y]) => [x - i / 2, y - i / 5]) })),
         plan_landmarks: { landmarks: [{ name: 'Tea Pot', kind: 'cafe', at: [-1.05, 51] }], problem: null },
@@ -61,7 +61,7 @@ window.__TAURI_INTERNALS__ = {
           type: 'Feature', properties: { id: 1, name: 'A Rather Long Name for a Lane', class: 'tertiary', rough: false }, geometry: { type: 'LineString', coordinates } })) } },
         make_routes: [1, 2].map(() => ({ name: '42 km Rolling Loop North West', gpx: '', preview: route })),
         backup_status: window.backup ? { ...window.backup } : { available: true, on: false, working: null, done: 0, total: 0,
-          last_unix_ms: null, problem: null, urgent: false },
+          last_unix_ms: null, simulated: false, problem: null, urgent: false },
         home_now: { road: 'A Rather Long Name for a Lane', near: 'A Rather Long Name for a Village', position: [-1, 51], roads: { type: 'FeatureCollection', features: [[[-1.1, 51], [-0.9, 51.02]], [[-1, 50.93], [-1, 51.08]]].map((coordinates) => ({
           type: 'Feature', properties: { id: 1, name: 'A Rather Long Name for a Lane', class: 'tertiary', rough: false }, geometry: { type: 'LineString', coordinates } })) } },
         area_blocks: { total: 66, missing: 0, england: false },
@@ -203,6 +203,9 @@ class Layout(unittest.TestCase):
         def check(page):
             page.click('Past Rides', '.rides li')
             self.check_controls(page)
+            for ask in ('Delete All', 'Keep'):
+                page.click(ask, '.rides li')
+                self.check_controls(page)
             page.click('Climbs and Sprints', '[data-testid=stretches] li')
             self.check_controls(page)
             page.click('Roads Ridden', '[data-testid=ridden]')

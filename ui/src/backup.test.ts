@@ -12,6 +12,7 @@ const off: BackupStatus = {
   done: 0,
   total: 0,
   last_unix_ms: null,
+  simulated: false,
   problem: null,
   urgent: false,
 }
@@ -52,6 +53,9 @@ vi.mock('./lib/bridge', async (original) => ({
   },
   backupCancel: async () => {
     world.calls.push('cancel')
+  },
+  backupSimulated: async (on: boolean) => {
+    world.calls.push(`simulated ${on}`)
   },
   backupOff: async () => {
     world.calls.push('off')
@@ -120,6 +124,15 @@ describe('backup', () => {
       '2 rides and 1 route brought back.',
     )
     expect(screen.getByTestId('backup-failed').textContent).toContain('9.ride')
+  })
+
+  it('leaves simulated rides out until asked', async () => {
+    world.status = { ...on }
+    const screen = await open()
+    const box = (await screen.findByTestId('backup-simulated')) as HTMLInputElement
+    expect(box.checked).toBe(false)
+    await fireEvent.click(box)
+    expect(world.calls).toEqual(['simulated true'])
   })
 
   it('turns off', async () => {

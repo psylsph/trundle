@@ -69,6 +69,11 @@ export async function backupCancel(): Promise<void> {
   await invoke('backup_cancel')
 }
 
+/** Whether simulated rides are backed up too. */
+export async function backupSimulated(on: boolean): Promise<void> {
+  await invoke('backup_simulated', { on })
+}
+
 /** Turn it off and forget the sign-in; what is in Google Drive stays. */
 export async function backupOff(): Promise<void> {
   await invoke('backup_off')
@@ -177,6 +182,11 @@ export async function disconnect(): Promise<RideSummary | null> {
 
 export async function listRides(): Promise<RideSummary[]> {
   return invoke('list_rides')
+}
+
+/** Delete rides made with the simulated bike. Real ones are refused. */
+export async function deleteSimulatedRides(files: string[]): Promise<void> {
+  await invoke('delete_simulated_rides', { files })
 }
 
 export async function rideDetail(file: string): Promise<RideDetail> {

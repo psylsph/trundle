@@ -48,6 +48,10 @@ vi.mock('./lib/bridge', async (original) => ({
     kept.england = false
   },
   listRides: async () => [ride, ...pretend],
+  deleteSimulatedRides: async (files: string[]) => {
+    const left = pretend.filter((r) => !files.includes((r as { file: string }).file))
+    pretend.splice(0, pretend.length, ...left)
+  },
   exportRide: async (file: string, _: string, trim: boolean) => {
     if (!trim) throw new Error('not private')
     return { path: `/tmp/${file}.fit`, name: 'Ashby Loop' }
@@ -410,6 +414,28 @@ describe('exporting a ride', () => {
     await fireEvent.click(screen.getByText('View'))
     await fireEvent.click(await screen.findByText('Export FIT'))
     expect((await screen.findByTestId('exported')).textContent).toContain('Ashby Loop')
+  })
+})
+
+describe('deleting simulated rides', () => {
+  it('asks first, and is not offered for a real ride', async () => {
+    for (const n of [7, 8, 9]) pretend.push({ ...ride, file: `${n}.ride`, simulated: true })
+    const screen = await start()
+    await fireEvent.click(screen.getByText('Past Rides'))
+    // Three simulated and one real.
+    expect((await screen.findAllByText('View')).length).toBe(4)
+    expect(screen.getAllByText('Delete').length).toBe(3)
+    await fireEvent.click(screen.getAllByText('Delete')[0])
+    await fireEvent.click(screen.getByText('Keep'))
+    expect(pretend.length).toBe(3)
+    await fireEvent.click(screen.getAllByText('Delete')[0])
+    await fireEvent.click(screen.getByText('Delete for Good'))
+    await vi.waitFor(() => expect(screen.getAllByText('Delete').length).toBe(2))
+    await fireEvent.click(screen.getByText('Delete All Simulated Rides'))
+    expect(screen.getByText(/Delete all 2 simulated rides/)).toBeTruthy()
+    await fireEvent.click(screen.getByText('Delete for Good'))
+    await vi.waitFor(() => expect(screen.queryByText('Delete All Simulated Rides')).toBeNull())
+    expect(screen.getAllByText('View').length).toBe(1)
   })
 })
 

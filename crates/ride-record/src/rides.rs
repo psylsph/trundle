@@ -171,6 +171,20 @@ pub fn read_all_finished(dir: &Path) -> Vec<(String, Ride)> {
     all
 }
 
+/// Delete rides made with the simulated bike. If any of `files` is a real ride, or not
+/// a completed one, nothing is deleted.
+pub fn delete_simulated(dir: &Path, files: &[String]) -> Result<(), RecordError> {
+    let here = finished(dir);
+    let simulated = |f: &String| here.iter().any(|s| s.simulated && s.file == *f);
+    if !files.iter().all(simulated) {
+        return Err(RecordError::NoSuchRide);
+    }
+    for file in files {
+        std::fs::remove_file(dir.join(file))?;
+    }
+    Ok(())
+}
+
 /// Keep an unfinished ride as it stands.
 pub fn save_unfinished(dir: &Path, file: &str) -> Result<Summary, RecordError> {
     let (log, _) = RideLog::resume(&find_unfinished(dir, file)?)?;
@@ -190,6 +204,31 @@ mod tests {
         };
         let mut log = RideLog::create(dir, &header).unwrap();
         (1..=seconds).for_each(|i| log.append(&sample(i)).unwrap());
+    }
+
+    #[test]
+    fn only_simulated_rides_can_be_deleted() {
+        let dir = tempfile::tempdir().unwrap();
+        for (started_unix_ms, simulated) in [(1, true), (2, true), (3, false)] {
+            let header = Header {
+                started_unix_ms,
+                simulated,
+                ..header()
+            };
+            let mut log = RideLog::create(dir.path(), &header).unwrap();
+            log.append(&sample(5)).unwrap();
+            log.finish().unwrap();
+        }
+        let delete = |files: &[&str]| {
+            let files: Vec<_> = files.iter().map(|f| f.to_string()).collect();
+            delete_simulated(dir.path(), &files)
+        };
+        assert!(delete(&["1.ride", "3.ride"]).is_err());
+        assert!(delete(&["../x.ride"]).is_err());
+        assert_eq!(finished(dir.path()).len(), 3);
+        delete(&["1.ride", "2.ride"]).unwrap();
+        let left: Vec<_> = finished(dir.path()).into_iter().map(|s| s.file).collect();
+        assert_eq!(left, ["3.ride"]);
     }
 
     #[test]

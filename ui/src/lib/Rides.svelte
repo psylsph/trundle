@@ -1,7 +1,8 @@
 <script lang="ts">
   // Past rides, newest first, each exportable as a FIT file for Strava.
+  // Simulated ones can be deleted; real ones are kept.
   import { keep } from './choices'
-  import { exportRide, listRides } from './bridge'
+  import { deleteSimulatedRides, exportRide, listRides } from './bridge'
   import Exported from './Exported.svelte'
   import Ridden from './Ridden.svelte'
   import Stretches from './Stretches.svelte'
@@ -19,6 +20,9 @@
   let busy = $state<string | null>(null)
   let exported = $state<{ ride: RideSummary; done: Done } | null>(null)
   let err = $state<string | null>(null)
+  const simulated = $derived((rides ?? []).filter((r) => r.simulated))
+  /** The simulated ride (or `all`) asked to be deleted, until that is confirmed. */
+  let doomed = $state<string | null>(null)
 
   const report = (e: unknown) => {
     err = String(e)
@@ -29,6 +33,24 @@
       rides = r
     })
     .catch(report)
+
+  async function remove(files: string[]) {
+    busy = 'deleting'
+    err = null
+    exported = null
+    try {
+      await deleteSimulatedRides(files)
+    } catch (e) {
+      report(e)
+    }
+    try {
+      rides = await listRides()
+    } catch (e) {
+      report(e)
+    }
+    doomed = null
+    busy = null
+  }
 
   async function save(ride: RideSummary) {
     busy = ride.file
@@ -70,6 +92,28 @@
     />
     Hide Simulated Rides
   </label>
+  {#if simulated.length}
+    <div class="buttons all">
+      {#if doomed === 'all'}
+        <span>
+          {simulated.length === 1 ? 'Delete the 1 simulated ride?' : `Delete all ${simulated.length} simulated rides?`}
+          Your real rides stay.
+        </span>
+        <button
+          class="danger"
+          onclick={() => remove(simulated.map((r) => r.file))}
+          disabled={busy !== null}
+        >
+          Delete for Good
+        </button>
+        <button class="ghost" onclick={() => (doomed = null)} disabled={busy !== null}>Keep</button>
+      {:else}
+        <button class="ghost" onclick={() => (doomed = 'all')} disabled={busy !== null}>
+          Delete All Simulated Rides
+        </button>
+      {/if}
+    </div>
+  {/if}
   {#if err}<p class="err" data-testid="rides-error">{err}</p>{/if}
   {#if exported}
     <Exported
@@ -89,10 +133,22 @@
           <br />{describeRide(ride)}
         </span>
         <span class="buttons">
+          {#if doomed === ride.file}
+          <button class="danger" onclick={() => remove([ride.file])} disabled={busy !== null}>
+            Delete for Good
+          </button>
+          <button class="ghost" onclick={() => (doomed = null)} disabled={busy !== null}>Keep</button>
+          {:else}
           <button class="ghost" onclick={() => onOpen(ride.file)}>View</button>
           <button class="ghost" onclick={() => save(ride)} disabled={busy !== null}>
             {busy === ride.file ? 'Exporting…' : 'Export FIT'}
           </button>
+          {#if ride.simulated}
+            <button class="ghost" onclick={() => (doomed = ride.file)} disabled={busy !== null}>
+              Delete
+            </button>
+          {/if}
+          {/if}
         </span>
       </li>
     {/each}
@@ -134,6 +190,14 @@
     display: flex;
     gap: 0.5rem;
     white-space: nowrap;
+  }
+  .all {
+    flex-wrap: wrap;
+    align-items: center;
+    white-space: normal;
+  }
+  button.danger.danger {
+    background: #b3261e;
   }
   small {
     color: var(--muted);
