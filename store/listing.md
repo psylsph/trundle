@@ -1,4 +1,4 @@
-# Microsoft Store Listing (Version 2.4.0)
+# Microsoft Store Listing (Version 2.5.0)
 
 Each part matches a box on the Store listing page in Partner Center.
 

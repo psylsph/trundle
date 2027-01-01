@@ -4,7 +4,7 @@ What to do next, in priority order, plus live status. The stable spec — what
 the app is, the decisions behind it, and how it is built — is in
 [PLAN.md](PLAN.md).
 
-Status as of 31 December 2026, version 2.4.0. What each version
+Status as of 1 January 2027, version 2.5.0. What each version
 brought is in [CHANGELOG.md](CHANGELOG.md).
 
 ## Where we are
@@ -49,7 +49,7 @@ PLAN.md §8. The import waits for the archive the rider has asked Strava for, wh
 real contents are checked against the plan first. The rider has a power meter outdoors, so
 FTP over time can be estimated from those rides too. Each step gets its own yes:
 
-- Step 1, agreed 2027-01-01, built and waiting for the rider to try it: back up rides, routes and settings to Google Drive
+- Step 1, agreed 2027-01-01, out in 2.5.0 and tried by the rider; routes stay the same on every computer too: back up rides, routes and settings to Google Drive
   after each ride, and restore them. First, as nothing backs up the rides now
 - Step 2: import the Strava archive; its rides join Past Rides
 - Step 3: map and graphs for a ride: heart rate, power, speed, height
@@ -224,7 +224,7 @@ routes directly (partners only, and its terms allow only its own export).
 | 9 | Real trainer: `FtmsTrainer` + `BtleLink`, reconnect/fade/auto-pause, feel slider | ✅ (Stage 3 gate met: 56-minute ride) |
 | 10 | v1: recorder + crash recovery, past rides + FIT, heart rate, summary, GPX, take me home, generated routes, friends/ghost | ✅ |
 | 11 | Stage B pitched map live; Stage C built and checked on Windows | ✅ |
-| 12 | Packaging: rename, data-dir migration, release installers | ✅ (v2.4.0) |
+| 12 | Packaging: rename, data-dir migration, release installers | ✅ (v2.5.0) |
 
 ## Validation record (Stage 0 spikes and real rides)
 
