@@ -29,6 +29,15 @@ Switch between a flat map, a 3D map and the rider's view. Turn on Detailed Scene
 COMPANY IF YOU WANT IT
 Ride with simulated friends at an easy, steady or brisk pace, or a group that matches yours. Or race the ghost of one of your own past rides.
 
+SOMETHING TO CHASE
+Race your own best times on climbs and sprints picked out of your past rides. Roads Ridden colours in every road you have covered, and shows how much is left.
+
+ANY SEASON, ANY WEATHER
+With Detailed Scenery, ride in spring, summer, autumn or winter, in sun, mist, rain or snow, from morning to dusk.
+
+TRAIN IF YOU WANT TO
+Hold Power (beta) keeps the trainer at a steady power instead of following the hills. After the ride, see your Weighted Power and Training Load.
+
 MADE FOR YOUR LEGS
 Gradient Feel sets how much of each hill the trainer gives you, from none to all of it. Connect a Bluetooth heart rate strap to see your heart rate and zones as you ride.
 
