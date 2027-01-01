@@ -45,20 +45,21 @@ PLAN.md §8, agreed. Step 1, ERG with Hold Power, is out in 2.4.0, marked Beta; 
 KICKR** before the rest is built.
 
 **Then: ride history and stats** (asked for by the rider, 2027-01-01). The plan is in
-PLAN.md §8. The import waits for the archive the rider has asked Strava for, whose
-real contents are checked against the plan first. The rider has a power meter outdoors, so
-FTP over time can be estimated from those rides too. Each step gets its own yes:
+PLAN.md §8. The rider has a power meter outdoors, so FTP over time can be estimated from those
+rides too. Each step gets its own yes:
 
-- Step 1, agreed 2027-01-01, out in 2.5.0 and tried by the rider; routes stay the same on every computer too: back up rides, routes and settings to Google Drive
-  after each ride, and restore them. First, as nothing backs up the rides now
-- Step 2: import the Strava archive; its rides join Past Rides
+- Step 1, backup to Google Drive and restore: out in 2.5.0. The rider's sign-in and first backup
+  worked. Still to be seen for real: routes passing between two computers, and Restore
+- Step 2, **next, waiting for Garmin's zip** (asked for 2027-01-01, in place of Strava's, whose
+  download is broken): check what it holds against the plan, then import it; its rides join Past Rides
 - Step 3: map and graphs for a ride: heart rate, power, speed, height
 - Step 4: Stats: distance by month and year, heart rate, FTP over time, best power, training load
-- Step 5: ride a past ride again as a route; routes drawn on Strava; outdoor rides in Roads Ridden
+- Step 5: ride a past ride again as a route; outdoor rides in Roads Ridden and Fill In the Map
 - Perhaps after: send rides to intervals.icu, which is free
 
-**Fill In the Map** (made-up routes over roads not ridden yet) is built, 2027-01-01, out in 2.6.0.
-Outdoor rides count towards it once they can be imported.
+**Fill In the Map** (made-up routes over roads not ridden yet) is out in 2.6.0, not yet
+ridden. Only rides made in Trundle count until outdoor ones can be imported (step 5). Loops of
+80 km were not found on the rider's map, by this or by ordinary made-up routes.
 
 1. **Waypoints on GPX routes** — generated routes have them (Places to Pass);
    a loaded route could be led through picked places the same way.

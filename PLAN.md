@@ -545,29 +545,32 @@ Downloads. intervals.icu gives planned workouts as `.zwo` through its API: a lis
 coming days inside Trundle, only if the rider uses it. That needs the same sign-in as
 uploading rides to it (Ride history and stats, below).
 
-### Ride history and stats (planned 2027-01-01; step 1 agreed, each later step waits for the rider's yes)
+### Ride history and stats (planned 2027-01-01; step 1 is out in 2.5.0, each later step waits for the rider's yes)
 
-Years of rides from Strava, brought in once from the archive Strava sends on request,
-beside the rides made in Trundle: to look back on, to draw graphs from and to ride again.
-It is all read on this computer. Strava's API is not used.
+Years of rides from Garmin, brought in once from the copy of a rider's data that Garmin sends
+on request, beside the rides made in Trundle: to look back on, to draw graphs from and to ride
+again. It is all read on this computer. Strava came first in this plan, but on 2027-01-01 its
+archive would not download and its API refused the rider's app as inactive; Garmin has the same
+rides. Neither service's API is used.
 
-**What the archive holds**, from others' descriptions, as Strava documents none of it; to be
-checked against the rider's own before step 2 is built. A zip with `activities.csv` (a row for
-each activity), `activities/` (the file each was recorded as: `.fit.gz`, `.gpx` or `.tcx.gz`)
-and `routes/` (routes drawn on Strava). Known traps: `Distance` and `Elapsed Time` are
-each there twice, dates are in UTC, headings are in the account's language, the number in a file's
-name is not the activity's, and activities typed in by hand have no file.
+**What the Garmin copy holds** is not yet known for certain. The rider asked for it on 2027-01-01;
+**look at the real one before building**, showing only counts and field names. Expected, and
+unchecked: a zip with more zips inside, of the files as recorded (mostly `.fit`), and JSON lists of
+activities with their names and kinds. Likely traps: FIT files that are not activities (daily
+health, settings), units in the JSON that are not metres and seconds, names of files that hold the
+account's email address (never to be kept, shown or logged), and activities with no file.
 
-**Bringing it in.** Import From Strava, in Past Rides: pick the zip, see what is in it
+**Bringing it in.** Import From Garmin, in Past Rides: pick the zip, see what is in it
 (rides, years, how many are here already), then import with a bar and a Cancel button.
 - Cycling only: outdoor, indoor and e-bike rides. Runs, walks and swims are counted
   and left.
-- Figures come from the recorded files. The CSV gives only the name, the kind and
+- Figures come from the recorded files. Garmin's lists give only the name, the kind and
   which file, and the figures of rides with no file.
-- Again with a newer archive adds only what is new. A ride already made in Trundle and
-  uploaded to Strava is known by its start time and length, and Trundle's own is kept.
+- Again with a newer copy adds only what is new. A ride already made in Trundle and
+  uploaded elsewhere is known by its start time and length, and Trundle's own is kept.
 - A file that cannot be read is listed by name at the end and does not stop the rest.
-- Single `.fit`, `.tcx` and `.gpx` files go in the same way, for rides after the archive.
+- Single `.fit`, `.tcx` and `.gpx` files go in the same way, for rides after that copy, or from
+  another service.
 
 **Keeping it.** `history/` in the data dir holds each original file, untouched, and
 `history.sqlite` a row for each ride with its figures. The database can always be made again
@@ -600,31 +603,32 @@ no chart library.
 **Routes from it.** Ride This Route on any imported ride with a track saves it as a GPX route, and
 from there all is as in GPX below, a map of its own included (England only, as there are
 no roads or heights beyond). Rides over the same ground are grouped, so that the ones ridden most
-come first. Routes drawn on Strava can be added to saved routes, picked from a list. Roads
-Ridden gets a choice to include outdoor rides.
+come first. Roads
+Ridden and Fill In the Map get a choice to include outdoor rides.
 Climbs and Sprints leaves them out: wind, traffic and GPS make those times another race.
 
 **In the code:** readers for FIT, TCX and GPX with times, the archive, and the database in
-`ride-record` (`fitparser` moves from the tests to the app; `zip`, `csv`, `quick-xml`, `flate2` and
-`rusqlite` are added there). The figures (best power, estimated FTP, load) are pure functions in
+`ride-record` (`fitparser` moves from the tests to the app; `zip`, `quick-xml`, `flate2` and
+`rusqlite` are added there, `csv` only if Garmin's copy needs it). The figures (best power, estimated FTP, load) are pure functions in
 `ride-record::stats`. Samples are put on a one-second clock first, as many devices record only
 now and then, and a gap of over 10 s is a stop. The zip is read in place: names inside it are
-never used as paths, and there is a limit to how large a file may unpack. Tests use made-up
+never used as paths, and there are limits to how large a file may unpack and how deep zips may nest. Tests use made-up
 files only: **the rider's archive, which shows their home, never goes in the repo.**
 
 **Order**, each of use by itself
-1. Backup to Google Drive, and restore (below).
-2. The import, and imported rides in the Past Rides list.
+1. Backup to Google Drive, and restore (below). Out in 2.5.0.
+2. The import from Garmin, and imported rides in the Past Rides list.
 3. The map and graphs of a ride.
 4. Stats: distance, time and climbing; then heart rate; then power and FTP.
-5. Routes from past rides, routes drawn on Strava, and Roads Ridden.
+5. Routes from past rides, and outdoor rides in Roads Ridden and Fill In the Map.
 
-`site/privacy.html` and the store listing change with the release that has step 1,
-which is the first thing to send rides out, and again for the import.
+`site/privacy.html` and the store listing changed with step 1, the first thing to
+send rides out, and change again for the import.
 
 **A home for rides other than Strava** (looked into 2027-01-01). Trundle's own folder is the
-main store, so no service has to last. Proposed, in order:
-- **Google Drive: a full backup** (step 1). Sign in once in the browser; after each ride, and
+main store, so no service has to last. The first is built; the others are proposed, in order:
+- **Google Drive: a full backup** (step 1, out in 2.5.0). Simulated rides stay out unless asked
+  for, and a tick box keeps routes the same on each computer. Sign in once in the browser; after each ride, and
   at each start, Trundle adds what is new to a Trundle Backup folder there: ride logs, history,
   routes, settings and pavement corrections, never maps. Restore puts them back, on a new
   computer too. With the [`drive.file`](https://developers.google.com/workspace/drive/api/guides/api-specific-auth)
