@@ -628,7 +628,7 @@ send rides out, and change again for the import.
 **A home for rides other than Strava** (looked into 2027-01-01). Trundle's own folder is the
 main store, so no service has to last. The first is built; the others are proposed, in order:
 - **Google Drive: a full backup** (step 1, out in 2.5.0). Simulated rides stay out unless asked
-  for, and a tick box keeps routes the same on each computer. Sign in once in the browser; after each ride, and
+  for, and a tick box keeps rides and routes the same on each computer. Sign in once in the browser; after each ride, and
   at each start, Trundle adds what is new to a Trundle Backup folder there: ride logs, history,
   routes, settings and pavement corrections, never maps. Restore puts them back, on a new
   computer too. With the [`drive.file`](https://developers.google.com/workspace/drive/api/guides/api-specific-auth)

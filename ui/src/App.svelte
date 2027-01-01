@@ -195,7 +195,7 @@
         async (s) => {
           const came = s.arrived !== (backup?.arrived ?? 0)
           backup = s
-          // Routes added on another computer join the menu.
+          // What came from another computer: routes join the menu.
           if (came) routes = await listRoutes()
         },
         () => {},
@@ -513,7 +513,7 @@
       }}
     />
   {:else if showRides}
-    <Rides onOpen={(file) => (viewing = file)} />
+    <Rides arrived={backup?.arrived ?? 0} onOpen={(file) => (viewing = file)} />
   {:else}
     <section
       class="start"

@@ -1,4 +1,4 @@
-# Microsoft Store Listing (Version 2.6.0)
+# Microsoft Store Listing (Version 2.6.1)
 
 Each part matches a box on the Store listing page in Partner Center.
 
@@ -71,7 +71,7 @@ One per box.
 - Roads Ridden: a map of every road you have covered, and made-up routes to fill in the rest
 - Export rides as FIT files, with an option to hide where you live
 - Downloaded areas work offline
-- Optional backup to your own Google Drive, which also keeps your routes the same on each computer
+- Optional backup to your own Google Drive, which also keeps your rides and routes the same on each computer
 - Try it without a trainer, using a simulated bike
 - No account, no adverts, no tracking
 
@@ -107,7 +107,7 @@ No trainer, account or sign-in is needed to test this app.
 
 Step 3 needs an internet connection. It downloads about 3.5 GB the first time: one map of England, and the heights round that place. Maps cover England only.
 
-Bluetooth is used only to connect to a smart trainer (Wahoo KICKR CORE) and a heart rate strap. Internet access is used to search for places, to download map data and, only if the user signs in to Google on the Backup screen, to copy their rides, routes and settings to their own Google Drive. Backup is optional and not needed for testing.
+Bluetooth is used only to connect to a smart trainer (Wahoo KICKR CORE) and a heart rate strap. Internet access is used to search for places, to download map data and, only if the user signs in to Google on the Backup screen, to copy their rides, routes and settings to and from their own Google Drive. Backup is optional and not needed for testing.
 
 Full trust (runFullTrust) is needed because this is a desktop (Win32) app packaged as MSIX.
 

@@ -2,6 +2,20 @@
 
 What each version of Trundle brought, newest first.
 
+## 2.6.1 (1 January 2027)
+
+### Better
+
+- **The same rides on every computer:** with Backup on, rides made in one copy of Trundle appear
+  under Past Rides in your others by themselves, as routes do, so Climbs and Sprints and Roads
+  Ridden count them all. Simulated rides come only if you tick the box for them, and one you
+  delete goes from that computer only. If you had turned off sharing routes, rides stay apart too.
+
+### Fixed
+
+- Restore no longer brings back simulated rides you deleted, nor any while Back Up Simulated
+  Rides Too is not ticked.
+
 ## 2.6.0 (1 January 2027)
 
 ### New

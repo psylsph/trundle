@@ -485,13 +485,20 @@ export interface BackupStatus {
   last_unix_ms: number | null
   /** Simulated rides are backed up too. */
   simulated: boolean
-  /** Routes come from the rider's other computers by themselves. */
-  share_routes: boolean
+  /** Rides and routes come from the rider's other computers by themselves. */
+  share: boolean
   /** How many have since Trundle opened. */
   arrived: number
   problem: { said: string; sign_in: boolean; offline: boolean } | null
   /** The problem needs the rider. */
   urgent: boolean
+}
+
+/** What went to Google Drive, and what came from the rider's other computers. */
+export interface Sent {
+  rides: number
+  routes: number
+  arrived: { rides: number; routes: number }
 }
 
 /** What came back from Google Drive. */

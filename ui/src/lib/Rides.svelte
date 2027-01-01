@@ -9,7 +9,12 @@
   import { describeRide, fileLabel, rideDate } from './format'
   import type { Exported as Done, RideSummary } from './types'
 
-  let { onOpen }: { onOpen: (file: string) => void } = $props()
+  interface Props {
+    /** How many rides and routes have come from other computers: the list is read again when it changes. */
+    arrived?: number
+    onOpen: (file: string) => void
+  }
+  let { arrived = 0, onOpen }: Props = $props()
 
   let rides = $state<RideSummary[] | null>(null)
   let trim = $state(true)
@@ -28,11 +33,14 @@
     err = String(e)
   }
 
-  listRides()
-    .then((r) => {
-      rides = r
-    })
-    .catch(report)
+  $effect(() => {
+    void arrived
+    listRides()
+      .then((r) => {
+        rides = r
+      })
+      .catch(report)
+  })
 
   async function remove(files: string[]) {
     busy = 'deleting'

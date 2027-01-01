@@ -4,7 +4,7 @@ What to do next, in priority order, plus live status. The stable spec — what
 the app is, the decisions behind it, and how it is built — is in
 [PLAN.md](PLAN.md).
 
-Status as of 1 January 2027, version 2.6.0. What each version
+Status as of 1 January 2027, version 2.6.1. What each version
 brought is in [CHANGELOG.md](CHANGELOG.md).
 
 ## Where we are
@@ -49,7 +49,8 @@ PLAN.md §8. The rider has a power meter outdoors, so FTP over time can be estim
 rides too. Each step gets its own yes:
 
 - Step 1, backup to Google Drive and restore: out in 2.5.0. The rider's sign-in and first backup
-  worked. Still to be seen for real: routes passing between two computers, and Restore
+  worked, and routes pass between two computers. Rides do the same by themselves from 2.6.1,
+  as the rider expected. Still to be seen for real: that, and Restore
 - Step 2, **next, waiting for Garmin's zip** (asked for 2027-01-01, in place of Strava's, whose
   download is broken): check what it holds against the plan, then import it; its rides join Past Rides
 - Step 3: map and graphs for a ride: heart rate, power, speed, height
@@ -222,7 +223,7 @@ routes directly (partners only, and its terms allow only its own export).
 | 9 | Real trainer: `FtmsTrainer` + `BtleLink`, reconnect/fade/auto-pause, feel slider | ✅ (Stage 3 gate met: 56-minute ride) |
 | 10 | v1: recorder + crash recovery, past rides + FIT, heart rate, summary, GPX, take me home, generated routes, friends/ghost | ✅ |
 | 11 | Stage B pitched map live; Stage C built and checked on Windows | ✅ |
-| 12 | Packaging: rename, data-dir migration, release installers | ✅ (v2.6.0) |
+| 12 | Packaging: rename, data-dir migration, release installers | ✅ (v2.6.1) |
 
 ## Validation record (Stage 0 spikes and real rides)
 

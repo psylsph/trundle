@@ -17,6 +17,7 @@ import type {
   Place,
   Progress,
   Restored,
+  Sent,
   RideCmd,
   RideDetail,
   RideMap,
@@ -55,8 +56,8 @@ export async function backupSignIn(): Promise<boolean> {
   return invoke('backup_sign_in')
 }
 
-/** What was sent; null if stopped or gone wrong, which the status tells. */
-export async function backupNow(): Promise<{ rides: number; routes: number; arrived: number } | null> {
+/** What was sent, and what came from other computers; null if stopped or gone wrong, which the status tells. */
+export async function backupNow(): Promise<Sent | null> {
   return invoke('backup_now')
 }
 
@@ -69,9 +70,9 @@ export async function backupCancel(): Promise<void> {
   await invoke('backup_cancel')
 }
 
-/** Whether simulated rides are backed up too, and whether routes come from other computers. */
-export async function backupChoose(simulated: boolean, shareRoutes: boolean): Promise<void> {
-  await invoke('backup_choose', { simulated, shareRoutes })
+/** Whether simulated rides are backed up too, and whether rides and routes come from other computers. */
+export async function backupChoose(simulated: boolean, share: boolean): Promise<void> {
+  await invoke('backup_choose', { simulated, share })
 }
 
 /** Turn it off and forget the sign-in; what is in Google Drive stays. */

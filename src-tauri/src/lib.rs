@@ -1390,7 +1390,7 @@ fn list_rides(state: State<'_, AppState>) -> Vec<Summary> {
 /// Delete rides made with the simulated bike; real ones are refused.
 #[tauri::command(async)]
 fn delete_simulated_rides(files: Vec<String>, state: State<'_, AppState>) -> Result<(), String> {
-    rides::delete_simulated(&state.rides_dir(), &files).map_err(|e| e.to_string())
+    backup::delete_simulated(&state, &files)
 }
 
 /// Rides with their routes as the screens call them, not as their files are.

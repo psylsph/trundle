@@ -1,9 +1,9 @@
 //! Backing up to the rider's own Google Drive, and putting it back: what goes,
 //! when, and where the sign-in is kept. `ride-backup` does the sending.
 //!
-//! Routes also go the other way by themselves, unless the rider says not, so that every
-//! copy of Trundle signed in to the same Drive has them all. One deleted here is not
-//! fetched again.
+//! Rides and routes also go the other way by themselves, unless the rider says not, so
+//! that every copy of Trundle signed in to the same Drive has them all. One deleted here
+//! is not fetched again, and simulated rides come only where they are backed up too.
 //!
 //! Nothing is sent until the rider signs in. Maps are never sent, as they can be
 //! made again. Putting back only ever adds: nothing here is overwritten.
@@ -15,7 +15,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use ride_backup::google::{Client, Drive, Endpoints, sign_in};
 use ride_backup::sync::{self, Held, Item, Report};
-use ride_backup::{BackupError, Cloud, Kind, Remote};
+use ride_backup::{BackupError, Cloud, Kind, Remote, sha256};
 use ride_data::pavements::CORRECTIONS;
 use ride_data::store::{Setup, SetupDraft};
 use ride_record::log::Ride;
@@ -28,7 +28,7 @@ use crate::{AppState, routes};
 
 /// After Trundle opens, once its own start is out of the way.
 const AT_START: Duration = Duration::from_secs(15);
-/// Between one go and the next, for changes here and routes from elsewhere.
+/// Between one go and the next, for changes here and what comes from elsewhere.
 const EVERY: Duration = Duration::from_secs(30 * 60);
 /// Being offline is worth a word on the start screen after this long.
 const TOO_LONG_MS: i64 = 7 * 24 * 60 * 60 * 1000;
@@ -50,7 +50,7 @@ struct Now {
     done: usize,
     total: usize,
     problem: Option<Problem>,
-    /// Routes that came from other computers since Trundle opened.
+    /// Rides and routes that came from other computers since Trundle opened.
     arrived: usize,
 }
 
@@ -112,13 +112,16 @@ struct Kept {
     computer: String,
     on: bool,
     last_unix_ms: Option<i64>,
-    /// Rides on the simulated bike go too.
+    /// Rides on the simulated bike go, and come, too.
     simulated: bool,
-    /// Routes from the rider's other computers are not fetched.
-    routes_apart: bool,
-    /// Checksums of routes, and of others' settings, that this computer has had: a
-    /// route deleted here stays deleted.
+    /// Rides and routes from the rider's other computers are not fetched.
+    #[serde(alias = "routes_apart")]
+    apart: bool,
+    /// Checksums of rides, routes and others' settings that this computer has had: what
+    /// is deleted here stays deleted.
     seen: BTreeSet<String>,
+    /// Checksums of others' simulated rides, left where they are until wanted.
+    passed_over: BTreeSet<String>,
 }
 
 fn words(e: impl std::fmt::Display) -> String {
@@ -140,6 +143,55 @@ fn kept(state: &AppState) -> Result<Kept, String> {
 fn keep(state: &AppState, kept: &Kept) -> Result<(), String> {
     let json = serde_json::to_string(kept).map_err(words)?;
     state.store.put("backup", &json).map_err(words)
+}
+
+/// Checksums of the simulated rides deleted here. Kept apart from [`Kept`], which work
+/// under way may be about to write.
+fn deleted(state: &AppState) -> Result<BTreeSet<String>, String> {
+    let json = state.store.get("deleted_rides").map_err(words)?;
+    json.map_or(Ok(BTreeSet::new()), |j| {
+        serde_json::from_str(&j).map_err(words)
+    })
+}
+
+/// Delete simulated rides, and remember them so that no copy comes back.
+pub fn delete_simulated(state: &AppState, files: &[String]) -> Result<(), String> {
+    let dir = state.rides_dir();
+    let here: BTreeSet<_> = rides::finished(&dir).into_iter().map(|r| r.file).collect();
+    let mut gone = deleted(state)?;
+    for file in files.iter().filter(|f| here.contains(*f)) {
+        gone.insert(sha256(&std::fs::read(dir.join(file)).map_err(words)?));
+    }
+    rides::delete_simulated(&dir, files).map_err(words)?;
+    let json = serde_json::to_string(&gone).map_err(words)?;
+    state.store.put("deleted_rides", &json).map_err(words)
+}
+
+/// Rides in the cloud that are known not to be wanted here.
+fn unwanted(state: &AppState, kept: &Kept) -> Result<sync::Sums, String> {
+    let mut sums = deleted(state)?;
+    if !kept.simulated {
+        sums.extend(kept.passed_over.iter().cloned());
+    }
+    Ok(sums.into_iter().map(|sum| (Kind::Ride, sum)).collect())
+}
+
+/// Whether this is a simulated ride where those are not wanted, which is then remembered.
+fn pass_over(
+    state: &AppState,
+    kept: &mut Kept,
+    remote: &Remote,
+    bytes: &[u8],
+) -> Result<bool, String> {
+    if remote.kind != Kind::Ride
+        || kept.simulated
+        || !Ride::parse(bytes).map_err(words)?.header.simulated
+    {
+        return Ok(false);
+    }
+    kept.passed_over.insert(remote.sha256.clone());
+    keep(state, kept)?;
+    Ok(true)
 }
 
 /// `None` in a build that was not given one.
@@ -283,44 +335,53 @@ fn put_back(
     Ok(())
 }
 
-/// Take what this computer has never had: routes from the rider's others, and the
-/// names given to them. Returns how many routes came.
-async fn fetch_routes(
+/// Take what this computer has never had: rides and routes from the rider's others, and
+/// the names given to the routes.
+async fn fetch_new(
     state: &AppState,
     cloud: &dyn Cloud,
-    items: &[Item],
-) -> Result<usize, BackupError> {
+    progress: sync::Progress<'_>,
+) -> Result<Came, BackupError> {
     let io = BackupError::Io;
     let mut kept = kept(state).map_err(io)?;
-    let mut held = sync::sums(items);
-    let routes = held.iter().filter(|(kind, _)| *kind == Kind::Route);
-    kept.seen.extend(routes.map(|(_, sum)| sum.clone()));
+    // Simulated rides too, sent or not: they are here, and may be deleted.
+    let mut held = sync::sums(&gathered(state, true).await?);
+    let ours = held.iter().filter(|(kind, _)| *kind != Kind::Settings);
+    kept.seen.extend(ours.map(|(_, sum)| sum.clone()));
     // Before anything can go wrong: one of these may be deleted before next time.
     keep(state, &kept).map_err(io)?;
-    if kept.routes_apart {
-        return Ok(0);
+    let mut came = Came::default();
+    if kept.apart {
+        return Ok(came);
     }
-    let kinds = [Kind::Route, Kind::Settings];
-    for kind in kinds {
+    for kind in Kind::ALL {
         held.extend(kept.seen.iter().map(|sum| (kind, sum.clone())));
     }
+    held.extend(unwanted(state, &kept).map_err(io)?);
     let mut take = |remote: &Remote, bytes: Vec<u8>| {
+        if pass_over(state, &mut kept, remote, &bytes)? {
+            return Ok(());
+        }
         if remote.kind == Kind::Settings {
             let theirs: Bundle = serde_json::from_slice(&bytes).map_err(words)?;
             routes::adopt_titles(&state.routes_dir(), &theirs.titles).map_err(words)?;
         } else {
             put_back(state, remote, &bytes, &mut false)?;
+            match remote.kind {
+                Kind::Ride => came.rides += 1,
+                _ => came.routes += 1,
+            }
             state.backup.now.lock().unwrap().arrived += 1;
         }
         kept.seen.insert(remote.sha256.clone());
         // Each at once, as the rider can stop this at any time.
         keep(state, &kept)
     };
-    let report = sync::restore(cloud, &kinds, held, &mut take, &|_, _| {}).await?;
+    let report = sync::restore(cloud, &Kind::ALL, held, &mut take, progress).await?;
     for why in &report.failed {
         eprintln!("not fetched: {why}");
     }
-    Ok(report.routes)
+    Ok(came)
 }
 
 /// Names and corrections are added to those here. The rider and home are taken
@@ -372,9 +433,9 @@ async fn gathered(state: &AppState, simulated: bool) -> Result<Vec<Item>, Backup
         .map_err(BackupError::Io)
 }
 
-/// Send what is new, then fetch routes from elsewhere: what was sent, and how many
+/// Send what is new, then fetch rides and routes from elsewhere: what was sent, and what
 /// came. `None` if the rider stopped it.
-async fn back_up(state: &AppState) -> Result<Option<(Report, usize)>, BackupError> {
+async fn back_up(state: &AppState) -> Result<Option<(Report, Came)>, BackupError> {
     let io = BackupError::Io;
     let _busy = state.backup.busy.lock().await;
     let _working = state.backup.working("backing_up");
@@ -384,7 +445,7 @@ async fn back_up(state: &AppState) -> Result<Option<(Report, usize)>, BackupErro
         let items = gathered(state, kept.simulated).await?;
         let progress = |done, total| state.backup.progress(done, total);
         let sent = sync::back_up(&drive, &items, &progress).await?;
-        Ok((sent, fetch_routes(state, &drive, &items).await?))
+        Ok((sent, fetch_new(state, &drive, &progress).await?))
     };
     let done = tokio::select! {
         done = work => done,
@@ -446,8 +507,9 @@ pub struct Status {
     last_unix_ms: Option<i64>,
     problem: Option<Problem>,
     simulated: bool,
-    share_routes: bool,
-    /// Routes that came from other computers since Trundle opened.
+    /// Rides and routes come from the rider's other computers.
+    share: bool,
+    /// Rides and routes that came from other computers since Trundle opened.
     arrived: usize,
     /// The problem needs the rider, so the start screen should say so.
     urgent: bool,
@@ -469,7 +531,7 @@ pub fn backup_status(state: State<'_, AppState>) -> Result<Status, String> {
         total: now.total,
         last_unix_ms: kept.last_unix_ms,
         simulated: kept.simulated,
-        share_routes: !kept.routes_apart,
+        share: !kept.apart,
         arrived: now.arrived,
         urgent: problem.as_ref().is_some_and(|p| !(p.offline && lately)),
         problem,
@@ -501,12 +563,18 @@ pub async fn backup_sign_in(
     Ok(true)
 }
 
+/// Rides and routes that came from the rider's other computers.
+#[derive(Debug, Default, PartialEq, Serialize)]
+struct Came {
+    rides: usize,
+    routes: usize,
+}
+
 #[derive(Serialize)]
 pub struct Sent {
     rides: usize,
     routes: usize,
-    /// Routes that came from the rider's other computers.
-    arrived: usize,
+    arrived: Came,
 }
 
 /// Back up now. Nothing comes back if it was stopped, or went wrong in a way that
@@ -532,6 +600,32 @@ pub struct Restored {
     failed: Vec<String>,
 }
 
+/// Fetch all that is not here, whether or not it ever was, but no simulated rides that were
+/// deleted here or are not wanted. `rider` is as for [`put_back`].
+async fn restore(
+    state: &AppState,
+    cloud: &dyn Cloud,
+    rider: &mut bool,
+    progress: sync::Progress<'_>,
+) -> Result<Report, BackupError> {
+    let io = BackupError::Io;
+    let mut kept = kept(state).map_err(io)?;
+    // Simulated ones too: they are here, so they are not missing.
+    let mut held = sync::sums(&gathered(state, true).await?);
+    held.extend(unwanted(state, &kept).map_err(io)?);
+    let mut passed = 0;
+    let mut take = |remote: &Remote, bytes: Vec<u8>| {
+        if pass_over(state, &mut kept, remote, &bytes)? {
+            passed += 1;
+            return Ok(());
+        }
+        put_back(state, remote, &bytes, rider)
+    };
+    let mut report = sync::restore(cloud, &Kind::ALL, held, &mut take, progress).await?;
+    report.rides -= passed;
+    Ok(report)
+}
+
 /// Bring back what is not here. `None` if the rider stopped it: what had come by
 /// then is kept.
 #[tauri::command]
@@ -541,12 +635,8 @@ pub async fn backup_restore(state: State<'_, AppState>) -> Result<Option<Restore
     let mut rider = false;
     let work = async {
         let drive = drive(&kept(&state).map_err(BackupError::Io)?).await?;
-        // Simulated ones too: they are here, so they are not missing.
-        let items = gathered(&state, true).await?;
         let progress = |done, total| state.backup.progress(done, total);
-        let mut keep =
-            |remote: &Remote, bytes: Vec<u8>| put_back(&state, remote, &bytes, &mut rider);
-        sync::restore(&drive, &Kind::ALL, sync::sums(&items), &mut keep, &progress).await
+        restore(&state, &drive, &mut rider, &progress).await
     };
     let report = tokio::select! {
         done = work => done.map_err(words)?,
@@ -561,18 +651,18 @@ pub async fn backup_restore(state: State<'_, AppState>) -> Result<Option<Restore
 }
 
 /// The rider's choices: whether rides on the simulated bike are backed up too (ones
-/// already sent stay there), and whether routes come from their other computers.
+/// already sent stay there), and whether rides and routes come from their other computers.
 #[tauri::command]
 pub async fn backup_choose(
     simulated: bool,
-    share_routes: bool,
+    share: bool,
     state: State<'_, AppState>,
 ) -> Result<(), String> {
     // Waits for work under way, which writes what is kept when it ends.
     let _busy = state.backup.busy.lock().await;
     let mut kept = kept(&state)?;
     kept.simulated = simulated;
-    kept.routes_apart = !share_routes;
+    kept.apart = !share;
     keep(&state, &kept)?;
     state.backup.soon();
     Ok(())
@@ -664,13 +754,8 @@ mod tests {
     }
 
     async fn fetch(to: &AppState, cloud: &PretendCloud) -> (Report, bool) {
-        let items = gather(to, true).unwrap();
         let mut rider = false;
-        let mut keep = |r: &Remote, bytes: Vec<u8>| put_back(to, r, &bytes, &mut rider);
-        let held = sync::sums(&items);
-        let report = sync::restore(cloud, &Kind::ALL, held, &mut keep, &|_, _| {})
-            .await
-            .unwrap();
+        let report = restore(to, cloud, &mut rider, &|_, _| {}).await.unwrap();
         (report, rider)
     }
 
@@ -734,7 +819,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn routes_appear_on_the_other_computer_once() {
+    async fn rides_and_routes_appear_on_the_other_computer_once() {
         let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let (one, two) = (computer(a.path()), computer(b.path()));
         let cloud = PretendCloud::default();
@@ -742,7 +827,8 @@ mod tests {
         let turn = async |who: &AppState| {
             let items = gather(who, false).unwrap();
             sync::back_up(&cloud, &items, &|_, _| {}).await.unwrap();
-            fetch_routes(who, &cloud, &items).await.unwrap()
+            let came = fetch_new(who, &cloud, &|_, _| {}).await.unwrap();
+            (came.rides, came.routes)
         };
         set_up(&one, 92.0);
         ride(&one, 1, true);
@@ -754,35 +840,87 @@ mod tests {
         turn(&one).await;
 
         // Not if the rider wants them apart.
-        let apart = |routes_apart| {
+        let set_apart = |apart| {
             let kept = Kept {
-                routes_apart,
+                apart,
                 ..kept(&two).unwrap()
             };
             keep(&two, &kept).unwrap();
         };
-        apart(true);
-        assert_eq!(turn(&two).await, 0);
-        apart(false);
-        assert_eq!(turn(&two).await, 1);
+        set_apart(true);
+        assert_eq!(turn(&two).await, (0, 0));
+        set_apart(false);
+        assert_eq!(turn(&two).await, (1, 1));
         let dir = two.routes_dir();
         assert_eq!(routes::saved(&dir).len(), 2);
         // The name goes with the route, not with the one called the same.
         assert_eq!(routes::title(&dir, "Loop 2", None), "Sunday");
         assert_eq!(routes::title(&dir, "Loop", None), "Loop");
-        // Only routes: rides and home wait for Restore.
-        assert!(rides::finished(&two.rides_dir()).is_empty());
+        assert_eq!(rides::finished(&two.rides_dir()).len(), 1);
+        // Home waits for Restore.
         assert_eq!(two.store.draft().unwrap(), None);
-        assert_eq!(turn(&one).await, 1);
-        assert_eq!((turn(&one).await, turn(&two).await), (0, 0));
+        assert_eq!(turn(&one).await, (0, 1));
+        assert_eq!(turn(&one).await, (0, 0));
+        assert_eq!(turn(&two).await, (0, 0));
 
         // Deleted on one, it stays away there and stays put on the other.
         routes::delete(&dir, "Loop 2").unwrap();
-        assert_eq!((turn(&two).await, turn(&one).await), (0, 0));
+        assert_eq!(turn(&two).await, (0, 0));
+        assert_eq!(turn(&one).await, (0, 0));
         assert_eq!(routes::saved(&dir), ["Loop"]);
         assert_eq!(routes::saved(&one.routes_dir()).len(), 2);
         // Until it is asked for.
         assert_eq!(fetch(&two, &cloud).await.0.routes, 1);
+    }
+
+    #[tokio::test]
+    async fn simulated_rides_come_only_where_wanted_and_stay_deleted() {
+        let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (one, two) = (computer(a.path()), computer(b.path()));
+        let cloud = PretendCloud::default();
+        ride_on(&one, 1, true, true);
+        ride(&one, 2, true);
+        let items = gather(&one, true).unwrap();
+        sync::back_up(&cloud, &items, &|_, _| {}).await.unwrap();
+        let fetched = async |who: &AppState| {
+            let came = fetch_new(who, &cloud, &|_, _| {}).await.unwrap();
+            let here = rides::finished(&who.rides_dir()).into_iter();
+            (came.rides, here.map(|r| r.file).collect::<Vec<_>>())
+        };
+        assert_eq!(fetched(&two).await, (1, vec!["2.ride".to_string()]));
+        // Fetched once to find that out, and not again.
+        assert_eq!(kept(&two).unwrap().passed_over.len(), 1);
+        assert_eq!(fetched(&two).await.0, 0);
+
+        let wanted = Kept {
+            simulated: true,
+            ..kept(&two).unwrap()
+        };
+        keep(&two, &wanted).unwrap();
+        assert_eq!(fetched(&two).await.0, 1);
+        delete_simulated(&two, &["1.ride".into()]).unwrap();
+        assert_eq!(fetched(&two).await, (0, vec!["2.ride".to_string()]));
+        // Nor does Restore bring it back, though it would a real ride that was lost.
+        std::fs::remove_file(two.rides_dir().join("2.ride")).unwrap();
+        assert_eq!(fetch(&two, &cloud).await.0.rides, 1);
+        assert_eq!(rides::finished(&two.rides_dir())[0].file, "2.ride");
+
+        // Restore leaves them out where they were never wanted, and does not count them.
+        let c = tempfile::tempdir().unwrap();
+        let three = computer(c.path());
+        assert_eq!(fetch(&three, &cloud).await.0.rides, 1);
+        assert_eq!(fetch(&three, &cloud).await.0, Report::default());
+
+        // Deleted where it was made, with simulated rides not wanted there.
+        assert_eq!(fetched(&one).await.0, 0);
+        delete_simulated(&one, &["1.ride".into()]).unwrap();
+        assert_eq!(fetched(&one).await, (0, vec!["2.ride".to_string()]));
+    }
+
+    #[test]
+    fn a_choice_made_before_rides_were_shared_still_holds() {
+        let old: Kept = serde_json::from_str(r#"{"routes_apart":true}"#).unwrap();
+        assert!(old.apart);
     }
 
     #[test]

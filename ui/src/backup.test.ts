@@ -13,7 +13,7 @@ const off: BackupStatus = {
   total: 0,
   last_unix_ms: null,
   simulated: false,
-  share_routes: true,
+  share: true,
   arrived: 0,
   problem: null,
   urgent: false,
@@ -25,6 +25,7 @@ const world = vi.hoisted(() => ({
   setUp: true,
   calls: [] as string[],
   signsIn: true,
+  rides: [] as unknown[],
   brings: { rides: 2, routes: 1, rider: false, failed: [] as string[] },
 }))
 
@@ -38,6 +39,7 @@ vi.mock('./lib/bridge', async (original) => ({
     unfinished: [],
   }),
   listRoutes: async () => [],
+  listRides: async () => world.rides,
   savedAreas: async () => ({ areas: [], home: null, england: null }),
   backupStatus: async () => world.status,
   backupSignIn: async () => {
@@ -47,7 +49,7 @@ vi.mock('./lib/bridge', async (original) => ({
   },
   backupNow: async () => {
     world.calls.push('send')
-    return { rides: 1, routes: 0, arrived: 2 }
+    return { rides: 1, routes: 0, arrived: { rides: 3, routes: 2 } }
   },
   backupRestore: async () => {
     world.calls.push('restore')
@@ -71,6 +73,7 @@ beforeEach(() => {
   world.setUp = true
   world.calls = []
   world.signsIn = true
+  world.rides = []
   world.brings = { rides: 2, routes: 1, rider: false, failed: [] }
 })
 
@@ -95,7 +98,7 @@ describe('backup', () => {
     expect(world.calls).toEqual([])
     await fireEvent.click(button)
     expect((await screen.findByTestId('backup-said')).textContent).toBe(
-      '1 ride and 0 routes sent to Google Drive. 2 routes came from your other computers.',
+      '1 ride and 0 routes sent to Google Drive. 3 rides and 2 routes came from your other computers.',
     )
     expect(world.calls).toEqual(['sign in', 'send'])
     expect((await screen.findByTestId('backup-last')).textContent).toContain('Last backed up on 1 Jan 1970')
@@ -128,7 +131,7 @@ describe('backup', () => {
     expect(screen.getByTestId('backup-failed').textContent).toContain('9.ride')
   })
 
-  it('leaves simulated rides out and shares routes until told otherwise', async () => {
+  it('leaves simulated rides out and shares the rest until told otherwise', async () => {
     world.status = { ...on }
     const screen = await open()
     const box = (await screen.findByTestId('backup-simulated')) as HTMLInputElement
@@ -139,6 +142,27 @@ describe('backup', () => {
     expect(share.checked).toBe(true)
     await fireEvent.click(share)
     expect(world.calls).toEqual(['simulated true, share true', 'simulated false, share false'])
+  })
+
+  it('adds rides from other computers to Past Rides while it is open', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      world.status = { ...on }
+      const screen = render(App)
+      await fireEvent.click(await screen.findByText('Past Rides'))
+      await vi.waitFor(() => expect(screen.queryByText('1 Jan 1970', { exact: false })).toBeNull())
+      world.rides = [
+        {
+          file: '0.ride', started_unix_ms: 0, simulated: false, demo: false, trainer: 't', duration_s: 60,
+          distance_m: 500, climbing_m: 0, average_power_w: 100, average_heart_rate_bpm: null, route: null,
+        },
+      ]
+      world.status = { ...on, arrived: 1 }
+      await vi.advanceTimersByTimeAsync(10_000)
+      expect(await screen.findByText('1 Jan 1970', { exact: false })).toBeTruthy()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('turns off', async () => {

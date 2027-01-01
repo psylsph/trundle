@@ -57,7 +57,8 @@
         sent.rides + sent.routes
           ? `${both(sent)} sent to Google Drive.`
           : 'Everything is in Google Drive already.'
-      if (sent.arrived) said += ` ${count(sent.arrived, 'route')} came from your other computers.`
+      if (sent.arrived.rides + sent.arrived.routes)
+        said += ` ${both(sent.arrived)} came from your other computers.`
     }
   }
 
@@ -75,8 +76,8 @@
   const choose = (to: Partial<BackupStatus>) =>
     attempt(async () => {
       if (!status) return
-      const { simulated, share_routes } = { ...status, ...to }
-      await backupChoose(simulated, share_routes)
+      const { simulated, share } = { ...status, ...to }
+      await backupChoose(simulated, share)
     })
 
   async function bringBack() {
@@ -104,7 +105,7 @@
     </p>
     <ul>
       <li>It sends your rides (not simulated ones), routes and settings, which include your weight and where home is.</li>
-      <li>Routes appear in every copy of Trundle signed in to the same Drive, unless you turn that off.</li>
+      <li>Rides and routes appear in every copy of Trundle signed in to the same Drive, unless you turn that off.</li>
       <li>Trundle can see only the files it made, and nothing else in your Drive.</li>
       <li>Maps are not sent, as they can be downloaded again.</li>
     </ul>
@@ -148,25 +149,25 @@
     <label>
       <input
         type="checkbox"
-        checked={status.share_routes}
+        checked={status.share}
         disabled={busy}
-        onchange={(e) => choose({ share_routes: e.currentTarget.checked })}
+        onchange={(e) => choose({ share: e.currentTarget.checked })}
         data-testid="backup-share"
       />
-      Keep Routes the Same on All My Computers
+      Keep Rides and Routes the Same on All My Computers
     </label>
     <p class="muted small">
-      Routes you add on one computer appear on the others signed in to the same Drive. One you
-      delete goes from this computer only.
+      Rides and routes from one computer appear on the others signed in to the same Drive,
+      simulated rides only if the box for them is ticked. One you delete goes from this computer only.
     </p>
     <p class="muted small">
-      Restore brings back rides and routes that are not on this computer, ones you deleted here
-      among them. It changes nothing that is here. Turning off leaves what is in Google Drive.
+      Restore brings back rides and routes that are not on this computer, and routes you deleted
+      here, but not simulated rides you deleted. It changes nothing that is here. Turning off leaves what is in Google Drive.
     </p>
   {/if}
   {#if status?.working && status.working !== 'sign_in'}
     <p data-testid="backup-progress">
-      {status.working === 'restoring' ? 'Bringing back' : 'Checking and sending'}{status.total
+      {status.working === 'restoring' ? 'Bringing back' : 'Checking and copying'}{status.total
         ? `: ${status.done} of ${status.total} files`
         : '…'}
     </p>
