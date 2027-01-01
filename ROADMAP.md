@@ -44,6 +44,19 @@ Each feature agreed with the rider before it is built.
 PLAN.md §8, agreed. Step 1, ERG with Hold Power, is out in 2.4.0, marked Beta; **it waits to be tried on the
 KICKR** before the rest is built.
 
+**Then: ride history and stats** (asked for by the rider, 2027-01-01). The plan is in
+PLAN.md §8. The import waits for the archive the rider has asked Strava for, whose
+real contents are checked against the plan first. The rider has a power meter outdoors, so
+FTP over time can be estimated from those rides too. Each step gets its own yes:
+
+- Step 1, agreed 2027-01-01 and being built: back up rides, routes and settings to Google Drive
+  after each ride, and restore them. First, as nothing backs up the rides now
+- Step 2: import the Strava archive; its rides join Past Rides
+- Step 3: map and graphs for a ride: heart rate, power, speed, height
+- Step 4: Stats: distance by month and year, heart rate, FTP over time, best power, training load
+- Step 5: ride a past ride again as a route; routes drawn on Strava; outdoor rides in Roads Ridden
+- Perhaps after: send rides to intervals.icu, which is free
+
 1. **Waypoints on GPX routes** — generated routes have them (Places to Pass);
    a loaded route could be led through picked places the same way.
 3. **Voice junction calls** — spoken turn announcements ("in 150 m, turn left

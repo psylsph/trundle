@@ -533,8 +533,124 @@ power; the simulated bike learns ERG too, and scripted rides can run a workout.
 **From other platforms.** TrainingPeaks' API is for partners only, but its site exports
 any planned power workout as a `.zwo`, one at a time from the calendar. So it goes as komoot's
 routes do: a button opens the site in the browser, and Trundle picks up the file from
-Downloads. intervals.icu gives every user a key of their own, and planned workouts
-as `.zwo` through it: a list of the coming days inside Trundle, only if the rider uses it.
+Downloads. intervals.icu gives planned workouts as `.zwo` through its API: a list of the
+coming days inside Trundle, only if the rider uses it. That needs the same sign-in as
+uploading rides to it (Ride history and stats, below).
+
+### Ride history and stats (planned 2027-01-01; step 1 agreed, each later step waits for the rider's yes)
+
+Years of rides from Strava, brought in once from the archive Strava sends on request,
+beside the rides made in Trundle: to look back on, to draw graphs from and to ride again.
+It is all read on this computer. Strava's API is not used.
+
+**What the archive holds**, from others' descriptions, as Strava documents none of it; to be
+checked against the rider's own before step 2 is built. A zip with `activities.csv` (a row for
+each activity), `activities/` (the file each was recorded as: `.fit.gz`, `.gpx` or `.tcx.gz`)
+and `routes/` (routes drawn on Strava). Known traps: `Distance` and `Elapsed Time` are
+each there twice, dates are in UTC, headings are in the account's language, the number in a file's
+name is not the activity's, and activities typed in by hand have no file.
+
+**Bringing it in.** Import From Strava, in Past Rides: pick the zip, see what is in it
+(rides, years, how many are here already), then import with a bar and a Cancel button.
+- Cycling only: outdoor, indoor and e-bike rides. Runs, walks and swims are counted
+  and left.
+- Figures come from the recorded files. The CSV gives only the name, the kind and
+  which file, and the figures of rides with no file.
+- Again with a newer archive adds only what is new. A ride already made in Trundle and
+  uploaded to Strava is known by its start time and length, and Trundle's own is kept.
+- A file that cannot be read is listed by name at the end and does not stop the rest.
+- Single `.fit`, `.tcx` and `.gpx` files go in the same way, for rides after the archive.
+
+**Keeping it.** `history/` in the data dir holds each original file, untouched, and
+`history.sqlite` a row for each ride with its figures. The database can always be made again
+from the files. Imported rides do not become `.ride` logs: those need BNG positions, which
+only Great Britain has, a power for every second, and a road of the map, and a power that
+was never measured must not read as 0 W. Trundle's own rides get a row too, as
+the lists now read every log whole, which hundreds of rides would make slow.
+
+**Looking at a ride.** Past Rides lists both kinds, by year, with where each is from. An
+imported ride opens in the summary screen with its map, and every ride gets a graph of heart
+rate, power, speed and height against time or distance. What a ride did not record is
+left out, never drawn as nought.
+
+**Stats**, a tab of Past Rides, for a year or all time, indoors and outdoors together or apart:
+- Distance, time, climbing and number of rides: totals, by month, and this year's
+  running total against the years before.
+- Heart rate: time in each zone by month, average and highest by ride, and heartbeats for the
+  power given on steady rides, which falls as fitness grows.
+- **FTP over time**, two lines kept apart: the FTP set in Trundle, and an estimate, 95 % of the
+  best 20 minutes in the 90 days before. It is a low guess when no ride in that
+  time was a hard one, and the screen says so. Only measured power counts: rides
+  with no power meter give no estimate, nor do e-bikes.
+- Best power for 5 s, 1, 5, 20 and 60 minutes, by year.
+- Training load by week, with fitness and tiredness (42 and 7 day averages). It needs power
+  and an FTP; each ride uses the FTP set when it was ridden, else the estimate for that day.
+
+Simulated and demo rides are never counted. Graphs are SVG drawn by our own code, with
+no chart library.
+
+**Routes from it.** Ride This Route on any imported ride with a track saves it as a GPX route, and
+from there all is as in GPX below, a map of its own included (England only, as there are
+no roads or heights beyond). Rides over the same ground are grouped, so that the ones ridden most
+come first. Routes drawn on Strava can be added to saved routes, picked from a list. Roads
+Ridden gets a choice to include outdoor rides.
+Climbs and Sprints leaves them out: wind, traffic and GPS make those times another race.
+
+**In the code:** readers for FIT, TCX and GPX with times, the archive, and the database in
+`ride-record` (`fitparser` moves from the tests to the app; `zip`, `csv`, `quick-xml`, `flate2` and
+`rusqlite` are added there). The figures (best power, estimated FTP, load) are pure functions in
+`ride-record::stats`. Samples are put on a one-second clock first, as many devices record only
+now and then, and a gap of over 10 s is a stop. The zip is read in place: names inside it are
+never used as paths, and there is a limit to how large a file may unpack. Tests use made-up
+files only: **the rider's archive, which shows their home, never goes in the repo.**
+
+**Order**, each of use by itself
+1. Backup to Google Drive, and restore (below).
+2. The import, and imported rides in the Past Rides list.
+3. The map and graphs of a ride.
+4. Stats: distance, time and climbing; then heart rate; then power and FTP.
+5. Routes from past rides, routes drawn on Strava, and Roads Ridden.
+
+`site/privacy.html` and the store listing change with the release that has step 1,
+which is the first thing to send rides out, and again for the import.
+
+**A home for rides other than Strava** (looked into 2027-01-01). Trundle's own folder is the
+main store, so no service has to last. Proposed, in order:
+- **Google Drive: a full backup** (step 1). Sign in once in the browser; after each ride, and
+  at each start, Trundle adds what is new to a Trundle Backup folder there: ride logs, history,
+  routes, settings and pavement corrections, never maps. Restore puts them back, on a new
+  computer too. With the [`drive.file`](https://developers.google.com/workspace/drive/api/guides/api-specific-auth)
+  scope Trundle sees only files it made, and Google does not class it as sensitive. A desktop app
+  signs in with [PKCE](https://developers.google.com/identity/protocols/oauth2/native-app). Google still
+  wants the "client secret" sent (tried), though it protects nothing in a desktop app; it is built in
+  from outside the repo, never committed.
+  The app must be published in Google's console, not left in Testing, where sign-ins last 7 days. Tokens go
+  in the system's credential store. Nothing is sent until the rider turns it on. Deleting
+  a ride here does not delete the copy.
+- **[intervals.icu](https://www.intervals.icu/pricing/): rides, and a second set of graphs.** Free with no
+  time limit, private by default, takes FIT, TCX and GPX and gives the originals back. Its
+  [sign-in](https://forum.intervals.icu/t/intervals-icu-oauth-support/2759) has public clients for
+  desktop apps, with PKCE and no secret; Trundle must be registered and approved first, and its
+  [terms](https://www.intervals.icu/api-terms/) rule out asking each user for a key. It holds rides only, not
+  routes or settings. What it gets from Strava is not given out by its API, so files go to it directly.
+- **A folder of the rider's choosing**, for those with another cloud or a USB disk: the same
+  files, no sign-in.
+
+Looked at and left:
+- OneDrive: the permission for an app's own folder was
+  [reported broken](https://github.com/OneDrive/onedrive-api-docs/issues/1930) for personal accounts in
+  August 2026, which leaves asking for the whole drive. The folder above does for it.
+- Dropbox: would work much as Google Drive does (an app folder, PKCE), but is smaller when free and
+  needs its approval once 50 people have linked it.
+- Wahoo: [takes FIT uploads](https://cloud-api.wahooligan.com/), but is said not to give back files of
+  rides made in other apps, so it is no backup. Apps are reviewed.
+- Ride with GPS: takes rides, but its [sign-in](https://ridewithgps.com/api/v1/doc/getting_started/authentication)
+  needs a secret, which a public desktop app cannot keep.
+- Garmin Connect: the free personal key (October 2026)
+  [only reads](https://developer.garmin.com/gc-developer-program/overview/), and no tier for businesses was
+  found to take in finished rides. Its site takes a FIT
+  [by hand](https://support.garmin.com/en-US/?faq=Ht3ZP52Kju075uKvqTqu99); not yet tried with one of ours.
+- Runalyze: free accounts can upload but [not read back](https://runalyze.com/help/article/personal-api).
 
 ### GPX
 
@@ -785,7 +901,7 @@ at 1920x1000:
   simulated time at test speeds. Heart rate saved in the log and FIT.
 - SQLite holds settings, the area catalogue and ride summaries. The summary
   screen (after a ride, or from Past Rides) works its figures out from the
-  log; summaries in SQLite are not built and not needed so far.
+  log; summaries in SQLite are not built, and come with the ride history (§8).
 - Privacy: no analytics or account; height and Ordnance Survey downloads reveal the
   rough area to the services, so request whole tiles; roads come as one file of all
   England, which reveals nothing; offer to trim 200 m on export.
