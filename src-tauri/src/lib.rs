@@ -5,6 +5,7 @@
 //! 20 Hz; the UI subscribes with a `tauri::ipc::Channel` and sends keys as
 //! [`RideCmd`] messages.
 
+mod backup;
 #[cfg(target_os = "linux")]
 mod gpu;
 mod migrate;
@@ -871,6 +872,7 @@ pub struct AppState {
     /// Looking out for routes downloaded in the browser.
     downloads: Arc<Mutex<Option<routes::Downloads>>>,
     last_export: Arc<Mutex<Option<PathBuf>>>,
+    backup: Arc<backup::Backup>,
 }
 
 impl AppState {
@@ -892,6 +894,7 @@ impl AppState {
             export_dir,
             downloads: Arc::default(),
             last_export: Arc::default(),
+            backup: Arc::default(),
         })
     }
 
@@ -1373,7 +1376,9 @@ fn app_info(state: State<'_, AppState>) -> Result<AppInfo, String> {
 /// Keep a ride that a crash cut short as it stands.
 #[tauri::command]
 fn save_unfinished(file: String, state: State<'_, AppState>) -> Result<Summary, String> {
-    rides::save_unfinished(&state.rides_dir(), &file).map_err(|e| e.to_string())
+    let saved = rides::save_unfinished(&state.rides_dir(), &file).map_err(|e| e.to_string())?;
+    state.backup.soon();
+    Ok(saved)
 }
 
 /// Past rides, newest first.
@@ -2738,7 +2743,9 @@ async fn end_session(state: &AppState) -> Result<Option<Summary>, String> {
 /// Finish the ride. Returns its figures.
 #[tauri::command]
 async fn disconnect(state: State<'_, AppState>) -> Result<Option<Summary>, String> {
-    end_session(&state).await
+    let ended = end_session(&state).await;
+    state.backup.soon();
+    ended
 }
 
 /// The graph as WGS84 GeoJSON for the map (BNG stays internal, §1).
@@ -3069,6 +3076,7 @@ pub fn run() {
                     eprintln!("old downloads not tidied: {e}");
                 }
             });
+            tauri::async_runtime::spawn(backup::keep_up(state.clone()));
             app.manage(state);
             Ok(())
         })
@@ -3127,7 +3135,13 @@ pub fn run() {
             teleport_at,
             skip_ahead,
             messages,
-            strap_events
+            strap_events,
+            backup::backup_status,
+            backup::backup_sign_in,
+            backup::backup_now,
+            backup::backup_restore,
+            backup::backup_cancel,
+            backup::backup_off
         ])
         .build(context)
         .expect("error while building tauri application")

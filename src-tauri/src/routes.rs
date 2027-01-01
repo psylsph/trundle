@@ -111,7 +111,8 @@ const CARD_POINTS: usize = 240;
 const TITLES: &str = "titles.json";
 const LONGEST_TITLE: usize = 80;
 
-fn titles(dir: &Path) -> BTreeMap<String, String> {
+/// The rider's own names for routes, by the names of their files.
+pub fn titles(dir: &Path) -> BTreeMap<String, String> {
     std::fs::read_to_string(dir.join(TITLES))
         .ok()
         .and_then(|s| serde_json::from_str(&s).ok())
@@ -146,6 +147,18 @@ fn retitle(dir: &Path, name: &str, title: &str) -> std::io::Result<()> {
     let part = dir.join("titles.part");
     std::fs::write(&part, serde_json::to_vec_pretty(&all)?)?;
     std::fs::rename(part, dir.join(TITLES))
+}
+
+/// Take in names given on another computer, for saved routes with none here.
+pub fn adopt_titles(dir: &Path, theirs: &BTreeMap<String, String>) -> std::io::Result<()> {
+    let ours = titles(dir);
+    let here = saved(dir);
+    for (name, title) in theirs {
+        if here.contains(name) && !ours.contains_key(name) {
+            retitle(dir, name, title)?;
+        }
+    }
+    Ok(())
 }
 
 /// Delete a route and its name; its map is the caller's.

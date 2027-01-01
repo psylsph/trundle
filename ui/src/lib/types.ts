@@ -467,3 +467,27 @@ export interface Snap {
   /** Ways you could set off, compass degrees; one on a one-way road. */
   bearings: number[]
 }
+
+/** Backing up to Google Drive, as it stands. */
+export interface BackupStatus {
+  /** Whether this copy of Trundle can do it at all. */
+  available: boolean
+  on: boolean
+  working: 'sign_in' | 'backing_up' | 'restoring' | null
+  done: number
+  total: number
+  last_unix_ms: number | null
+  problem: { said: string; sign_in: boolean; offline: boolean } | null
+  /** The problem needs the rider. */
+  urgent: boolean
+}
+
+/** What came back from Google Drive. */
+export interface Restored {
+  rides: number
+  routes: number
+  /** The rider's settings and home came too. */
+  rider: boolean
+  /** Files that could not be kept, each with why. */
+  failed: string[]
+}

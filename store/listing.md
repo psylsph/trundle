@@ -42,7 +42,7 @@ MADE FOR YOUR LEGS
 Gradient Feel sets how much of each hill the trainer gives you, from none to all of it. Connect a Bluetooth heart rate strap to see your heart rate and zones as you ride.
 
 YOUR RIDES ARE YOURS
-There is no account, no advertising and no tracking. Rides are saved on your computer, and an interrupted ride can be picked up again. Export any ride as a FIT file to upload to Strava or elsewhere, and leave out the first and last 200 metres to keep your front door private.
+There is no Trundle account, no advertising and no tracking. Rides are saved on your computer, and Backup can keep copies in your own Google Drive if you turn it on. An interrupted ride can be picked up again. Export any ride as a FIT file to upload to Strava or elsewhere, and leave out the first and last 200 metres to keep your front door private.
 
 Once an area is downloaded, you can ride it with no internet connection.
 
@@ -71,6 +71,7 @@ One per box.
 - Roads Ridden: a map of every road you have covered
 - Export rides as FIT files, with an option to hide where you live
 - Downloaded areas work offline
+- Optional backup of rides, routes and settings to your own Google Drive
 - Try it without a trainer, using a simulated bike
 - No account, no adverts, no tracking
 
@@ -106,7 +107,7 @@ No trainer, account or sign-in is needed to test this app.
 
 Step 3 needs an internet connection. It downloads about 3.5 GB the first time: one map of England, and the heights round that place. Maps cover England only.
 
-Bluetooth is used only to connect to a smart trainer (Wahoo KICKR CORE) and a heart rate strap. Internet access is used only to search for places and download map data.
+Bluetooth is used only to connect to a smart trainer (Wahoo KICKR CORE) and a heart rate strap. Internet access is used to search for places, to download map data and, only if the user signs in to Google on the Backup screen, to copy their rides, routes and settings to their own Google Drive. Backup is optional and not needed for testing.
 
 Full trust (runFullTrust) is needed because this is a desktop (Win32) app packaged as MSIX.
 

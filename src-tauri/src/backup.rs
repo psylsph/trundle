@@ -1,0 +1,735 @@
+//! Backing up to the rider's own Google Drive, and putting it back: what goes,
+//! when, and where the sign-in is kept. `ride-backup` does the sending.
+//!
+//! Nothing is sent until the rider signs in. Maps are never sent, as they can be
+//! made again. Putting back only ever adds: nothing here is overwritten.
+
+use std::collections::BTreeMap;
+use std::path::Path;
+use std::sync::Mutex;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use ride_backup::google::{Client, Drive, Endpoints, sign_in};
+use ride_backup::sync::{self, Held, Item, Report};
+use ride_backup::{BackupError, Kind, Remote};
+use ride_data::pavements::CORRECTIONS;
+use ride_data::store::{Setup, SetupDraft};
+use ride_record::log::Ride;
+use ride_record::rides;
+use serde::{Deserialize, Serialize};
+use tauri::State;
+use tokio::sync::{Mutex as AsyncMutex, Notify};
+
+use crate::{AppState, routes};
+
+/// After Trundle opens, once its own start is out of the way.
+const AT_START: Duration = Duration::from_secs(15);
+/// Before another go when Google could not be reached.
+const AGAIN: Duration = Duration::from_secs(30 * 60);
+/// While all is well, for routes and settings changed since.
+const EVERY: Duration = Duration::from_secs(6 * 60 * 60);
+/// Being offline is worth a word on the start screen after this long.
+const TOO_LONG_MS: i64 = 7 * 24 * 60 * 60 * 1000;
+/// What the password store lists it under.
+const SERVICE: &str = "Trundle Google Drive Backup";
+
+#[derive(Default)]
+pub struct Backup {
+    /// Held while signing in, backing up or putting back.
+    busy: AsyncMutex<()>,
+    cancel: Notify,
+    wake: Notify,
+    now: Mutex<Now>,
+}
+
+#[derive(Default)]
+struct Now {
+    working: Option<&'static str>,
+    done: usize,
+    total: usize,
+    problem: Option<Problem>,
+}
+
+#[derive(Clone, Serialize)]
+struct Problem {
+    said: String,
+    /// Signing in again is the cure.
+    sign_in: bool,
+    /// Being offline, which passes by itself.
+    offline: bool,
+}
+
+impl Problem {
+    fn of(e: &BackupError) -> Self {
+        Self {
+            said: e.to_string(),
+            sign_in: *e == BackupError::SignInAgain,
+            offline: *e == BackupError::Offline,
+        }
+    }
+}
+
+impl Backup {
+    /// Back up shortly, if it is on.
+    pub fn soon(&self) {
+        self.wake.notify_one();
+    }
+
+    /// Say what is being done for as long as the answer is held.
+    fn working(&self, what: &'static str) -> Working<'_> {
+        let mut now = self.now.lock().unwrap();
+        (now.working, now.done, now.total) = (Some(what), 0, 0);
+        Working(self)
+    }
+
+    fn progress(&self, done: usize, total: usize) {
+        let mut now = self.now.lock().unwrap();
+        (now.done, now.total) = (done, total);
+    }
+
+    fn settle(&self, problem: Option<Problem>) {
+        self.now.lock().unwrap().problem = problem;
+    }
+}
+
+struct Working<'a>(&'a Backup);
+
+impl Drop for Working<'_> {
+    fn drop(&mut self) {
+        self.0.now.lock().unwrap().working = None;
+    }
+}
+
+/// What is remembered about it, beside the settings but never backed up.
+#[derive(Default, Serialize, Deserialize)]
+struct Kept {
+    /// Tells this computer's settings file from others': random.
+    computer: String,
+    on: bool,
+    last_unix_ms: Option<i64>,
+}
+
+fn words(e: impl std::fmt::Display) -> String {
+    e.to_string()
+}
+
+fn kept(state: &AppState) -> Result<Kept, String> {
+    if let Some(json) = state.store.get("backup").map_err(words)? {
+        return serde_json::from_str(&json).map_err(words);
+    }
+    let kept = Kept {
+        computer: format!("{:016x}", rand::random::<u64>()),
+        ..Kept::default()
+    };
+    keep(state, &kept)?;
+    Ok(kept)
+}
+
+fn keep(state: &AppState, kept: &Kept) -> Result<(), String> {
+    let json = serde_json::to_string(kept).map_err(words)?;
+    state.store.put("backup", &json).map_err(words)
+}
+
+/// `None` in a build that was not given one.
+fn client() -> Option<Client> {
+    Some(Client {
+        id: option_env!("TRUNDLE_GOOGLE_ID")?.into(),
+        secret: option_env!("TRUNDLE_GOOGLE_SECRET")?.into(),
+    })
+}
+
+/// The sign-in, in the computer's own password store. One for each data
+/// folder, so that a trial copy cannot sign the real one out.
+async fn vault<T: Send + 'static>(
+    computer: &str,
+    work: impl FnOnce(keyring::Entry) -> keyring::Result<T> + Send + 'static,
+) -> Result<T, String> {
+    let computer = computer.to_string();
+    // It can stop to ask the rider for a password.
+    tauri::async_runtime::spawn_blocking(move || {
+        keyring::Entry::new(SERVICE, &computer).and_then(work)
+    })
+    .await
+    .map_err(words)?
+    .map_err(|e| format!("This computer's password store did not work: {e}."))
+}
+
+async fn drive(kept: &Kept) -> Result<Drive, BackupError> {
+    let client = client().ok_or_else(|| BackupError::Io(NOT_BUILT_IN.into()))?;
+    let token = vault(&kept.computer, |e| match e.get_password() {
+        Err(keyring::Error::NoEntry) => Ok(None),
+        got => got.map(Some),
+    });
+    let token = token.await.map_err(BackupError::Io)?;
+    let token = token.ok_or(BackupError::SignInAgain)?;
+    Drive::new(Endpoints::default(), client, token)
+}
+
+const NOT_BUILT_IN: &str = "This copy of Trundle was built without Google Drive.";
+
+/// Settings as they go to the cloud. Anything added later must be optional: older
+/// files lack it.
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+struct Bundle {
+    setup: Option<Setup>,
+    feel: Option<String>,
+    choices: BTreeMap<String, String>,
+    titles: BTreeMap<String, String>,
+    pavements: BTreeMap<String, String>,
+}
+
+fn corrections(path: &Path) -> Option<BTreeMap<String, String>> {
+    match std::fs::read(path) {
+        Ok(bytes) => serde_json::from_slice(&bytes).ok(),
+        Err(_) if path.exists() => None,
+        Err(_) => Some(BTreeMap::new()),
+    }
+}
+
+/// Everything here that should have a copy.
+fn gather(state: &AppState) -> Result<Vec<Item>, String> {
+    let (rides_dir, routes_dir) = (state.rides_dir(), state.routes_dir());
+    let mut all: Vec<Item> = rides::finished(&rides_dir)
+        .into_iter()
+        .map(|r| Item {
+            kind: Kind::Ride,
+            held: Held::File(rides_dir.join(&r.file)),
+            name: r.file,
+        })
+        .collect();
+    all.extend(routes::saved(&routes_dir).into_iter().filter_map(|name| {
+        Some(Item {
+            kind: Kind::Route,
+            held: Held::File(routes::find(&routes_dir, &name).ok()?),
+            name: format!("{name}.gpx"),
+        })
+    }));
+    let choices = state.store.get("choices").map_err(words)?;
+    let pavements = state.data_dir.join("areas").join(CORRECTIONS);
+    let bundle = Bundle {
+        setup: state.store.setup().map_err(words)?,
+        feel: state.store.get("feel").map_err(words)?,
+        choices: choices
+            .and_then(|json| serde_json::from_str(&json).ok())
+            .unwrap_or_default(),
+        titles: routes::titles(&routes_dir),
+        pavements: corrections(&pavements).unwrap_or_default(),
+    };
+    all.push(Item {
+        kind: Kind::Settings,
+        name: format!("settings-{}.json", kept(state)?.computer),
+        held: Held::Bytes(serde_json::to_vec_pretty(&bundle).map_err(words)?),
+    });
+    Ok(all)
+}
+
+/// Write a file whole or not at all.
+fn write(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    let part = path.with_extension("part");
+    std::fs::create_dir_all(path.parent().unwrap_or(path))
+        .and_then(|()| std::fs::write(&part, bytes))
+        .and_then(|()| std::fs::rename(&part, path))
+        .map_err(|e| {
+            let _ = std::fs::remove_file(&part);
+            e.to_string()
+        })
+}
+
+/// Keep one file that came back. `rider` becomes true with the first settings that bring
+/// the rider and home, and older ones then leave those alone.
+fn put_back(
+    state: &AppState,
+    remote: &Remote,
+    bytes: &[u8],
+    rider: &mut bool,
+) -> Result<(), String> {
+    match remote.kind {
+        Kind::Ride => {
+            let number = remote.name.strip_suffix(".ride").unwrap_or_default();
+            if number.is_empty() || !number.bytes().all(|b| b.is_ascii_digit()) {
+                return Err("it is not named like a ride".into());
+            }
+            if !Ride::parse(bytes).map_err(words)?.finished {
+                return Err("the ride is not whole".into());
+            }
+            let path = state.rides_dir().join(&remote.name);
+            if path.exists() {
+                return Err("a different ride of this name is here already".into());
+            }
+            write(&path, bytes)?;
+        }
+        Kind::Route => {
+            let xml = std::str::from_utf8(bytes).map_err(words)?;
+            routes::track(xml)?;
+            routes::save(&state.routes_dir(), &remote.name, xml).map_err(words)?;
+        }
+        Kind::Settings => put_back_settings(state, bytes, rider)?,
+    }
+    Ok(())
+}
+
+/// Names and corrections are added to those here. The rider and home are taken
+/// only where none is set up, as somewhere to carry on from: its map has to be made.
+fn put_back_settings(state: &AppState, bytes: &[u8], rider: &mut bool) -> Result<(), String> {
+    let theirs: Bundle = serde_json::from_slice(bytes).map_err(words)?;
+    routes::adopt_titles(&state.routes_dir(), &theirs.titles).map_err(words)?;
+    let path = state.data_dir.join("areas").join(CORRECTIONS);
+    if let Some(ours) = corrections(&path) {
+        let mut all = theirs.pavements;
+        all.extend(ours.clone());
+        if all != ours {
+            write(&path, &serde_json::to_vec_pretty(&all).map_err(words)?)?;
+        }
+    }
+    let Some(setup) = theirs.setup else {
+        return Ok(());
+    };
+    if *rider || state.store.setup().map_err(words)?.is_some() {
+        return Ok(());
+    }
+    let draft = SetupDraft {
+        name: "Your Saved Home".into(),
+        lat: setup.home.lat,
+        lon: setup.home.lon,
+        mass_kg: setup.mass_kg,
+        radius_km: setup.radius_km,
+    };
+    state.store.save_draft(&draft).map_err(words)?;
+    if let Some(feel) = theirs.feel {
+        state.store.put("feel", &feel).map_err(words)?;
+    }
+    let choices = serde_json::to_string(&theirs.choices).map_err(words)?;
+    state.store.put("choices", &choices).map_err(words)?;
+    *rider = true;
+    Ok(())
+}
+
+fn now_ms() -> i64 {
+    let since = SystemTime::now().duration_since(UNIX_EPOCH);
+    since.map_or(0, |d| d.as_millis() as i64)
+}
+
+async fn gathered(state: &AppState) -> Result<Vec<Item>, BackupError> {
+    let state = state.clone();
+    tauri::async_runtime::spawn_blocking(move || gather(&state))
+        .await
+        .map_err(|e| BackupError::Io(e.to_string()))?
+        .map_err(BackupError::Io)
+}
+
+/// Send what is new. `None` if the rider stopped it.
+async fn back_up(state: &AppState) -> Result<Option<Report>, BackupError> {
+    let io = BackupError::Io;
+    let _busy = state.backup.busy.lock().await;
+    let _working = state.backup.working("backing_up");
+    let work = async {
+        let drive = drive(&kept(state).map_err(io)?).await?;
+        let items = gathered(state).await?;
+        let progress = |done, total| state.backup.progress(done, total);
+        sync::back_up(&drive, &items, &progress).await
+    };
+    let done = tokio::select! {
+        done = work => done,
+        () = state.backup.cancel.notified() => return Ok(None),
+    };
+    match &done {
+        Ok(report) if report.failed.is_empty() => {
+            let mut kept = kept(state).map_err(io)?;
+            kept.last_unix_ms = Some(now_ms());
+            keep(state, &kept).map_err(io)?;
+            state.backup.settle(None);
+        }
+        Ok(report) => {
+            let n = report.failed.len();
+            let files = if n == 1 { "file was" } else { "files were" };
+            state.backup.settle(Some(Problem {
+                said: format!("{n} {files} not backed up. {}", report.failed[0]),
+                sign_in: false,
+                offline: false,
+            }));
+        }
+        Err(e) => state.backup.settle(Some(Problem::of(e))),
+    }
+    done.map(Some)
+}
+
+/// Back up by itself: soon after the start, after each ride, and now and then.
+/// Never during a ride, which needs the computer more.
+pub async fn keep_up(state: AppState) {
+    if client().is_none() {
+        return;
+    }
+    let mut wait = AT_START;
+    loop {
+        tokio::select! {
+            () = tokio::time::sleep(wait) => {}
+            () = state.backup.wake.notified() => {}
+        }
+        wait = EVERY;
+        if !kept(&state).is_ok_and(|k| k.on) || state.session.lock().await.is_some() {
+            continue;
+        }
+        if let Err(e) = back_up(&state).await {
+            eprintln!("not backed up: {e}");
+            wait = AGAIN;
+        }
+    }
+}
+
+#[derive(Serialize)]
+pub struct Status {
+    /// Whether this copy of Trundle can back up at all.
+    available: bool,
+    on: bool,
+    /// `sign_in`, `backing_up` or `restoring`.
+    working: Option<&'static str>,
+    done: usize,
+    total: usize,
+    last_unix_ms: Option<i64>,
+    problem: Option<Problem>,
+    /// The problem needs the rider, so the start screen should say so.
+    urgent: bool,
+}
+
+#[tauri::command]
+pub fn backup_status(state: State<'_, AppState>) -> Result<Status, String> {
+    let kept = kept(&state)?;
+    let now = state.backup.now.lock().unwrap();
+    let problem = now.problem.clone().filter(|_| kept.on);
+    let lately = kept
+        .last_unix_ms
+        .is_some_and(|t| now_ms() - t < TOO_LONG_MS);
+    Ok(Status {
+        available: client().is_some(),
+        on: kept.on,
+        working: now.working,
+        done: now.done,
+        total: now.total,
+        last_unix_ms: kept.last_unix_ms,
+        urgent: problem.as_ref().is_some_and(|p| !(p.offline && lately)),
+        problem,
+    })
+}
+
+/// Sign in through the browser and turn backing up on. False if stopped.
+#[tauri::command]
+pub async fn backup_sign_in(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+) -> Result<bool, String> {
+    let client = client().ok_or(NOT_BUILT_IN)?;
+    let _busy = state.backup.busy.lock().await;
+    let _working = state.backup.working("sign_in");
+    let open = |page: &str| tauri_plugin_opener::open_url(page, None::<&str>).map_err(words);
+    let google = Endpoints::default();
+    let token = tokio::select! {
+        token = sign_in(&google, &client, open) => token.map_err(words)?,
+        () = state.backup.cancel.notified() => return Ok(false),
+    };
+    let mut kept = kept(&state)?;
+    vault(&kept.computer, move |e| e.set_password(&token)).await?;
+    kept.on = true;
+    keep(&state, &kept)?;
+    state.backup.settle(None);
+    let _ = window.unminimize();
+    let _ = window.set_focus();
+    Ok(true)
+}
+
+#[derive(Serialize)]
+pub struct Sent {
+    rides: usize,
+    routes: usize,
+}
+
+/// Back up now. Nothing comes back if it was stopped, or went wrong in a way that
+/// the status tells.
+#[tauri::command]
+pub async fn backup_now(state: State<'_, AppState>) -> Result<Option<Sent>, String> {
+    Ok(match back_up(&state).await {
+        Ok(Some(Report {
+            rides,
+            routes,
+            failed,
+        })) if failed.is_empty() => Some(Sent { rides, routes }),
+        _ => None,
+    })
+}
+
+#[derive(Serialize)]
+pub struct Restored {
+    rides: usize,
+    routes: usize,
+    /// The rider's settings and home came too: the screens have to start again.
+    rider: bool,
+    failed: Vec<String>,
+}
+
+/// Bring back what is not here. `None` if the rider stopped it: what had come by
+/// then is kept.
+#[tauri::command]
+pub async fn backup_restore(state: State<'_, AppState>) -> Result<Option<Restored>, String> {
+    let _busy = state.backup.busy.lock().await;
+    let _working = state.backup.working("restoring");
+    let mut rider = false;
+    let work = async {
+        let drive = drive(&kept(&state).map_err(BackupError::Io)?).await?;
+        let items = gathered(&state).await?;
+        let progress = |done, total| state.backup.progress(done, total);
+        let mut keep =
+            |remote: &Remote, bytes: Vec<u8>| put_back(&state, remote, &bytes, &mut rider);
+        sync::restore(&drive, &items, &mut keep, &progress).await
+    };
+    let report = tokio::select! {
+        done = work => done.map_err(words)?,
+        () = state.backup.cancel.notified() => return Ok(None),
+    };
+    Ok(Some(Restored {
+        rides: report.rides,
+        routes: report.routes,
+        rider,
+        failed: report.failed,
+    }))
+}
+
+/// Stop whatever it is doing.
+#[tauri::command]
+pub fn backup_cancel(state: State<'_, AppState>) {
+    state.backup.cancel.notify_waiters();
+}
+
+/// Turn it off and forget the sign-in. What is in Google Drive stays there.
+#[tauri::command]
+pub async fn backup_off(state: State<'_, AppState>) -> Result<(), String> {
+    state.backup.cancel.notify_waiters();
+    let _busy = state.backup.busy.lock().await;
+    let mut kept = kept(&state)?;
+    // Off first: it must stay off even if the password store will not open.
+    kept.on = false;
+    kept.last_unix_ms = None;
+    keep(&state, &kept)?;
+    state.backup.settle(None);
+    vault(&kept.computer, |e| match e.delete_credential() {
+        Err(keyring::Error::NoEntry) => Ok(()),
+        done => done,
+    })
+    .await
+}
+
+#[cfg(test)]
+mod tests {
+    use ride_backup::pretend::PretendCloud;
+    use ride_data::store::HomeChoice;
+    use ride_record::log::{Header, RideLog, Sample};
+
+    use super::*;
+
+    const GPX: &str = r#"<gpx version="1.1" creator="t"><trk><trkseg>
+        <trkpt lat="54.40" lon="-3.20"/><trkpt lat="54.41" lon="-3.21"/></trkseg></trk></gpx>"#;
+
+    fn computer(dir: &Path) -> AppState {
+        AppState::new(dir.into(), dir.join("exports")).unwrap()
+    }
+
+    fn ride(state: &AppState, started_unix_ms: i64, finished: bool) {
+        let header = Header {
+            started_unix_ms,
+            simulated: true,
+            demo: true,
+            trainer: "t".into(),
+            mass_kg: 85.0,
+            feel_pct: 50.0,
+            route: None,
+            from_home: false,
+            ghost: None,
+            max_heart_bpm: None,
+            ftp_w: None,
+        };
+        let mut log = RideLog::create(&state.rides_dir(), &header).unwrap();
+        let sample = Sample {
+            elapsed_s: 1.0,
+            position: [0.0, 0.0],
+            at_m: 0.0,
+            elevation_m: 0.0,
+            distance_m: 9.0,
+            speed_mps: 9.0,
+            power_w: 200.0,
+            cadence_rpm: 80.0,
+            grade_sent_pct: 0.0,
+            segment: 0,
+            forward: true,
+            connected: true,
+            heart_rate_bpm: None,
+        };
+        log.append(&sample).unwrap();
+        if finished {
+            log.finish().unwrap();
+        }
+    }
+
+    async fn send(from: &AppState, cloud: &PretendCloud) {
+        let items = gather(from).unwrap();
+        let report = sync::back_up(cloud, &items, &|_, _| {}).await.unwrap();
+        assert_eq!(report.failed, [""; 0]);
+    }
+
+    async fn fetch(to: &AppState, cloud: &PretendCloud) -> (Report, bool) {
+        let items = gather(to).unwrap();
+        let mut rider = false;
+        let mut keep = |r: &Remote, bytes: Vec<u8>| put_back(to, r, &bytes, &mut rider);
+        let report = sync::restore(cloud, &items, &mut keep, &|_, _| {})
+            .await
+            .unwrap();
+        (report, rider)
+    }
+
+    fn set_up(state: &AppState, mass_kg: f64) -> Setup {
+        let home = HomeChoice {
+            lat: 54.4,
+            lon: -3.2,
+            bearing_deg: 90.0,
+        };
+        let setup = Setup {
+            mass_kg,
+            radius_km: 10.0,
+            home,
+        };
+        state.store.save_setup(&setup).unwrap();
+        setup
+    }
+
+    #[tokio::test]
+    async fn a_new_computer_gets_everything_back() {
+        let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (old, new) = (computer(a.path()), computer(b.path()));
+        let cloud = PretendCloud::default();
+        ride(&old, 1, true);
+        ride(&old, 2, true);
+        // Not over yet, so not sent.
+        ride(&old, 3, false);
+        routes::save(&old.routes_dir(), "Loop.gpx", GPX).unwrap();
+        routes::rename(&old.routes_dir(), "Loop", "Sunday").unwrap();
+        write(
+            &old.data_dir.join("areas/pavements.json"),
+            br#"{"A":"north"}"#,
+        )
+        .unwrap();
+        // A map, which must stay behind.
+        write(&old.data_dir.join("routes/Loop.map/pack.bin"), b"big").unwrap();
+        set_up(&old, 92.0);
+        old.store.put("feel", "70").unwrap();
+        old.store.put("choices", r#"{"ftp":"250"}"#).unwrap();
+        send(&old, &cloud).await;
+        assert_eq!(cloud.names().len(), 4);
+        // Backing up the new one first must not put its empty settings in the way.
+        send(&new, &cloud).await;
+
+        let (report, rider) = fetch(&new, &cloud).await;
+        assert_eq!((report.rides, report.routes, rider), (2, 1, true));
+        assert_eq!(report.failed, [""; 0]);
+        assert_eq!(rides::finished(&new.rides_dir()).len(), 2);
+        assert_eq!(routes::titles(&new.routes_dir())["Loop"], "Sunday");
+        let fixed = corrections(&new.data_dir.join("areas/pavements.json")).unwrap();
+        assert_eq!(fixed["A"], "north");
+        let draft = new.store.draft().unwrap().unwrap();
+        assert_eq!((draft.lat, draft.mass_kg), (54.4, 92.0));
+        assert_eq!(new.store.get("feel").unwrap().as_deref(), Some("70"));
+        let choices = new.store.get("choices").unwrap().unwrap();
+        assert_eq!(choices, r#"{"ftp":"250"}"#);
+        assert_eq!(new.store.setup().unwrap(), None);
+
+        let (again, _) = fetch(&new, &cloud).await;
+        assert_eq!(again, Report::default());
+    }
+
+    #[tokio::test]
+    async fn home_comes_from_the_newest_settings() {
+        let cloud = PretendCloud::default();
+        for mass_kg in [80.0, 95.0] {
+            let dir = tempfile::tempdir().unwrap();
+            let state = computer(dir.path());
+            set_up(&state, mass_kg);
+            send(&state, &cloud).await;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let new = computer(dir.path());
+        assert!(fetch(&new, &cloud).await.1);
+        assert_eq!(new.store.draft().unwrap().unwrap().mass_kg, 95.0);
+    }
+
+    #[tokio::test]
+    async fn nothing_already_here_is_changed() {
+        let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (one, two) = (computer(a.path()), computer(b.path()));
+        let cloud = PretendCloud::default();
+        let fixes = "areas/pavements.json";
+        set_up(&one, 92.0);
+        ride(&one, 1, true);
+        routes::save(&one.routes_dir(), "Loop.gpx", GPX).unwrap();
+        routes::rename(&one.routes_dir(), "Loop", "Theirs").unwrap();
+        write(&one.data_dir.join(fixes), br#"{"A":"north","B":"both"}"#).unwrap();
+        send(&one, &cloud).await;
+
+        let mine = set_up(&two, 70.0);
+        two.store.put("choices", r#"{"ftp":"200"}"#).unwrap();
+        ride(&two, 1, false);
+        let before = std::fs::read(two.rides_dir().join("1.ride")).unwrap();
+        routes::save(&two.routes_dir(), "Loop.gpx", GPX).unwrap();
+        routes::rename(&two.routes_dir(), "Loop", "Mine").unwrap();
+        write(&two.data_dir.join(fixes), br#"{"A":"south"}"#).unwrap();
+
+        let (report, rider) = fetch(&two, &cloud).await;
+        assert!(!rider);
+        assert_eq!(report.failed.len(), 1);
+        assert_eq!(
+            std::fs::read(two.rides_dir().join("1.ride")).unwrap(),
+            before
+        );
+        assert_eq!(two.store.setup().unwrap(), Some(mine));
+        assert_eq!(two.store.draft().unwrap(), None);
+        let choices = two.store.get("choices").unwrap().unwrap();
+        assert_eq!(choices, r#"{"ftp":"200"}"#);
+        assert_eq!(routes::titles(&two.routes_dir())["Loop"], "Mine");
+        let fixed = corrections(&two.data_dir.join(fixes)).unwrap();
+        assert_eq!((&*fixed["A"], &*fixed["B"]), ("south", "both"));
+    }
+
+    /// By hand, as build machines have no password store:
+    /// `cargo test -p ride-desktop password_store -- --ignored`.
+    #[tokio::test]
+    #[ignore = "uses this computer's password store"]
+    async fn the_password_store_keeps_and_forgets() {
+        let name = "trundle-test";
+        vault(name, |e| e.set_password("kept")).await.unwrap();
+        let got = vault(name, |e| e.get_password()).await;
+        vault(name, |e| e.delete_credential()).await.unwrap();
+        assert_eq!(got.unwrap(), "kept");
+        assert!(vault(name, |e| e.get_password()).await.is_err());
+    }
+
+    #[test]
+    fn a_file_that_is_not_what_it_says_is_not_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = computer(dir.path());
+        for (kind, name) in [
+            (Kind::Ride, "1.ride"),
+            (Kind::Ride, "../1.ride"),
+            (Kind::Ride, ".ride"),
+            (Kind::Route, "a.gpx"),
+            (Kind::Settings, "settings-1.json"),
+        ] {
+            let remote = Remote {
+                id: "1".into(),
+                kind,
+                name: name.into(),
+                sha256: String::new(),
+                modified: String::new(),
+            };
+            let kept = put_back(&state, &remote, b"rubbish", &mut false);
+            assert!(kept.is_err(), "{name}");
+        }
+        assert!(!state.rides_dir().exists());
+        assert!(routes::saved(&state.routes_dir()).is_empty());
+    }
+}

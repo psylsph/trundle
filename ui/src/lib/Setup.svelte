@@ -21,9 +21,11 @@
     /** With what to tell the rider. */
     onDone: (said: string) => void
     onCancel: () => void
+    /** To the backup screen; not there if this copy cannot back up. */
+    onRestore?: () => void
   }
 
-  let { previous, hasMap, draft, opened = null, onDone, onCancel }: Props = $props()
+  let { previous, hasMap, draft, opened = null, onDone, onCancel, onRestore }: Props = $props()
 
   /** How far round a new home the map reaches. It grows by itself from there,
    * and a much bigger one is slow to draw. */
@@ -280,6 +282,12 @@
           Carry On with {begun.name}
         </button>
       {/if}
+      {#if !home && onRestore}
+        <p class="muted small">Used Trundle before, and backed it up?</p>
+        <button class="ghost" disabled={busy} onclick={onRestore} data-testid="restore">
+          Restore from Google Drive
+        </button>
+      {/if}
       {#if !home}
         <p class="muted small">
           Next you'll click the road outside your door on the map, then press Save Home.
@@ -312,7 +320,8 @@
         </p>
       {/if}
       <p class="muted small">
-        A search goes to OpenStreetMap's Nominatim. Home itself is stored only on this computer.
+        A search goes to OpenStreetMap's Nominatim. Home itself is stored on this
+        computer, and in your own Google Drive if you turn on Backup.
       </p>
     </section>
     {#if progress}

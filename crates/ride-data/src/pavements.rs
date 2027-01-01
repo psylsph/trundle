@@ -20,7 +20,7 @@ pub type Sides = [bool; 2];
 
 /// The rider's own corrections, in the cache folder: road names, each with
 /// `north`, `east`, `south`, `west`, `both` or `none`.
-const CORRECTIONS: &str = "pavements.json";
+pub const CORRECTIONS: &str = "pavements.json";
 /// A house this near counts, metres.
 const NEAR_M: f64 = 30.0;
 /// This many near each point of a street, on average, and it has pavements: so

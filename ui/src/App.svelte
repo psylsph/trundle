@@ -4,6 +4,7 @@
   import {
     addRoute,
     appInfo,
+    backupStatus,
     connect,
     disconnect,
     listRoutes,
@@ -19,6 +20,7 @@
   import { display, fillScreen } from './lib/display.svelte'
   import { describeRide, rideDate, readFtp, readMaxHeart } from './lib/format'
   import Areas from './lib/Areas.svelte'
+  import Backup from './lib/Backup.svelte'
   import Downloading from './lib/Downloading.svelte'
   import Generate from './lib/Generate.svelte'
   import Ride from './lib/Ride.svelte'
@@ -34,6 +36,7 @@
   import Setup from './lib/Setup.svelte'
   import type {
     AppInfo,
+    BackupStatus,
     Frame,
     HeartChoice,
     MadeRoute,
@@ -51,6 +54,8 @@
   let settingUp = $state(false)
   let showRides = $state(false)
   let showAreas = $state(false)
+  let showBackup = $state(false)
+  let backup = $state.raw<BackupStatus | null>(null)
   /** A kept area being moved to. */
   let opened = $state.raw<OpenArea | null>(null)
   /** The ride whose summary is open. */
@@ -127,6 +132,21 @@
     }
   }
   load()
+
+  // It backs up by itself, so the start screen looks now and then how that went.
+  const idle = $derived(!info && !showBackup)
+  $effect(() => {
+    if (!idle) return
+    const look = () =>
+      backupStatus().then(
+        (s) => (backup = s),
+        () => {},
+      )
+    look()
+    const timer = setInterval(look, 10_000)
+    return () => clearInterval(timer)
+  })
+
   if (display.full) fillScreen(true)
 
   function onKey(ev: KeyboardEvent) {
@@ -316,6 +336,15 @@
 <main>
   {#if info}
     <Ride {frame} {info} geojson={map?.roads ?? null} route={map?.route} onFinish={finish} onMapGrown={redraw} />
+  {:else if showBackup}
+    <Backup
+      onClose={(rider) => {
+        showBackup = false
+        // Settings are read as the screens start, so start them again.
+        if (rider) location.reload()
+        else load()
+      }}
+    />
   {:else if settingUp}
     <Setup
       previous={app?.setup ?? null}
@@ -327,6 +356,7 @@
         load()
       }}
       onCancel={cancelSetup}
+      onRestore={backup?.available ? () => (showBackup = true) : undefined}
     />
   {:else if viewing}
     {#if err}<p class="err" data-testid="connect-error">{err}</p>{/if}
@@ -422,6 +452,9 @@
       <button class="ghost" onclick={() => (showAreas = true)} disabled={busy}>
         Saved Maps
       </button>
+      {#if backup?.available}
+        <button class="ghost" onclick={() => (showBackup = true)} disabled={busy}>Backup</button>
+      {/if}
       {#if display.full}
         <!-- The window's own close button is out of sight. -->
         <button class="ghost" onclick={quit}>Quit Trundle</button>
@@ -435,6 +468,12 @@
       {/if}
       {#if settled}
         <p class="note" data-testid="settled">{settled}</p>
+      {/if}
+      {#if backup?.urgent && backup.problem}
+        <div class="note" data-testid="backup-trouble">
+          <p>Your rides are not being backed up. {backup.problem.said}</p>
+          <button class="ghost" onclick={() => (showBackup = true)} disabled={busy}>Open Backup</button>
+        </div>
       {/if}
       {#if app && !(app.setup && app.has_area)}
         <!-- Why the ride button cannot be pressed. -->

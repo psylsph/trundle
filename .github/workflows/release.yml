@@ -52,6 +52,15 @@ jobs:
             echo "::error::Tag ${GITHUB_REF_NAME} does not match application version ${declared}"
             exit 1
           fi
+      - name: Check the Google client is there
+        # Without it Trundle still builds, but with no Backup.
+        env:
+          TRUNDLE_GOOGLE_CLIENT: ${{ secrets.TRUNDLE_GOOGLE_CLIENT }}
+        run: |
+          if ! jq -e '.installed.client_id and .installed.client_secret' <<< "$TRUNDLE_GOOGLE_CLIENT" > /dev/null 2>&1; then
+            echo "::error::The TRUNDLE_GOOGLE_CLIENT secret is missing or is not the file from Google's console"
+            exit 1
+          fi
 
   build:
     name: ${{ matrix.runner }}
@@ -150,6 +159,8 @@ jobs:
         # download retries, but a sustained crates.io blip can still sink a
         # single attempt; re-running resumes from the warm registry cache.
         shell: bash
+        env:
+          TRUNDLE_GOOGLE_CLIENT: ${{ secrets.TRUNDLE_GOOGLE_CLIENT }}
         run: |
           for attempt in 1 2 3; do
             if cargo tauri build --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}; then exit 0; fi

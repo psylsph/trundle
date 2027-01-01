@@ -5,6 +5,7 @@ members = [
     "crates/ride-trainer",
     "crates/ride-data",
     "crates/ride-record",
+    "crates/ride-backup",
     "crates/ride-cli",
     "src-tauri",
 ]
@@ -44,6 +45,7 @@ ride-core = { path = "crates/ride-core" }
 ride-trainer = { path = "crates/ride-trainer" }
 ride-data = { path = "crates/ride-data" }
 ride-record = { path = "crates/ride-record" }
+ride-backup = { path = "crates/ride-backup" }
 
 # Building a map or drawing its hills takes minutes unoptimised, and
 # `cargo tauri dev` is how the app is tried out.

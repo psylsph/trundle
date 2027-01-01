@@ -3,6 +3,7 @@
 
 import { Channel, invoke } from '@tauri-apps/api/core'
 import type {
+  BackupStatus,
   Blocks,
   HomeNow,
   AppInfo,
@@ -15,6 +16,7 @@ import type {
   MsgLog,
   Place,
   Progress,
+  Restored,
   RideCmd,
   RideDetail,
   RideMap,
@@ -41,6 +43,35 @@ export async function appInfo(): Promise<AppInfo> {
 
 export async function searchPlace(query: string): Promise<Place[]> {
   return invoke('search_place', { query })
+}
+
+/** How backing up to Google Drive stands. */
+export async function backupStatus(): Promise<BackupStatus> {
+  return invoke('backup_status')
+}
+
+/** Sign in to Google in the browser, which turns backing up on. False if stopped. */
+export async function backupSignIn(): Promise<boolean> {
+  return invoke('backup_sign_in')
+}
+
+/** What was sent; null if stopped or gone wrong, which the status tells. */
+export async function backupNow(): Promise<{ rides: number; routes: number } | null> {
+  return invoke('backup_now')
+}
+
+/** Bring back what is not on this computer; null if stopped. */
+export async function backupRestore(): Promise<Restored | null> {
+  return invoke('backup_restore')
+}
+
+export async function backupCancel(): Promise<void> {
+  await invoke('backup_cancel')
+}
+
+/** Turn it off and forget the sign-in; what is in Google Drive stays. */
+export async function backupOff(): Promise<void> {
+  await invoke('backup_off')
 }
 
 /** Close the app. */

@@ -181,7 +181,8 @@ pub struct Ride {
 }
 
 impl Ride {
-    fn parse(bytes: &[u8]) -> Result<Self, RecordError> {
+    /// Read a ride from a log's contents.
+    pub fn parse(bytes: &[u8]) -> Result<Self, RecordError> {
         let mut rest = bytes.strip_prefix(MAGIC).ok_or(RecordError::NotARideLog)?;
         let Some((HEADER, json, used)) = unframe(rest) else {
             return Err(RecordError::NotARideLog);

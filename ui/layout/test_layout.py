@@ -60,6 +60,8 @@ window.__TAURI_INTERNALS__ = {
         plan_map: { start: [-1, 51], roads: { type: 'FeatureCollection', features: [[[-1.1, 51], [-0.9, 51.02]], [[-1, 50.93], [-1, 51.08]]].map((coordinates) => ({
           type: 'Feature', properties: { id: 1, name: 'A Rather Long Name for a Lane', class: 'tertiary', rough: false }, geometry: { type: 'LineString', coordinates } })) } },
         make_routes: [1, 2].map(() => ({ name: '42 km Rolling Loop North West', gpx: '', preview: route })),
+        backup_status: window.backup ? { ...window.backup } : { available: true, on: false, working: null, done: 0, total: 0,
+          last_unix_ms: null, problem: null, urgent: false },
         home_now: { road: 'A Rather Long Name for a Lane', near: 'A Rather Long Name for a Village', position: [-1, 51], roads: { type: 'FeatureCollection', features: [[[-1.1, 51], [-0.9, 51.02]], [[-1, 50.93], [-1, 51.08]]].map((coordinates) => ({
           type: 'Feature', properties: { id: 1, name: 'A Rather Long Name for a Lane', class: 'tertiary', rough: false }, geometry: { type: 'LineString', coordinates } })) } },
         area_blocks: { total: 66, missing: 0, england: false },
@@ -291,6 +293,23 @@ class Layout(unittest.TestCase):
                 "Math.min(...[...document.querySelectorAll('.areas rect')].map((r) =>"
                 " r.getBoundingClientRect().width))"), 8)
             page.click('Delete', '.areas .danger')
+            self.check_controls(page)
+
+        self.every_page(check)
+
+    def test_backup_screen(self):
+        def check(page):
+            page.click('Backup', '.backup [data-testid=turn-on]')
+            self.check_controls(page)
+            # On, at work and in trouble: the most it ever shows.
+            page.js("(() => { window.backup = { available: true, on: true, working: 'restoring', done: 40,"
+                    " total: 90, last_unix_ms: 1.79e12, urgent: true, problem: { sign_in: true, offline: false,"
+                    " said: 'Google wants you to sign in again.' } } })()")
+            page.wait_for("document.querySelector('.backup progress')")
+            self.check_controls(page)
+            page.js("window.backup.working = null")
+            page.wait_for("document.querySelector('[data-testid=backup-problem]')")
+            page.click('Back', '[data-testid=backup-trouble]')
             self.check_controls(page)
 
         self.every_page(check)

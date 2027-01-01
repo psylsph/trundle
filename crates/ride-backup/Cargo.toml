@@ -1,0 +1,18 @@
+[package]
+name = "ride-backup"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Copies rides, routes and settings to the rider's own Google Drive, and back"
+
+[dependencies]
+async-trait.workspace = true
+base64 = "0.22"
+rand.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "0.10"
+thiserror.workspace = true
+tokio = { workspace = true, features = ["net", "io-util"] }
+

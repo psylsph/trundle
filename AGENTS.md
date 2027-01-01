@@ -26,6 +26,7 @@ identifiers, paths or anything else the app writes. Crates are `ride-*`.
 | `crates/ride-trainer/` | FTMS codec (`ftms`, pure/sync), simulator (`sim`), trainer state machine over a `Link` (`driver`, no radio), heart rate strap (`heart`, no radio), Spike A program + `BtleLink`/`BtleHeart` (`ble`; the only module that touches the radio). |
 | `crates/ride-data/` | Coordinate transforms, DTM sampling, 5 km tile grid, `Source` trait + OpenStreetMap (`extract`)/EA LIDAR sources, persistent cache + SQLite DTM catalogue, edge prefetch, and the graph build (`graphbuild`: OSM→`Graph` topology + §5.4 elevation/gradient + `build_area` → `AreaPack`). |
 | `crates/ride-record/` | Ride log (`log`: one checksummed file per ride), writer thread (`recorder`), past and unfinished rides and summaries (`rides`), FIT export (`fit`). |
+| `crates/ride-backup/` | Copies to the rider's own Google Drive and back: what to send (`sync`), Google's sign-in and files (`google`), a cloud in memory for tests (`pretend`). `src-tauri/src/backup.rs` picks the files and the times. |
 | `crates/ride-cli/` | `ride-cli spike ble` / `spike hill`; `run <script.toml>` scripted rides; `build-village` writes the fixture area pack. |
 | `ui/` | Svelte 5 + Vite + TS app: connection screen, 20 Hz frame channel, keyboard map (`lib/keys.ts`), offline MapLibre map (`lib/MapView.svelte`), debug panel. |
 | `src-tauri/` | Tauri 2 shell — the only crate that knows Tauri exists. 20 Hz tokio loop steps the engine, speaks FTMS bytes to the sim, pushes frames over an IPC channel. |
@@ -108,6 +109,11 @@ Pushing to `main` alone publishes no app (it does update the website, `site/`).
    `scripts/prepare-msix.py` takes nothing below 2.3.0.
 
 Never move or reuse a tag that has been pushed: fix the fault and release the next number.
+
+**Google Drive backup** needs Google's client file built in, never committed: releases take it from
+the repo's `TRUNDLE_GOOGLE_CLIENT` secret (the release stops without it), builds at home from
+`~/.config/trundle/google-client.json`. Other builds have no Backup button. Tests use a pretend
+Google; none may call the real one.
 
 ## Conventions
 
