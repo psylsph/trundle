@@ -59,7 +59,7 @@ window.__TAURI_INTERNALS__ = {
         search_place: [{ name: 'A Rather Long Name for a Town, Somewhere, England', lat: 52.7, lon: -1.5 }],
         plan_map: { start: [-1, 51], roads: { type: 'FeatureCollection', features: [[[-1.1, 51], [-0.9, 51.02]], [[-1, 50.93], [-1, 51.08]]].map((coordinates) => ({
           type: 'Feature', properties: { id: 1, name: 'A Rather Long Name for a Lane', class: 'tertiary', rough: false }, geometry: { type: 'LineString', coordinates } })) } },
-        make_routes: [1, 2].map(() => ({ name: '42 km Rolling Loop North West', gpx: '', preview: route })),
+        make_routes: [1, 2].map(() => ({ name: '42 km Rolling Loop North West', gpx: '', preview: route, new_m: null, from_home_m: null })),
         backup_status: window.backup ? { ...window.backup } : { available: true, on: false, working: null, done: 0, total: 0,
           last_unix_ms: null, simulated: false, share_routes: true, arrived: 0, problem: null, urgent: false },
         home_now: { road: 'A Rather Long Name for a Lane', near: 'A Rather Long Name for a Village', position: [-1, 51], roads: { type: 'FeatureCollection', features: [[[-1.1, 51], [-0.9, 51.02]], [[-1, 50.93], [-1, 51.08]]].map((coordinates) => ({

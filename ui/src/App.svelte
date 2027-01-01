@@ -18,7 +18,7 @@
   } from './lib/bridge'
   import { FRIENDS, pacesOf } from './lib/company'
   import { display, fillScreen } from './lib/display.svelte'
-  import { describeRide, rideDate, readFtp, readMaxHeart } from './lib/format'
+  import { describeRide, formatDistance, rideDate, readFtp, readMaxHeart } from './lib/format'
   import Areas from './lib/Areas.svelte'
   import Backup from './lib/Backup.svelte'
   import Downloading from './lib/Downloading.svelte'
@@ -72,6 +72,7 @@
     shape: 'loop',
     offRoad: false,
     quiet: false,
+    fill: false,
     ...JSON.parse(localStorage.getItem('wish') ?? '{}'),
     seed: Date.now() % 1_000_000,
   })
@@ -85,11 +86,23 @@
   let away = $state<string | null>(null)
   let progress = $state<Progress | null>(null)
   /** Said when the places alone take it well past the distance asked for. */
-  const longer = $derived(
+  const long = $derived(
     pins.length && made[look]?.preview.distance_m > wish.metres * 1.15
       ? `Your places make this longer than the ${wish.metres / 1000} km you asked for.`
       : null,
   )
+  /** How much of a route that fills in the map is new. */
+  const fresh = $derived.by(() => {
+    const m = made[look]?.new_m
+    if (m == null) return null
+    if (m < 500) return 'You have ridden nearly all of this before. Ask for a longer route to find new roads.'
+    return `${formatDistance(m)} of it is on roads you have not ridden yet.`
+  })
+  const begins = $derived.by(() => {
+    const m = made[look]?.from_home_m
+    return m ? `It starts ${formatDistance(m)} from ${away ?? 'home'}.` : null
+  })
+  const notes = $derived([fresh, begins, long].filter(Boolean).join(' ') || null)
   let frame = $state.raw<Frame | null>(null)
   let info = $state<TrainerInfo | null>(null)
   let map = $state.raw<RideMap | null>(null)
@@ -470,7 +483,7 @@
     <RoutePreview
       name={made[look].name}
       route={made[look].preview}
-      note={longer}
+      note={notes}
       {busy}
       onRide={() => keepMade(true)}
       onSave={() => keepMade(false)}

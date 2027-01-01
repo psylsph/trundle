@@ -12,6 +12,7 @@ use ride_core::generate::{self, Shape, Terrain, Wish};
 use ride_core::gpx::{self, Matched};
 use ride_core::graph::{Dir, SegmentId};
 use ride_core::home::way_to_start;
+use ride_core::ridden::Ridden;
 use ride_data::coords::{bng_to_wgs84, wgs84_to_bng};
 use ride_data::graphbuild::ElevationSource;
 use ride_data::paths;
@@ -90,6 +91,10 @@ pub struct MadeRoute {
     pub name: String,
     pub gpx: String,
     pub preview: RoutePreview,
+    /// Metres of road the rider has not ridden, if those were asked for.
+    pub new_m: Option<f64>,
+    /// How far from home it starts, if it does not start there.
+    pub from_home_m: Option<f64>,
 }
 
 /// One saved route, to pick from a list or a map.
@@ -528,11 +533,17 @@ fn pinned(area: &AreaPack, via: &[[f64; 2]]) -> Result<Vec<(SegmentId, f64)>, St
         .collect()
 }
 
-/// Routes from home through `via` that suit `wish`, best first.
-pub fn make(area: &AreaPack, wish: Wish, via: &[[f64; 2]]) -> Result<Vec<MadeRoute>, String> {
+/// Routes from home through `via` that suit `wish`, best first. With where the rider
+/// has `been`, they take in new roads.
+pub fn make(
+    area: &AreaPack,
+    wish: Wish,
+    via: &[[f64; 2]],
+    been: Option<&Ridden>,
+) -> Result<Vec<MadeRoute>, String> {
     let home = area.home.as_ref().ok_or("set your home first")?;
     let via = pinned(area, via)?;
-    let made = generate::generate(area, home.segment, home.at_m, wish, &via)
+    let made = generate::generate(area, home.segment, home.at_m, wish, &via, been)
         .into_iter()
         .map(|route| {
             let preview = preview(area, &route.way);
@@ -546,14 +557,22 @@ pub fn make(area: &AreaPack, wish: Wish, via: &[[f64; 2]]) -> Result<Vec<MadeRou
                 Shape::Loop => "Loop",
                 Shape::OneWay => "One Way",
             };
-            let way = towards(crate::compass(route.heading));
+            let start = preview.path.first().map_or(home.position, |p| [p[0], p[1]]);
+            let off = [0, 1].map(|k| start[k] - home.position[k]);
+            let from_home_m = Some(off[0].hypot(off[1])).filter(|m| *m > AT_HOME_M);
+            // Where it lies from home, wherever it starts.
+            let heading = from_home_m.map_or(route.heading, |_| off[1].atan2(off[0]));
+            let way = towards(crate::compass(heading));
             let off_road = if wish.off_road { "Off-Road " } else { "" };
             let quiet = if wish.quiet { "Quiet " } else { "" };
-            let name = format!("{km} km {terrain} {quiet}{off_road}{shape} {way}");
+            let new = if been.is_some() { "New Roads " } else { "" };
+            let name = format!("{km} km {terrain} {quiet}{off_road}{new}{shape} {way}");
             MadeRoute {
                 gpx: to_gpx(&name, &preview.line),
                 name,
                 preview,
+                new_m: route.new_m,
+                from_home_m,
             }
         })
         .collect();
@@ -757,9 +776,10 @@ mod tests {
                     shape: Shape::Loop,
                     off_road: false,
                     quiet: false,
+                    fill: false,
                     seed: 1,
                 };
-                make(&area, wish, via).unwrap()
+                make(&area, wish, via, None).unwrap()
             })
             .collect();
         let mut found = 0;
@@ -777,11 +797,12 @@ mod tests {
             shape: Shape::Loop,
             off_road: false,
             quiet: false,
+            fill: false,
             seed: 1,
         };
-        let problem = make(&area, wish, &[pins[0], [-3.0, 54.0]]).unwrap_err();
+        let problem = make(&area, wish, &[pins[0], [-3.0, 54.0]], None).unwrap_err();
         assert_eq!(problem, "place 2 is not on your map");
-        assert!(make(&area, wish, &[pins[0]; MOST_PINS + 1]).is_err());
+        assert!(make(&area, wish, &[pins[0]; MOST_PINS + 1], None).is_err());
         assert_eq!(towards(350.0), "North");
         assert_eq!(towards(230.0), "South West");
     }

@@ -476,6 +476,14 @@ once, and skipping ahead leaves a gap. Rides off that map are drawn as they went
 but not counted. Simulated rides show only until there is a real one. Nothing is
 saved: it is worked out from the ride logs each time.
 
+**Fill In the Map**, a tick box for made-up routes, looks for roads that tab does not colour yet
+(`ride-core::generate`, given a `Ridden`). A road ridden before seems four times as long, and
+how little of a route is new counts most against it. Besides home it starts from three of the
+nearest patches of map that are mostly new, a start elsewhere counting a little against a
+route, so that it works outwards. Dead ends are left out, as in any made-up route. Tried on the
+rider's map with pretend rides, twenty of 20 km covered 374 km of different roads; ordinary
+made-up routes covered 74 km, and filling in from home alone 242 km.
+
 ### Workouts (agreed 2026-12-31; step 1 built, not yet tried on the KICKR)
 
 One feature, not two: a workout is ridden in ERG, where the trainer holds the power

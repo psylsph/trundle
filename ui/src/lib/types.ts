@@ -382,6 +382,8 @@ export interface RouteWish {
   offRoad: boolean
   /** Keep off main roads, even where that is much further. */
   quiet: boolean
+  /** Take in roads not ridden yet. */
+  fill: boolean
   seed: number
 }
 
@@ -396,6 +398,10 @@ export interface MadeRoute {
   name: string
   preview: RoutePreview
   gpx: string
+  /** Metres not ridden before, if those were asked for. */
+  new_m: number | null
+  /** How far from home it starts, if not there. */
+  from_home_m: number | null
 }
 
 /** Map data kept on this computer: neighbouring 5 km squares. */

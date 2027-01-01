@@ -57,11 +57,8 @@ FTP over time can be estimated from those rides too. Each step gets its own yes:
 - Step 5: ride a past ride again as a route; routes drawn on Strava; outdoor rides in Roads Ridden
 - Perhaps after: send rides to intervals.icu, which is free
 
-**Asked for by the rider, 2027-01-01, not yet agreed in detail:**
-
-- **Fill In the Map** — a made-up route that takes in as many roads near home not ridden
-  yet as it can, for the distance asked. Joins Roads Ridden (`ride-core::ridden`) to the
-  route maker (`ride-core::generate`).
+**Fill In the Map** (made-up routes over roads not ridden yet) is built, 2027-01-01, for the next
+release. Outdoor rides count towards it once they can be imported.
 
 1. **Waypoints on GPX routes** — generated routes have them (Places to Pass);
    a loaded route could be led through picked places the same way.

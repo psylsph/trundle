@@ -31,7 +31,7 @@ describe('a place picked', () => {
 
 it('a map away from home is big enough for the route, within reason', () => {
   const km = (metres: number, shape: 'loop' | 'oneWay') =>
-    mapRadiusKm({ metres, shape, terrain: 'flat', offRoad: false, quiet: false, seed: 1 })
+    mapRadiusKm({ metres, shape, terrain: 'flat', offRoad: false, quiet: false, fill: false, seed: 1 })
   expect([km(5_000, 'loop'), km(30_000, 'loop'), km(100_000, 'loop')]).toEqual([4, 8, 10])
   expect(km(10_000, 'oneWay')).toBe(8)
 })

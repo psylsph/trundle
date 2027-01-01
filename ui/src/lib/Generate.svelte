@@ -62,6 +62,10 @@
     <input type="checkbox" bind:checked={wish.quiet} disabled={busy} data-testid="quiet" />
     Quiet Roads
   </label>
+  <label title="Finds roads you have not ridden yet, starting away from home if need be">
+    <input type="checkbox" bind:checked={wish.fill} disabled={busy} data-testid="fill" />
+    Fill In the Map
+  </label>
   <button type="button" class="ghost" disabled={busy} onclick={choosePlaces} data-testid="places">
     {places ? `Places to Pass: ${places}` : 'Places to Pass'}
   </button>

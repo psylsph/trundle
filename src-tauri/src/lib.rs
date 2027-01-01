@@ -1624,7 +1624,11 @@ async fn make_routes(
     };
     let made = tauri::async_runtime::spawn_blocking(move || {
         let (area, _) = planning.map_to_plan_on(away)?;
-        routes::make(&area, wish, &via)
+        let been = wish.fill.then(|| {
+            let (_, _, tracks) = tracks_ridden(&planning.rides_dir());
+            ridden::ridden(&area.graph, &tracks)
+        });
+        routes::make(&area, wish, &via, been.as_ref())
     })
     .await
     .map_err(|e| e.to_string())??;
@@ -1723,7 +1727,9 @@ struct RoadsRidden {
     roads_m: f64,
 }
 
-fn roads_ridden_in(dir: &Path, area: &AreaPack) -> RoadsRidden {
+/// Where past rides went, how many there are, and whether they are simulated ones, for
+/// want of any other.
+fn tracks_ridden(dir: &Path) -> (usize, bool, Vec<Vec<[f64; 2]>>) {
     let all = rides::read_all_finished(dir);
     let of = |simulated| -> Vec<_> {
         let kept = |r: &&(String, Ride)| !r.1.header.demo && r.1.header.simulated == simulated;
@@ -1738,6 +1744,11 @@ fn roads_ridden_in(dir: &Path, area: &AreaPack) -> RoadsRidden {
         .iter()
         .flat_map(|(_, ride)| rides::tracks(&ride.samples))
         .collect();
+    (from.len(), pretend && !from.is_empty(), tracks)
+}
+
+fn roads_ridden_in(dir: &Path, area: &AreaPack) -> RoadsRidden {
+    let (rides, pretend, tracks) = tracks_ridden(dir);
     let graph = &area.graph;
     let found = ridden::ridden(graph, &tracks);
     let to_draw = |lines: Vec<Vec<[f64; 2]>>| {
@@ -1746,8 +1757,8 @@ fn roads_ridden_in(dir: &Path, area: &AreaPack) -> RoadsRidden {
     };
     let map = plan_map_of(area);
     RoadsRidden {
-        rides: from.len(),
-        pretend: pretend && !from.is_empty(),
+        rides,
+        pretend,
         roads: map.roads,
         start: map.start,
         on: to_draw(found.lines(graph)),

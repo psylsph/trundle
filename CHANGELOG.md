@@ -2,6 +2,14 @@
 
 What each version of Trundle brought, newest first.
 
+## Not Yet Released
+
+### New
+
+- **Fill In the Map:** tick it under Somewhere New, and made-up routes take in as many roads as
+  they can that you have not ridden. They may start elsewhere on your map, where the new
+  roads are, and say how far from home that is.
+
 ## 2.5.0 (1 January 2027)
 
 ### New

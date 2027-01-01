@@ -153,6 +153,8 @@ vi.mock('./lib/bridge', async (original) => ({
       name: `${km} km ${wish.terrain} ${n} ${wishes.length}`,
       gpx: n,
       preview,
+      new_m: wish.fill ? 10_400 : null,
+      from_home_m: wish.fill ? 3_100 : null,
     }))
   },
   openRoute: async (name: string) => ({
@@ -414,6 +416,18 @@ describe('exporting a ride', () => {
     await fireEvent.click(screen.getByText('View'))
     await fireEvent.click(await screen.findByText('Export FIT'))
     expect((await screen.findByTestId('exported')).textContent).toContain('Ashby Loop')
+  })
+})
+
+describe('filling in the map', () => {
+  it('is asked for with a tick, and says what is new and where it starts', async () => {
+    const screen = await start()
+    await fireEvent.click(await screen.findByTestId('fill'))
+    await fireEvent.click(screen.getByText('Generate Route'))
+    expect((await screen.findByTestId('route-note')).textContent).toBe(
+      '10.40 km of it is on roads you have not ridden yet. It starts 3.10 km from home.',
+    )
+    expect(wishes.at(-1)).toMatchObject({ fill: true })
   })
 })
 
