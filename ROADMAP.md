@@ -4,7 +4,7 @@ What to do next, in priority order, plus live status. The stable spec — what
 the app is, the decisions behind it, and how it is built — is in
 [PLAN.md](PLAN.md).
 
-Status as of 1 January 2027, version 2.5.0. What each version
+Status as of 1 January 2027, version 2.6.0. What each version
 brought is in [CHANGELOG.md](CHANGELOG.md).
 
 ## Where we are
@@ -57,8 +57,8 @@ FTP over time can be estimated from those rides too. Each step gets its own yes:
 - Step 5: ride a past ride again as a route; routes drawn on Strava; outdoor rides in Roads Ridden
 - Perhaps after: send rides to intervals.icu, which is free
 
-**Fill In the Map** (made-up routes over roads not ridden yet) is built, 2027-01-01, for the next
-release. Outdoor rides count towards it once they can be imported.
+**Fill In the Map** (made-up routes over roads not ridden yet) is built, 2027-01-01, out in 2.6.0.
+Outdoor rides count towards it once they can be imported.
 
 1. **Waypoints on GPX routes** — generated routes have them (Places to Pass);
    a loaded route could be led through picked places the same way.
@@ -221,7 +221,7 @@ routes directly (partners only, and its terms allow only its own export).
 | 9 | Real trainer: `FtmsTrainer` + `BtleLink`, reconnect/fade/auto-pause, feel slider | ✅ (Stage 3 gate met: 56-minute ride) |
 | 10 | v1: recorder + crash recovery, past rides + FIT, heart rate, summary, GPX, take me home, generated routes, friends/ghost | ✅ |
 | 11 | Stage B pitched map live; Stage C built and checked on Windows | ✅ |
-| 12 | Packaging: rename, data-dir migration, release installers | ✅ (v2.5.0) |
+| 12 | Packaging: rename, data-dir migration, release installers | ✅ (v2.6.0) |
 
 ## Validation record (Stage 0 spikes and real rides)
 

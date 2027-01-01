@@ -2,7 +2,7 @@
 
 What each version of Trundle brought, newest first.
 
-## Not Yet Released
+## 2.6.0 (1 January 2027)
 
 ### New
 

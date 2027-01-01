@@ -1,4 +1,4 @@
-# Microsoft Store Listing (Version 2.5.0)
+# Microsoft Store Listing (Version 2.6.0)
 
 Each part matches a box on the Store listing page in Partner Center.
 
@@ -21,7 +21,7 @@ GO WHERE YOU LIKE
 There is no set course. Choose your way at each junction, turn round whenever you want, and press Take Me Home when your legs have had enough. The map grows by itself as you ride.
 
 OR FOLLOW A ROUTE
-Ask for a route by distance, terrain and shape, on or off road, and Trundle makes one up from your door. Or import a GPX file and ride that.
+Ask for a route by distance, terrain and shape, on or off road, and Trundle makes one up from your door. Tick Fill In the Map, and it seeks out roads you have not ridden yet. Or import a GPX file and ride that.
 
 SEE WHERE YOU ARE
 Switch between a flat map, a 3D map and the rider's view. Turn on Detailed Scenery (it likes a good graphics card) for hedges, trees and houses, through the seasons, the time of day and the weather.
@@ -68,7 +68,7 @@ One per box.
 - Ride with simulated friends, or race the ghost of a past ride
 - Bluetooth heart rate, with zones
 - Ride summaries with power, speed, cadence, climbing, heart rate and training load
-- Roads Ridden: a map of every road you have covered
+- Roads Ridden: a map of every road you have covered, and made-up routes to fill in the rest
 - Export rides as FIT files, with an option to hide where you live
 - Downloaded areas work offline
 - Optional backup to your own Google Drive, which also keeps your routes the same on each computer
