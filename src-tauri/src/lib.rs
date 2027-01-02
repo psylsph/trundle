@@ -6,8 +6,8 @@
 //! [`RideCmd`] messages.
 
 mod backup;
-#[cfg(target_os = "linux")]
 mod fitness;
+#[cfg(target_os = "linux")]
 mod gpu;
 mod history;
 mod migrate;
