@@ -4,7 +4,7 @@
 // metres/second internally; the UI converts to km/h and km at the edges.
 // These helpers are the single place those conversions happen.
 
-import type { Blocks, HeartStatus, RideSummary, SavedArea } from './types'
+import type { Blocks, HeartStatus, LeftOff, RideSummary, SavedArea } from './types'
 
 /** Metres per second to km/h, rounded to one decimal place. */
 export function mpsToKmh(mps: number): number {
@@ -47,6 +47,10 @@ export function describeRide(r: RideSummary): string {
     .filter(Boolean)
     .join(', ')
 }
+
+/** Where a route was left, and how much of it is to come. */
+export const describeLeftOff = (l: LeftOff): string =>
+  `You stopped ${formatDistance(l.gone_m)} along this route on ${dayOf(l.started_unix_ms)}, with ${formatDistance(l.left_m)} to go.`
 
 /** Heart rate for the ride screen, or why there is none. */
 export function describeHeart(h: HeartStatus): string {

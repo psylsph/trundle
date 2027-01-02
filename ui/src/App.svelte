@@ -7,6 +7,7 @@
     backupStatus,
     connect,
     disconnect,
+    leftOff,
     listRoutes,
     fetchRouteMap,
     openRoute,
@@ -18,7 +19,7 @@
   } from './lib/bridge'
   import { FRIENDS, pacesOf } from './lib/company'
   import { display, fillScreen } from './lib/display.svelte'
-  import { describeRide, formatDistance, rideDate, readFtp, readMaxHeart } from './lib/format'
+  import { describeLeftOff, describeRide, formatDistance, rideDate, readFtp, readMaxHeart } from './lib/format'
   import Areas from './lib/Areas.svelte'
   import Backup from './lib/Backup.svelte'
   import Downloading from './lib/Downloading.svelte'
@@ -40,6 +41,7 @@
     BackupStatus,
     Frame,
     HeartChoice,
+    LeftOff,
     MadeRoute,
     OpenArea,
     OpenRoute,
@@ -129,6 +131,23 @@
     return routes.find((r) => r.name === chosen)?.name ?? (real ? '' : (routes[0]?.name ?? ''))
   })
   const unfinished = $derived(app?.unfinished[0] ?? null)
+  /** The route that could be ridden next: the one being looked at, else the one chosen. */
+  const next = $derived(route ? (route.map ? '' : route.name) : following)
+  /** Where the last ride of it stopped, and the trainer and route that is for. */
+  let stopped = $state.raw<LeftOff | null>(null)
+  $effect(() => {
+    stopped = null
+    if (!next || info || !app?.has_area) return
+    let current = true
+    leftOff(next, !real).then(
+      (l) => {
+        if (current) stopped = l
+      },
+      // It is only an offer.
+      () => {},
+    )
+    return () => (current = false)
+  })
 
   /** Which of the menu's screens is showing, or the one that what is showing came from. */
   const place = $derived<Place>(
@@ -220,11 +239,13 @@
     route?: string
     /** Begin with the way from home to its start. */
     fromHome?: boolean
+    /** Begin this far along it, metres. */
+    startM?: number
     /** A finished ride to race. */
     ghost?: string
   }
 
-  async function ride({ resume, route: along, fromHome, ghost }: Ride = {}) {
+  async function ride({ resume, route: along, fromHome, startM, ghost }: Ride = {}) {
     busy = true
     err = null
     saved = null
@@ -245,6 +266,7 @@
           resume: resume ?? null,
           route: along,
           fromHome,
+          startM,
           ghost,
           friends: pacesOf(friends),
         },
@@ -464,6 +486,10 @@
       onFetched={(r) => (route = r)}
       onAsItIs={() => (route = route && { ...route, map: null })}
       onCancel={() => (route = null)}
+      onSaved={() => {
+        route = null
+        showRoutes = true
+      }}
     />
   {:else if route?.preview}
     {#if err}<p class="err" data-testid="connect-error">{err}</p>{/if}
@@ -472,6 +498,8 @@
       route={route.preview}
       {busy}
       onRide={(fromHome) => ride({ route: route?.name, fromHome })}
+      {stopped}
+      onCarryOn={() => ride({ route: route?.name, startM: stopped?.gone_m })}
       onCancel={() => {
         route = null
         err = null
@@ -574,6 +602,18 @@
           Ride Now
         {/if}
       </button>
+      {#if stopped}
+        <div class="left-off" data-testid="left-off">
+          <p class="small">{describeLeftOff(stopped)}</p>
+          <button
+            class="ghost"
+            onclick={() => ride({ route: following, startM: stopped?.gone_m })}
+            disabled={busy}
+          >
+            Carry On from {formatDistance(stopped.gone_m)}
+          </button>
+        </div>
+      {/if}
       <label class="row">
         Trainer
         <select
@@ -702,6 +742,14 @@
     justify-content: space-between;
     align-items: end;
     gap: 1rem;
+  }
+  .left-off {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+  }
+  .left-off p {
+    margin: 0;
   }
   .panel {
     display: flex;

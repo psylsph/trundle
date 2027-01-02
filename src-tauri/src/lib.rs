@@ -263,6 +263,9 @@ struct RideOptions {
     /// Begin with the way from home to where that route starts.
     #[serde(default)]
     from_home: bool,
+    /// Begin this far along that route instead, metres.
+    #[serde(default)]
+    start_m: Option<f64>,
     /// A finished ride to race, by file name.
     #[serde(default)]
     ghost: Option<String>,
@@ -1431,6 +1434,63 @@ fn titled(state: &AppState, mut rides: Vec<Summary>) -> Vec<Summary> {
     rides
 }
 
+/// Where the rider stopped on a route, the last time they rode it.
+#[derive(Debug, Serialize)]
+struct LeftOff {
+    /// Metres along the route, from where its file starts.
+    gone_m: f64,
+    left_m: f64,
+    /// When that ride was.
+    started_unix_ms: i64,
+}
+
+/// Nearer than this to either end of a route, there is nothing to carry on with.
+const WORTH_CARRYING_ON_M: f64 = 200.0;
+
+/// `None` if the route was never ridden, or was ridden to its end the last time. Rides on
+/// the simulated bike count only towards each other.
+fn left_off_on(state: &AppState, name: &str, simulated: bool) -> Result<Option<LeftOff>, String> {
+    let all = rides::read_all_finished(&state.rides_dir());
+    let last = all.iter().map(|(_, ride)| ride).rfind(|ride| {
+        ride.header.route.as_deref() == Some(name) && ride.header.simulated == simulated
+    });
+    let Some((ride, ridden_m)) = last.and_then(|ride| Some((ride, ride.route_m?))) else {
+        return Ok(None);
+    };
+    let line = Line::read(state, Some(&name.into()), false, None)?;
+    let dir = state.map_dir_for(Some(name), line.as_ref());
+    let (mut area, coverage) = loader::load(&dir).map_err(|e| e.to_string())?;
+    if let Some(setup) = state.store.setup().map_err(|e| e.to_string())? {
+        home_on(&mut area, &coverage, &setup.home)?;
+    }
+    let mut ground = MapGround::open(&state.data_dir.join("areas"), &coverage)?;
+    let Some(laid) = line.map(|l| l.lay(&area, Some(&mut ground))).transpose()? else {
+        return Ok(None);
+    };
+    let long_m = laid.path.length_m(&laid.area.graph);
+    // That ride counted the way from home to the start as part of the route.
+    let way_m = match ride.header.from_home {
+        true => routes::from_home(&laid.area, &laid.path)?.1.distance_m - long_m,
+        false => 0.0,
+    };
+    let (gone_m, left_m) = (ridden_m - way_m, long_m + way_m - ridden_m);
+    let worth = gone_m.min(left_m) >= WORTH_CARRYING_ON_M;
+    Ok(worth.then_some(LeftOff {
+        gone_m,
+        left_m,
+        started_unix_ms: ride.header.started_unix_ms,
+    }))
+}
+
+#[tauri::command(async)]
+fn left_off(
+    name: String,
+    simulated: bool,
+    state: State<'_, AppState>,
+) -> Result<Option<LeftOff>, String> {
+    left_off_on(&state, &name, simulated)
+}
+
 /// Less of a route than this on the map, percent, and it is offered its own.
 const MOSTLY_ON_PCT: f64 = 98.0;
 
@@ -1510,7 +1570,7 @@ async fn fetch_route_map(
 }
 
 /// Take in a GPX file: fit it to the map, and keep it for later if any of it
-/// fits. One that does not is kept once its map is fetched.
+/// fits. One that does not is kept once its map is fetched, or by [`save_route`].
 #[tauri::command(async)]
 fn add_route(
     file: String,
@@ -1526,6 +1586,16 @@ fn add_route(
         state.backup.soon();
     }
     Ok(route)
+}
+
+/// Keep a GPX file without fetching anything for it: that can wait until it is ridden.
+#[tauri::command(async)]
+fn save_route(file: String, gpx: String, state: State<'_, AppState>) -> Result<(), String> {
+    routes::track(&gpx)?;
+    routes::save(&state.routes_dir(), &file, &gpx)
+        .map_err(|e| format!("the route was not saved: {e}"))?;
+    state.backup.soon();
+    Ok(())
 }
 
 /// A map to pick places on, and where on it routes start, `[lon, lat]`.
@@ -2490,6 +2560,7 @@ async fn connect(
         resume,
         route,
         from_home,
+        start_m,
         ghost,
         friends,
     } = options;
@@ -2596,15 +2667,12 @@ async fn connect(
             });
             (start, follow)
         }
-        // A route starts where its file does.
+        // A route starts where its file does, or where the rider left off.
         (None, Some(l)) => {
-            let (segment, dir) = l.path.legs[0];
-            let start = Start {
-                segment,
-                dir,
-                at_m: l.path.start_at_m,
-            };
-            (start, Some(Route::new(&l.path, &area.graph)))
+            let long = l.path.length_m(&area.graph);
+            let gone_m = start_m.unwrap_or(0.0).clamp(0.0, long);
+            let (start, route) = Route::from(&l.path, &area.graph, gone_m);
+            (start, Some(route))
         }
         (None, None) => (start.ok_or("your home is not on the saved map")?, None),
     };
@@ -3217,6 +3285,7 @@ pub fn run() {
             list_stretches,
             list_ridden,
             add_route,
+            save_route,
             make_routes,
             plan_map,
             plan_away,
@@ -3228,6 +3297,7 @@ pub fn run() {
             next_download,
             stop_downloads,
             open_route,
+            left_off,
             delete_route,
             fetch_route_map,
             export_ride,
@@ -3425,6 +3495,69 @@ mod tests {
         std::fs::remove_file(routes_dir.join("Far.gpx")).unwrap();
         routes::save(&routes_dir, "Far.gpx", &gpx_of(&far)).unwrap();
         assert!(!own.exists());
+    }
+
+    #[test]
+    fn a_route_is_carried_on_with_from_where_the_last_ride_of_it_stopped() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state = AppState::new(tmp.path().into(), tmp.path().join("out")).unwrap();
+        let area = demo_area().unwrap();
+        // Along one road after another, as the village has only short ones.
+        let (mut at, mut track, mut used) = (0, Vec::new(), Vec::new());
+        while used.len() < 5 {
+            let ways = area.graph.outgoing_at(at);
+            let way = ways.iter().find(|w| !used.contains(&w.0)).unwrap();
+            let road = area.graph.segment(way.0).unwrap();
+            let mut points = road.points.clone();
+            (at, _) = match way.1 {
+                Dir::Forward => (road.to, ()),
+                Dir::Reverse => (road.from, points.reverse()),
+            };
+            track.extend(points);
+            used.push(way.0);
+        }
+        loader::save(&state.area_dir(), &area, &Coverage::along(&track, 5000.0)).unwrap();
+        let name = routes::save(&state.routes_dir(), "Tour.gpx", &gpx_of(&track)).unwrap();
+        let opened = look_at(&state, name.clone(), "Tour".into(), &track).unwrap();
+        let total = opened.preview.unwrap().distance_m;
+        assert!(total > 450.0, "{total}");
+        let ride = |day: i64, simulated, gone_m: Option<f64>| {
+            let header = Header {
+                started_unix_ms: day,
+                simulated,
+                demo: false,
+                trainer: "test".into(),
+                mass_kg: 90.0,
+                feel_pct: 50.0,
+                route: Some(name.clone()),
+                from_home: false,
+                ghost: None,
+                max_heart_bpm: None,
+                ftp_w: None,
+            };
+            let mut log = RideLog::create(&state.rides_dir(), &header).unwrap();
+            log.append(&sample(&area, used[0], 50.0)).unwrap();
+            if let Some(gone_m) = gone_m {
+                log.route_m(gone_m).unwrap();
+            }
+            log.finish().unwrap();
+        };
+        let left = |simulated| left_off_on(&state, &name, simulated).unwrap();
+        assert!(left(false).is_none());
+        ride(1, false, Some(205.0));
+        ride(2, false, Some(240.0));
+        // Tried out on the simulated bike since: that is another story.
+        ride(3, true, Some(220.0));
+        let found = left(false).unwrap();
+        assert_eq!((found.gone_m, found.started_unix_ms), (240.0, 2));
+        assert!((found.left_m - (total - 240.0)).abs() < 5.0, "{found:?}");
+        assert_eq!(left(true).unwrap().gone_m, 220.0);
+        // Ridden to the end, it starts afresh.
+        ride(4, false, Some(total));
+        assert!(left(false).is_none());
+        ride(5, false, None);
+        assert!(left(false).is_none());
+        assert!(left_off_on(&state, "Another", false).unwrap().is_none());
     }
 
     /// Heights kept for one route must not put another near it on home's map.

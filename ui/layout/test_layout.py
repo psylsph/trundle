@@ -4,7 +4,9 @@
 jsdom has no layout, and Chrome does not draw form controls the way WebKit
 does, so these build the UI, open it in WebKitGTK and measure it. The Tauri
 side is faked. Needs python3-gi, gir1.2-webkit2-4.1 and (with no display)
-xvfb. Run with `npm run test:layout`.
+xvfb. Run with `npm run test:layout`. To share them out, as they are slow: build once,
+then run parts side by side, each with LAYOUT_BUILT set to the folder of that build
+and the tests to run (`npm run test:layout -- Layout.test_start_screen`).
 """
 
 import json
@@ -59,6 +61,7 @@ window.__TAURI_INTERNALS__ = {
         list_rides: [ride, { ...ride, file: 'b', simulated: true },
           ...Array.from({ length: 9 }, (_, i) => ({ ...ride, file: `${i}.fit`, started_unix_ms: -3e10 * (i + 1),
             imported: { kind: 'virtual', name: 'A Rather Long Name for a Ride With Everybody Through Several Villages', source: 'Garmin' } }))],
+        left_off: { gone_m: 42300, left_m: 30100, started_unix_ms: 1.79e12 },
         import_look: { new: 2162, no_file: 1, first_unix_ms: 1.5e12, last_unix_ms: 1.79e12, here: 12, twice: 46, other: 224,
           failed: ['a_rather_long_name_for_a_file_without_any_spaces_in_it_from_some_device_or_other.fit: it is damaged'] }, ride_detail: ride, list_routes: ['Sunday Loop', 'A Rather Long Name for a Route Through Several Villages'].map((title, i) => ({
           name: title, title, distance_m: 42000, saved_unix_ms: 1.79e12, ready: !i,
@@ -382,12 +385,15 @@ class Layout(unittest.TestCase):
 def main():
     # A fresh build in its own folder, so a running `tauri dev` is not touched.
     with tempfile.TemporaryDirectory() as out:
-        subprocess.run(['npx', 'vite', 'build', '--outDir', out, '--logLevel', 'error'],
-                       cwd=UI, check=True)
+        built = os.environ.get('LAYOUT_BUILT')
+        if not built:
+            built = out
+            subprocess.run(['npx', 'vite', 'build', '--outDir', out, '--logLevel', 'error'],
+                           cwd=UI, check=True)
         # A separate process: a server thread here could free GTK objects.
         server = subprocess.Popen(
             [sys.executable, '-u', '-m', 'http.server', '0',
-             '--bind', '127.0.0.1', '--directory', out],
+             '--bind', '127.0.0.1', '--directory', built],
             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
         try:
             port = server.stdout.readline().split(' port ')[1].split()[0]

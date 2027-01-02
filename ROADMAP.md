@@ -65,6 +65,10 @@ rides too. Each step gets its own yes:
 ridden. Only rides made in Trundle count until outdoor ones can be imported (step 5). Loops of
 80 km were not found on the rider's map, by this or by ordinary made-up routes.
 
+**Carry On with a route** and **Save for Later** for a route with no map (both asked for by the rider,
+2027-01-02) are built, not yet released. Where a route was left is read from the last ride of it, real
+and simulated rides apart.
+
 1. **Waypoints on GPX routes** — generated routes have them (Places to Pass);
    a loaded route could be led through picked places the same way.
 3. **Voice junction calls** — spoken turn announcements ("in 150 m, turn left

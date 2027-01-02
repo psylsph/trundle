@@ -127,6 +127,9 @@ vi.mock('./lib/bridge', async (original) => ({
     saved.push(name)
     return { name, title: name, preview, map: name === 'Edge' ? { total: 9, missing: 0, england: false } : null }
   },
+  saveRoute: async (route: OpenRoute) => {
+    saved.push(route.name)
+  },
   fetchRouteMap: async (route: OpenRoute, onProgress: (p: Progress) => void) => {
     if (fetched.length) {
       onProgress({ stage: 'waiting', done: 0, total: 1 })
@@ -174,6 +177,10 @@ vi.mock('./lib/bridge', async (original) => ({
       from_home_m: wish.fill ? 3_100 : null,
     }))
   },
+  leftOff: async (name: string, simulated: boolean) =>
+    name === 'Hills' && !simulated && stopped.gone
+      ? { gone_m: stopped.gone, left_m: 30_100, started_unix_ms: 1.7e12 }
+      : null,
   openRoute: async (name: string) => ({
     name,
     title: titles.get(name) ?? name,
@@ -260,6 +267,8 @@ const detail = vi.hoisted(() => ({
 }))
 
 const feels = vi.hoisted((): number[] => [])
+/** How far along the last real ride of Hills got. */
+const stopped = vi.hoisted(() => ({ gone: 0 }))
 /** Rides brought in. */
 const elsewhere = vi.hoisted((): { file: string; [figure: string]: unknown }[] => [])
 /** Simulated rides besides the real one. */
@@ -621,6 +630,60 @@ describe('the ride button', () => {
     await fireEvent.click(screen.getByText('Ride Now'))
     await screen.findByText('Error: no trainer in tests')
     expect(asked.map((a) => a.route)).toEqual([undefined])
+  })
+})
+
+describe('a route off the map', () => {
+  it('can be saved without downloading anything', async () => {
+    const screen = await start()
+    await fireEvent.click(screen.getByText('Routes'))
+    const before = fetched.length
+    const file = new File(['<gpx/>'], 'Far.gpx')
+    file.text = async () => '<gpx/>'
+    await fireEvent.change(await screen.findByTestId('gpx-file'), { target: { files: [file] } })
+    await screen.findByText('This Route Needs a Map')
+    expect(screen.getByTestId('map-later').textContent).toContain('You can save the route now')
+    await fireEvent.click(screen.getByText('Save for Later'))
+    expect(await screen.findAllByText('Far')).toBeTruthy()
+    expect(screen.queryByText('This Route Needs a Map')).toBeNull()
+    expect(fetched).toHaveLength(before)
+    saved.length = 0
+  })
+})
+
+describe('carrying on with a route', () => {
+  it('is offered where the last ride of it stopped, on the same trainer', async () => {
+    saved.push('Hills')
+    stopped.gone = 42_300
+    const screen = await start()
+    await fireEvent.change(await screen.findByTestId('route-choice'), { target: { value: 'Hills' } })
+    // That ride was on the KICKR.
+    expect(screen.queryByTestId('left-off')).toBeNull()
+    await fireEvent.change(screen.getByTestId('trainer'), { target: { value: 'kickr' } })
+    expect((await screen.findByTestId('left-off')).textContent).toContain('with 30.10 km to go')
+    await fireEvent.click(screen.getByText(/^Carry On from 42/))
+    await screen.findByText('Error: no trainer in tests')
+    expect(asked.at(-1)).toMatchObject({ route: 'Hills', startM: 42_300 })
+    // From the beginning is still one press away.
+    await fireEvent.click(screen.getByText('Ride Now'))
+    await vi.waitFor(() => expect(asked).toHaveLength(2))
+    expect(asked.at(-1)?.startM).toBeUndefined()
+    await fireEvent.change(screen.getByTestId('route-choice'), { target: { value: '' } })
+    expect(screen.queryByTestId('left-off')).toBeNull()
+  })
+
+  it('is offered when a route is opened too', async () => {
+    saved.push('Hills')
+    stopped.gone = 42_300
+    localStorage.setItem('trainer', 'kickr')
+    const screen = await start()
+    await fireEvent.click(screen.getByText('Routes'))
+    await fireEvent.click(await screen.findByText('Open'))
+    await screen.findByText(/^You stopped 42/)
+    expect(labels(screen.container).filter((l) => lowerCased(l).length)).toEqual([])
+    await fireEvent.click(screen.getByText(/^Carry On from 42/))
+    expect(asked.at(-1)).toMatchObject({ route: 'Hills', startM: 42_300 })
+    stopped.gone = 0
   })
 })
 

@@ -701,10 +701,15 @@ leaves the route. An unsaved file is saved once its map is there. Heights kept
 for one route never put another on home's map (`MapGround`); a home map with
 ground not joined to it is put right at the next start. Deleting the
 route deletes its map, and deleting the ground in Saved Maps does too, but
-leaves the route.
+leaves the route. Save for Later keeps an unsaved file with nothing fetched; its map is offered again
+when it is opened or ridden.
 A route starting more than 100 m from home by road offers "Ride to the Start",
 the shortest way there and then the route as one, or "Start There"; the ride
 log says which.
+A route left part-way can be carried on with another day (`left_off`): the last finished ride of it
+says how far it got, less the way from home if it began with that, and the next starts on the route at
+that place, even if the rider had turned off it. It is offered when at least 200 m lie either side, for rides on the
+same kind of trainer, real or simulated. Ride Now still starts at the beginning.
 
 ## 9. Screens and visuals
 

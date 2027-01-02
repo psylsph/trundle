@@ -12,6 +12,11 @@ What each version of Trundle brought, newest first.
   Ride Summary with its figures and graphs, and its map if you have one of those roads. Everything is
   read on your computer and sent nowhere.
 - Past Rides are listed by year.
+- **Carry On with a route** from where you stopped last time, for a long one ridden over several
+  days. When your last ride of a route ended part-way, the start screen and the Route Preview say how
+  far you got and offer to start from there. It works for rides you have made already.
+- **Save for Later** when you import a route that needs a map: keep it now, and download its map
+  and heights when you want to ride it.
 
 ## 2.7.0 (1 January 2027)
 

@@ -408,6 +408,13 @@ export interface RouteCard {
 }
 
 /** A saved route, ready to look at and ride. */
+/** Where the rider stopped on a route, the last time they rode it. */
+export interface LeftOff {
+  gone_m: number
+  left_m: number
+  started_unix_ms: number
+}
+
 export interface OpenRoute {
   /** Its file's: what it is known by. */
   name: string

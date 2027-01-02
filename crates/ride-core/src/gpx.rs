@@ -4,6 +4,7 @@ use quick_xml::Reader;
 use quick_xml::events::Event;
 
 use crate::area::AreaPack;
+use crate::engine::Start;
 use crate::graph::{Dir, Graph, SegmentId};
 use crate::nav;
 
@@ -398,6 +399,14 @@ impl Route {
         }
     }
 
+    /// Start the route part-way, `gone_m` along it, and say where that is.
+    pub fn from(m: &Matched, graph: &Graph, gone_m: f64) -> (Start, Self) {
+        let mut route = Self::new(m, graph);
+        route.at = route.leg_at(gone_m);
+        let ((segment, dir), at_m) = route.place(graph, gone_m);
+        (Start { segment, dir, at_m }, route)
+    }
+
     /// Pick the route up part-way, on `leg` with `gone_m` of it already ridden:
     /// after a crash, or on a map rebuilt under a ride in progress. A road the
     /// route uses twice is taken as the pass nearest that distance.
@@ -671,6 +680,36 @@ mod tests {
         // One already ridden to the end stays done.
         let done = Route::resume(&m, &g, (1, Dir::Forward), 5.0, total);
         assert!(done.status(&g, 5.0).done);
+    }
+
+    #[test]
+    fn a_route_can_be_started_part_way() {
+        let g = cross();
+        let track = [
+            [10.0, 0.0],
+            [70.0, 0.0],
+            [10.0, 0.0],
+            [98.0, 0.0],
+            [100.0, 60.0],
+        ];
+        let m = match_track(&g, &track).unwrap();
+        let total = m.length_m(&g);
+        // Out, back and out again: one road, three times.
+        for (gone, dir, at_m) in [
+            (20.0, Dir::Forward, 30.0),
+            (80.0, Dir::Reverse, 50.0),
+            (140.0, Dir::Forward, 30.0),
+        ] {
+            let (start, route) = Route::from(&m, &g, gone);
+            assert_eq!((start.segment, start.dir), (0, dir));
+            assert!((start.at_m - at_m).abs() < 1.0, "{gone}: {start:?}");
+            let s = route.status(&g, start.at_m);
+            assert!(s.on_route && !s.done);
+            assert!((s.gone_m - gone).abs() < 0.01, "{gone}: {s:?}");
+            assert!((s.remaining_m - (total - gone)).abs() < 0.01);
+        }
+        let (start, _) = Route::from(&m, &g, 0.0);
+        assert!((start.at_m - m.start_at_m).abs() < 0.01);
     }
 
     #[test]

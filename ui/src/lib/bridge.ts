@@ -13,6 +13,7 @@ import type {
   Found,
   Frame,
   HeartChoice,
+  LeftOff,
   MadeRoute,
   MsgLog,
   Place,
@@ -163,6 +164,8 @@ export interface RideOptions {
   route?: string | null
   /** Begin with the way from home to where that route starts. */
   fromHome?: boolean
+  /** Begin this far along that route instead, metres. */
+  startM?: number | null
   /** A finished ride to race, by file name. */
   ghost?: string | null
   /** Friends to ride with, by pace. */
@@ -176,6 +179,11 @@ export async function connect(
   const channel = new Channel<Frame>()
   channel.onmessage = onFrame
   return invoke('connect', { options, channel })
+}
+
+/** Where the last ride of a route stopped; null if it was never ridden, or ridden to its end. */
+export async function leftOff(name: string, simulated: boolean): Promise<LeftOff | null> {
+  return invoke('left_off', { name, simulated })
 }
 
 /** Finish the ride. Null if it never got going. */
@@ -238,6 +246,11 @@ export async function rideStretches(): Promise<StretchMark[]> {
 export async function addRoute(file: string, gpx: string): Promise<OpenRoute> {
   const route = await invoke<OpenRoute>('add_route', { file, gpx })
   return route.preview ? route : { ...route, gpx }
+}
+
+/** Keep a route off the saved map as it is; its own map can be fetched later. */
+export async function saveRoute({ name, gpx }: OpenRoute): Promise<void> {
+  await invoke('save_route', { file: name, gpx })
 }
 
 /** Fetch a map of its own for a route off the saved one. */

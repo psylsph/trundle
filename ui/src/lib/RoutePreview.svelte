@@ -1,8 +1,8 @@
 <script lang="ts">
   // A route on the roads, to check before riding it.
-  import { formatDistance } from './format'
+  import { describeLeftOff, formatDistance } from './format'
   import RouteShape from './RouteShape.svelte'
-  import type { RoutePreview } from './types'
+  import type { LeftOff, RoutePreview } from './types'
 
   interface Props {
     name: string
@@ -13,12 +13,15 @@
     /** From home, or from where the route starts. */
     onRide: (fromHome: boolean) => void
     onCancel: () => void
+    /** Where the last ride of it stopped, to carry on from there. */
+    stopped?: LeftOff | null
+    onCarryOn?: () => void
     /** For routes just made up: keep it without riding, or see the next. */
     onSave?: () => void
     onAnother?: () => void
   }
 
-  let { name, route, note = null, busy, onRide, onCancel, onSave, onAnother }: Props = $props()
+  let { name, route, note = null, busy, onRide, onCancel, stopped = null, onCarryOn, onSave, onAnother }: Props = $props()
 </script>
 
 <section class="preview">
@@ -28,6 +31,7 @@
     {formatDistance(route.distance_m)}, {Math.round(route.climbing_m)} m of climbing
   </p>
   {#if note}<p class="muted" data-testid="route-note">{note}</p>{/if}
+  {#if stopped}<p data-testid="stopped">{describeLeftOff(stopped)}</p>{/if}
   {#if route.matched_pct < 98}
     <p class="warning" data-testid="unmatched">
       Only {Math.floor(route.matched_pct)}% of the file is on your map. Check the outline before you
@@ -57,6 +61,9 @@
     {/if}
     {#if onSave}
       <button class="ghost" onclick={onSave} disabled={busy}>Save for Later</button>
+    {/if}
+    {#if stopped && onCarryOn}
+      <button onclick={onCarryOn} disabled={busy}>Carry On from {formatDistance(stopped.gone_m)}</button>
     {/if}
     {#if route.to_start_m && !onSave}
       <button class="ghost" onclick={() => onRide(true)} disabled={busy}>Ride to the Start</button>

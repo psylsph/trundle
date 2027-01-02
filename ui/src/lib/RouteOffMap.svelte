@@ -1,6 +1,6 @@
 <script lang="ts">
   // A route that leaves the map, or was never on it: offer it one of its own.
-  import { fetchRouteMap } from './bridge'
+  import { fetchRouteMap, saveRoute } from './bridge'
   import Downloading from './Downloading.svelte'
   import { areaDownload, formatDistance } from './format'
   import type { OpenRoute, Progress } from './types'
@@ -12,9 +12,11 @@
     /** Carry on with the part that is on the map. */
     onAsItIs: () => void
     onCancel: () => void
+    /** Kept, for its map to be made another day. */
+    onSaved: () => void
   }
 
-  let { route, onFetched, onAsItIs, onCancel }: Props = $props()
+  let { route, onFetched, onAsItIs, onCancel, onSaved }: Props = $props()
 
   let busy = $state(false)
   let progress = $state<Progress | null>(null)
@@ -30,6 +32,19 @@
     } finally {
       busy = false
       progress = null
+    }
+  }
+
+  async function save() {
+    busy = true
+    err = null
+    try {
+      await saveRoute(route)
+      onSaved()
+    } catch (e) {
+      err = String(e)
+    } finally {
+      busy = false
     }
   }
 </script>
@@ -50,6 +65,10 @@
   <p class="muted small">
     You start where the route starts. Your home and the map round it stay as they are. England only.
   </p>
+  <p class="muted small" data-testid="map-later">
+    {route.gpx ? 'You can save the route now and' : 'The route is saved, so you can'} make its map when you want
+    to ride it.
+  </p>
   {#if progress}
     <Downloading {progress} />
   {:else if busy}
@@ -57,10 +76,13 @@
   {/if}
   {#if err}
     <p class="err" data-testid="route-map-error">{err}</p>
-    <p class="muted small">What was already downloaded is kept, so trying again carries on from there.</p>
+    <p class="muted small">What was already downloaded is kept, so making the map again carries on from there.</p>
   {/if}
   <div class="actions">
     <button class="ghost" onclick={onCancel} disabled={busy}>Cancel</button>
+    {#if route.gpx}
+      <button class="ghost" onclick={save} disabled={busy}>Save for Later</button>
+    {/if}
     {#if route.preview}
       <button class="ghost" onclick={onAsItIs} disabled={busy}>Use the Part on My Map</button>
     {/if}
