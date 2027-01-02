@@ -12,6 +12,10 @@ What each version of Trundle brought, newest first.
   Ride Summary with its figures and graphs, and its map if you have one of those roads. Everything is
   read on your computer. With Backup on, they are copied to your own Google Drive with your other
   rides, and appear on your other computers.
+- **Fitness**, a new screen in the menu: your Fitness, Fatigue and Form today and over the years, worked out
+  from every ride, by power or heart rate. Also distance, time and climbing by month and year, indoors and
+  outdoors, added up through each year against the others, and your average and highest heart rate.
+- Imported rides show their training load in the Ride Summary.
 - Past Rides are listed by year.
 - **Carry On with a route** from where you stopped last time, for a long one ridden over several
   days. When your last ride of a route ended part-way, the start screen and the Route Preview say how

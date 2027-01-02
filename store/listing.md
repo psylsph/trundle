@@ -70,6 +70,7 @@ One per box.
 - Ride summaries with a map, graphs of power, speed, cadence, height and heart rate, and training load
 - Roads Ridden: a map of every road you have covered, and made-up routes to fill in the rest
 - Ride a long route over several days, carrying on from where you stopped
+- See your fitness, fatigue and form over the years, with distance, time, climbing and heart rate
 - Import years of rides from Garmin's copy of your data, or from FIT, TCX and GPX files
 - Export rides as FIT files, with an option to hide where you live
 - Downloaded areas work offline

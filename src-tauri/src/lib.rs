@@ -7,6 +7,7 @@
 
 mod backup;
 #[cfg(target_os = "linux")]
+mod fitness;
 mod gpu;
 mod history;
 mod migrate;
@@ -3283,6 +3284,7 @@ pub fn run() {
             history::import_look,
             history::import_rides,
             history::import_stop,
+            fitness::fitness,
             list_stretches,
             list_ridden,
             add_route,

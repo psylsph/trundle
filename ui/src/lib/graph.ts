@@ -31,7 +31,7 @@ export function recorded(points: GraphPoint[]): Measure[] {
 export const hasDistance = (points: GraphPoint[]) => points.some((p) => p.distance_m !== null)
 
 /** The first of 1, 2, 5, 10, 20… that is no less than `n`. */
-function round(n: number): number {
+export function round(n: number): number {
   const ten = 10 ** Math.floor(Math.log10(n))
   return ([1, 2, 5].find((k) => k * ten >= n * (1 - 1e-9)) ?? 10) * ten
 }
@@ -42,14 +42,18 @@ export interface Scale {
   ticks: number[]
 }
 
-const upTo = (low: number, high: number, step: number) =>
+export const upTo = (low: number, high: number, step: number) =>
   Array.from({ length: Math.round((high - low) / step) + 1 }, (_, i) => low + i * step)
 
 /** The scale up the side: round numbers, all of the ride between them. */
 export function scaleOf(points: GraphPoint[], { of, fromZero, least }: Measure): Scale {
   const values = points.map(of).filter((v) => v !== null)
-  const bottom = fromZero ? 0 : Math.min(...values)
-  const top = Math.max(...values, bottom + least)
+  return scaleBetween(fromZero ? 0 : Math.min(...values), Math.max(...values), least)
+}
+
+/** Round numbers with all of this between them, and at least so much of it. */
+export function scaleBetween(bottom: number, highest: number, least: number): Scale {
+  const top = Math.max(highest, bottom + least)
   const step = round((top - bottom) / 3)
   const low = Math.floor(bottom / step) * step
   const high = Math.ceil(top / step) * step

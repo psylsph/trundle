@@ -551,6 +551,30 @@ export interface BackupStatus {
   urgent: boolean
 }
 
+/** A ride, for the Fitness screen. */
+export interface FitnessRide {
+  file: string
+  started_unix_ms: number
+  duration_s: number
+  distance_m: number | null
+  climbing_m: number | null
+  outdoor: boolean
+  /** Null with neither power nor heart rate. */
+  load: number | null
+  load_from: 'power' | 'heart_rate' | null
+  average_bpm: number | null
+  highest_bpm: number | null
+  /** How long there was a heart rate. */
+  heart_s: number
+}
+
+export interface Fitness {
+  /** Oldest first, real ones only. */
+  rides: FitnessRide[]
+  /** What loads from heart rate go by: the rider's own, or a guess. */
+  threshold_bpm: number | null
+}
+
 /** What went to Google Drive, and what came from the rider's other computers. */
 export interface Sent {
   rides: number

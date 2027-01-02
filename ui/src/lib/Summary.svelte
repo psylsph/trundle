@@ -1,6 +1,6 @@
 <script lang="ts">
   // One finished ride: where it went, the figures, the graphs, and the FIT export.
-  import { exportRide, listStretches, rideDetail, rideGround } from './bridge'
+  import { exportRide, fitness, listStretches, rideDetail, rideGround } from './bridge'
   import Exported from './Exported.svelte'
   import {
     fileLabel,
@@ -20,7 +20,7 @@
   import RideGraphs from './RideGraphs.svelte'
   import RouteShape from './RouteShape.svelte'
   import { describeStretch, resultsOf, type Result } from './stretches'
-  import type { Exported as Done, RideDetail, RideGround } from './types'
+  import type { Exported as Done, FitnessRide, RideDetail, RideGround } from './types'
 
   interface Props {
     file: string
@@ -71,6 +71,12 @@
   /** The FTP of the day, or for a ride without one, today's. */
   const ftp = $derived(ride?.ftp_w ?? (ride?.imported ? null : readFtp(localStorage.getItem('ftp'))))
 
+  // Of a ride from elsewhere, which did not come with an FTP.
+  let load = $state.raw<FitnessRide | null>(null)
+  $effect(() => {
+    if (ride?.imported) fitness().then((f) => (load = f.rides.find((r) => r.file === file) ?? null), () => {})
+  })
+
   const whole = (n: number | null, unit: string) => (n === null ? null : `${Math.round(n)} ${unit}`)
   const speed = (n: number | null) => (n === null ? null : formatSpeed(n))
 
@@ -87,7 +93,9 @@
           ['Weighted Power', whole(ride.weighted_power_w, 'W')],
           ...(ftp && ride.weighted_power_w !== null
             ? [['Training Load', `${Math.round(trainingLoad(ride.duration_s, ride.weighted_power_w, ftp))}`]]
-            : []),
+            : load?.load
+              ? [['Training Load', `${Math.round(load.load)}`]]
+              : []),
           ['Average Cadence', whole(ride.average_cadence_rpm, 'rpm')],
           ...(ride.average_heart_rate_bpm
             ? [
@@ -136,6 +144,10 @@
         {ftp
           ? `Training load is for an FTP of ${ftp} W: an hour at that power is 100.`
           : 'To see the training load of your rides, set your FTP under Rider and Home.'}
+      </p>
+    {:else if load?.load}
+      <p class="muted" data-testid="load-note">
+        Training load is from {load.load_from === 'power' ? 'power' : 'heart rate'}: an hour as hard as you can ride for an hour is 100.
       </p>
     {/if}
     {#if ride.zone_seconds}

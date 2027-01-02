@@ -51,6 +51,7 @@
   // svelte-ignore state_referenced_locally
   let mass = $state(previous?.mass_kg ?? draft?.mass_kg ?? 85)
   let maxHeart = $state(readMaxHeart(localStorage.getItem('maxHeart')))
+  let threshold = $state(readMaxHeart(localStorage.getItem('thresholdHeart')))
   let ftp = $state(readFtp(localStorage.getItem('ftp')))
   let feel = $state(display.feel)
   let homeBy = $state(display.homeBy)
@@ -61,6 +62,7 @@
     Object.assign(display, { feel, homeBy })
     keepDisplay()
     keep('maxHeart', String(maxHeart ?? ''))
+    keep('thresholdHeart', String(threshold ?? ''))
     keep('ftp', String(ftp ?? ''))
   }
 
@@ -230,8 +232,24 @@
           data-testid="ftp"
         />
       </label>
+      <label>
+        Threshold Heart Rate, for Training Load
+        <input
+          type="number"
+          min="100"
+          max="230"
+          placeholder="Worked Out"
+          bind:value={threshold}
+          onchange={() => {
+            threshold = readMaxHeart(threshold)
+          }}
+          disabled={!!busy}
+          data-testid="threshold-heart"
+        />
+      </label>
       <p class="muted small">
-        Zones need a heart rate strap. FTP is the most power you can hold for an hour.
+        Zones need a heart rate strap. FTP is the most power you can hold for an hour, and threshold
+        heart rate is what your heart does then. Left empty, it is worked out from your hardest rides.
       </p>
       <RideSettings bind:feel bind:homeBy disabled={!!busy} />
       <p class="muted small">100% is the real hill. It changes only what the trainer pushes back.</p>

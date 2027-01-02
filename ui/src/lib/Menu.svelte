@@ -1,6 +1,6 @@
 <script lang="ts" module>
   /** The screens the menu goes to. */
-  export type Place = 'ride' | 'routes' | 'rides' | 'areas' | 'setup' | 'backup'
+  export type Place = 'ride' | 'routes' | 'rides' | 'fitness' | 'areas' | 'setup' | 'backup'
 </script>
 
 <script lang="ts">

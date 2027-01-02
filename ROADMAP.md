@@ -58,7 +58,9 @@ rides too. Each step gets its own yes:
 - Step 3: map and graphs in the Ride Summary: out in 2.7.0 for Trundle's own rides, ahead of
   step 2 as the rider asked (2027-01-01); not yet seen on the Windows computer. Imported rides have
   the same
-- Step 4: Stats: distance by month and year, heart rate, FTP over time, best power, training load
+- Step 4, the Fitness screen: built 2027-01-02, not yet released. Load for every ride, Fitness, Fatigue and
+  Form, heart rate, and distance, time and climbing by month and year and added up. The rider left for
+  later: a look ahead at Form, FTP over time, time in heart rate zones, best power by year
 - Step 5: ride a past ride again as a route; outdoor rides in Roads Ridden and Fill In the Map
 - Perhaps after: send rides to intervals.icu, which is free
 

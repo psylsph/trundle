@@ -598,9 +598,25 @@ with most of the ride on it (home's or a route's own), else the summary draws th
 Graphs (`RideGraphs.svelte`, `graph.ts`) have up to 600 points, each the mean of a few seconds, so their
 peaks are lower than Top Power. One reading goes across all of them, and the map marks the place.
 
-**Stats**, a tab of Past Rides, for a year or all time, indoors and outdoors together or apart:
-- Distance, time, climbing and number of rides: totals, by month, and this year's
-  running total against the years before.
+**Fitness**, a screen of its own in the menu (built 2027-01-02, chosen by the rider from a list; `ride_record::fitness`, `fitness.ts`),
+for the last 12 months, a year or all time:
+- **Training load** of every ride: an hour as hard as can be kept up for an hour is 100. From weighted
+  power where the FTP is known: the one set when it was ridden, or today's for the last year. Else from
+  heart rate: each second counts (2 × heart rate / threshold − 1)², as power goes up in a line with
+  heart rate from none at about half of threshold. Against the power of 267 of the rider's own rides, the
+  middle one came within 7 %. An FTP guessed from best efforts was far too low,
+  so it is used only for rides with no heart rate.
+- Threshold heart rate is 95 % of the best 20 minutes among the hardest rides, or what the rider sets.
+- **Fitness** is the load averaged over 42 days and **Fatigue** over 7, each fading day by day; **Form**
+  is yesterday's one less the other, in words: Fresh from 5, Steady from −10, Tired from −30, else
+  Overreaching. All rides count, wherever they were.
+- Distance, time and climbing by month or year, indoors and outdoors together or apart, and added up
+  through each year, one against another. Average and highest heart rate (held 5 s, as straps slip).
+- What is measured of each ride is kept in `measured.sqlite` in the data dir, made again if it is
+  deleted or `fitness::REVISION` is raised. Reading 2,162 rides takes about 3 s.
+
+Still to come on it, each with a yes of its own:
+- Where Form goes over the next two weeks with rest.
 - Heart rate: time in each zone by month, average and highest by ride, and heartbeats for the
   power given on steady rides, which falls as fitness grows.
 - **FTP over time**, two lines kept apart: the FTP set in Trundle, and an estimate, 95 % of the
@@ -608,8 +624,6 @@ peaks are lower than Top Power. One reading goes across all of them, and the map
   time was a hard one, and the screen says so. Only measured power counts: rides
   with no power meter give no estimate, nor do e-bikes.
 - Best power for 5 s, 1, 5, 20 and 60 minutes, by year.
-- Training load by week, with fitness and tiredness (42 and 7 day averages). It needs power
-  and an FTP; each ride uses the FTP set when it was ridden, else the estimate for that day.
 
 Simulated and demo rides are never counted. Graphs are SVG drawn by our own code, with
 no chart library.
@@ -633,7 +647,7 @@ files only: **the rider's archive, which shows their home, never goes in the rep
 1. Backup to Google Drive, and restore (below). Out in 2.5.0.
 2. The import from Garmin, and imported rides in the Past Rides list. Built 2027-01-02.
 3. The map and graphs of a ride.
-4. Stats: distance, time and climbing; then heart rate; then power and FTP.
+4. Fitness: load, distance, time, climbing and heart rate. Built 2027-01-02. Then FTP over time, zones and best power.
 5. Routes from past rides, and outdoor rides in Roads Ridden and Fill In the Map.
 
 `site/privacy.html` and the store listing changed with step 1, the first thing to

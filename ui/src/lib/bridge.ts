@@ -10,6 +10,7 @@ import type {
   OpenArea,
   SavedAreas,
   Exported,
+  Fitness,
   Found,
   Frame,
   HeartChoice,
@@ -39,6 +40,7 @@ import type {
   Snap,
   TrainerInfo,
 } from './types'
+import { readFtp, readMaxHeart } from './format'
 import type { Landmark } from './landmarks'
 
 export async function appInfo(): Promise<AppInfo> {
@@ -207,6 +209,17 @@ export async function importRides(onPercent: (p: number) => void): Promise<numbe
 
 export async function importStop(): Promise<void> {
   await invoke('import_stop')
+}
+
+/** Every real ride with its training load. Told of each percent if many are new and have to be read. */
+export async function fitness(onPercent: (p: number) => void = () => {}): Promise<Fitness> {
+  const progress = new Channel<number>()
+  progress.onmessage = onPercent
+  return invoke('fitness', {
+    thresholdBpm: readMaxHeart(localStorage.getItem('thresholdHeart')),
+    ftpW: readFtp(localStorage.getItem('ftp')),
+    progress,
+  })
 }
 
 export async function listRides(): Promise<RideSummary[]> {

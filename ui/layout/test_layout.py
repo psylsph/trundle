@@ -58,6 +58,10 @@ window.__TAURI_INTERNALS__ = {
           roads: { type: 'FeatureCollection', features: [{ type: 'Feature', properties: { id: 1, name: 'Lane', class: 'tertiary', rough: false }, geometry: { type: 'LineString', coordinates: ride.line } }] } },
         ride_ground: window.noMap ? null : { ground: null, track: [ride.graph.map((p) => p.at)],
           roads: { type: 'FeatureCollection', features: [{ type: 'Feature', properties: { id: 1, name: 'Lane', class: 'tertiary', rough: false }, geometry: { type: 'LineString', coordinates: ride.line } }] } },
+        fitness: { threshold_bpm: 160, rides: Array.from({ length: 900 }, (_, i) => ({ file: `${i}`,
+          started_unix_ms: Date.now() - (899 - i) * 2.7 * 864e5, duration_s: 3000 + 2000 * Math.sin(i * 7), distance_m: i > 300 && i < 380 ? null : 30000 + 15000 * Math.sin(i * 7),
+          climbing_m: 300 + 250 * Math.sin(i * 3), outdoor: Math.sin(i / 20) > 0, load: 75 + 25 * Math.sin(i / 11) + 40 * Math.sin(i * 5),
+          load_from: i > 600 ? 'power' : 'heart_rate', average_bpm: 138 + 6 * Math.sin(i / 30), highest_bpm: 168 + Math.round(12 * Math.sin(i * 11)), heart_s: 3000 })) },
         list_rides: [ride, { ...ride, file: 'b', simulated: true },
           ...Array.from({ length: 9 }, (_, i) => ({ ...ride, file: `${i}.fit`, started_unix_ms: -3e10 * (i + 1),
             imported: { kind: 'virtual', name: 'A Rather Long Name for a Ride With Everybody Through Several Villages', source: 'Garmin' } }))],
@@ -247,6 +251,29 @@ class Layout(unittest.TestCase):
             page.click('Done', '.rides li')
             page.click('View', '.summary .shape')
             self.check_controls(page)
+
+        self.every_page(check)
+
+    def test_fitness_screen(self):
+        def check(page):
+            page.click('Fitness', '[data-testid=standing] path')
+            self.check_controls(page)
+            # Every graph has its room, and its names and its marks stay on its card.
+            fits = """[...document.querySelectorAll('.fitness .card')].map((card) => {
+              const box = card.getBoundingClientRect()
+              return { plots: [...card.querySelectorAll('.plot')].map((p) => p.getBoundingClientRect().width),
+                out: [...card.querySelectorAll('.tick, .marks span, .labels span, .end')].filter((e) => {
+                  const r = e.getBoundingClientRect()
+                  return r.left < box.left || r.right > box.right || r.top < box.top || r.bottom > box.bottom
+                }).map((e) => e.textContent) }
+            })"""
+            for span in ('Last 12 Months', 'All Time'):
+                page.click(span, '[data-testid=split] .bar')
+                self.check_controls(page)
+                for card in page.js(fits):
+                    self.assertEqual(card['out'], [])
+                    self.assertGreater(min(card['plots'], default=999), 400)
+            self.assertEqual(page.js("document.querySelectorAll('.fitness .plot').length"), 6)
 
         self.every_page(check)
 

@@ -7,10 +7,12 @@
 //! - [`fit`] — FIT export
 //! - [`import`] — rides recorded elsewhere, read by [`read`] as [`activity`]s and
 //!   kept in [`history`], and packed for a copy elsewhere by [`bundle`]
+//! - [`fitness`] — how hard each ride was
 
 pub mod activity;
 pub mod bundle;
 pub mod fit;
+pub mod fitness;
 pub mod history;
 pub mod import;
 pub mod log;

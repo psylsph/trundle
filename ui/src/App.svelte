@@ -22,6 +22,7 @@
   import { describeLeftOff, describeRide, formatDistance, rideDate, readFtp, readMaxHeart } from './lib/format'
   import Areas from './lib/Areas.svelte'
   import Backup from './lib/Backup.svelte'
+  import Fitness from './lib/Fitness.svelte'
   import Downloading from './lib/Downloading.svelte'
   import Generate from './lib/Generate.svelte'
   import Menu, { type Place } from './lib/Menu.svelte'
@@ -56,6 +57,7 @@
   let app = $state<AppInfo | null>(null)
   let settingUp = $state(false)
   let showRides = $state(false)
+  let showFitness = $state(false)
   let showAreas = $state(false)
   let showBackup = $state(false)
   let backup = $state.raw<BackupStatus | null>(null)
@@ -161,7 +163,9 @@
             ? 'areas'
             : showRides
               ? 'rides'
-              : 'ride',
+              : showFitness
+                ? 'fitness'
+                : 'ride',
   )
   /** Not over a ride or a closer look at something, nor before there is a home to come back to. */
   const menu = $derived(
@@ -180,6 +184,7 @@
     { to: 'ride', label: 'Ride' },
     { to: 'routes', label: 'Routes', disabled: !app?.setup || !app.has_area },
     { to: 'rides', label: 'Past Rides' },
+    { to: 'fitness', label: 'Fitness' },
     { to: 'areas', label: 'Saved Maps' },
     {
       to: 'setup',
@@ -376,6 +381,7 @@
     settingUp = to === 'setup'
     showRoutes = to === 'routes'
     showRides = to === 'rides'
+    showFitness = to === 'fitness'
     showAreas = to === 'areas'
     showBackup = to === 'backup'
     if (from === 'routes') {
@@ -542,6 +548,8 @@
     />
   {:else if showRides}
     <Rides arrived={backup?.arrived ?? 0} onOpen={(file) => (viewing = file)} />
+  {:else if showFitness}
+    <Fitness arrived={backup?.arrived ?? 0} />
   {:else}
     <section
       class="start"
