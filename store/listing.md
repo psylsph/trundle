@@ -69,6 +69,7 @@ One per box.
 - Bluetooth heart rate, with zones
 - Ride summaries with a map, graphs of power, speed, cadence, height and heart rate, and training load
 - Roads Ridden: a map of every road you have covered, and made-up routes to fill in the rest
+- Import years of rides from Garmin's copy of your data, or from FIT, TCX and GPX files
 - Export rides as FIT files, with an option to hide where you live
 - Downloaded areas work offline
 - Optional backup to your own Google Drive, which also keeps your rides and routes the same on each computer

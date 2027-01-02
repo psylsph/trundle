@@ -5,9 +5,15 @@
 //!   holds up the ride
 //! - [`rides`] — past and unfinished rides, and ride summaries
 //! - [`fit`] — FIT export
+//! - [`import`] — rides recorded elsewhere, read by [`read`] as [`activity`]s and
+//!   kept in [`history`]
 
+pub mod activity;
 pub mod fit;
+pub mod history;
+pub mod import;
 pub mod log;
+pub mod read;
 pub mod recorder;
 pub mod rides;
 
@@ -25,6 +31,10 @@ pub enum RecordError {
     Finished,
     #[error("no such ride")]
     NoSuchRide,
+    #[error("the list of imported rides: {0}")]
+    Database(#[from] rusqlite::Error),
+    #[error("that ride could not be read: {0}")]
+    Unreadable(String),
     #[error("the ride recorder stopped unexpectedly")]
     Stopped,
 }

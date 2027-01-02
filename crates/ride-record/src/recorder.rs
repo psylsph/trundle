@@ -122,6 +122,6 @@ mod tests {
         assert!(thread.join().unwrap().unwrap().is_none());
         let found = unfinished(dir.path());
         assert_eq!(found.len(), 1);
-        assert_eq!(found[0].distance_m, 25.0);
+        assert_eq!(found[0].distance_m, Some(25.0));
     }
 }

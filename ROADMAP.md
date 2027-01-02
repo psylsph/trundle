@@ -51,11 +51,12 @@ rides too. Each step gets its own yes:
 - Step 1, backup to Google Drive and restore: out in 2.5.0. The rider's sign-in and first backup
   worked, and routes pass between two computers. Rides do the same by themselves from 2.6.1,
   as the rider expected. Still to be seen for real: that, and Restore
-- Step 2, **next, waiting for Garmin's zip** (asked for 2027-01-01, in place of Strava's, whose
-  download is broken): check what it holds against the plan, then import it; its rides join Past Rides
+- Step 2, the import from Garmin: built 2027-01-02, not yet released. Tried on the rider's own copy:
+  2,162 rides from 2019 on, in about 8 s, none unreadable, and none again the second time. The rider
+  has still to press the button. Imported rides are not backed up: the zip is their copy
 - Step 3: map and graphs in the Ride Summary: out in 2.7.0 for Trundle's own rides, ahead of
-  step 2 as the rider asked (2027-01-01); not yet seen on the Windows computer. Imported rides get
-  the same once there are any
+  step 2 as the rider asked (2027-01-01); not yet seen on the Windows computer. Imported rides have
+  the same
 - Step 4: Stats: distance by month and year, heart rate, FTP over time, best power, training load
 - Step 5: ride a past ride again as a route; outdoor rides in Roads Ridden and Fill In the Map
 - Perhaps after: send rides to intervals.icu, which is free

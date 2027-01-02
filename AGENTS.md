@@ -25,7 +25,7 @@ identifiers, paths or anything else the app writes. Crates are `ride-*`.
 | `crates/ride-core/` | Physics, road graph, nav, engine, GPX, path search, generated routes, friends/ghost, climbs and sprints to race (`stretch`), holding a power (`workout`), area types. Pure: no IO/async/clock/networking/Tauri. |
 | `crates/ride-trainer/` | FTMS codec (`ftms`, pure/sync), simulator (`sim`), trainer state machine over a `Link` (`driver`, no radio), heart rate strap (`heart`, no radio), Spike A program + `BtleLink`/`BtleHeart` (`ble`; the only module that touches the radio). |
 | `crates/ride-data/` | Coordinate transforms, DTM sampling, 5 km tile grid, `Source` trait + OpenStreetMap (`extract`)/EA LIDAR sources, persistent cache + SQLite DTM catalogue, edge prefetch, and the graph build (`graphbuild`: OSM→`Graph` topology + §5.4 elevation/gradient + `build_area` → `AreaPack`). |
-| `crates/ride-record/` | Ride log (`log`: one checksummed file per ride), writer thread (`recorder`), past and unfinished rides and summaries (`rides`), FIT export (`fit`). |
+| `crates/ride-record/` | Ride log (`log`: one checksummed file per ride), writer thread (`recorder`), past and unfinished rides and summaries (`rides`), FIT export (`fit`). Rides from elsewhere: readers (`read`: FIT, GPX, TCX), the import (`import`), `history/` in the data dir (`history`). `--example look_in -- <zip>` tries a real copy, printing counts only. |
 | `crates/ride-backup/` | Copies to the rider's own Google Drive and back: what to send (`sync`), Google's sign-in and files (`google`), a cloud in memory for tests (`pretend`). `src-tauri/src/backup.rs` picks the files and the times. |
 | `crates/ride-cli/` | `ride-cli spike ble` / `spike hill`; `run <script.toml>` scripted rides; `build-village` writes the fixture area pack. |
 | `ui/` | Svelte 5 + Vite + TS app: connection screen, 20 Hz frame channel, keyboard map (`lib/keys.ts`), offline MapLibre map (`lib/MapView.svelte`), debug panel. |
@@ -189,6 +189,11 @@ Google; none may call the real one.
 - A route is known by its file's name (`name`: rides, maps and settings refer to it) and
   shown by its `title` (`routes::title`: the rider's own in `routes/titles.json`, else the
   one in the GPX, tidied). Never rename the file.
+- Garmin's copy (`ride_record::import`): most of its FIT files are not activities, and nothing says
+  which file is which line of its lists, so they are matched by time. Lists are in cm and ms. File
+  names hold the account's email address: never show or keep them. One ride is often there twice, from
+  a watch and an app; the fuller is kept, and only if it covers most of the other. All-nought power
+  means no power meter. Never commit or print what is in the rider's copy.
 - komoot's API is for partners only and its terms allow only its own export: never sign in
   to it or read it from the app. `routes::Downloads` waits for the browser's GPX file.
 - On Linux the app picks the graphics card itself (`src-tauri/src/gpu.rs` sets `DRI_PRIME`

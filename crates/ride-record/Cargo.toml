@@ -7,10 +7,15 @@ description = "Ride log, crash recovery and FIT export for Trundle"
 
 [dependencies]
 crc32fast.workspace = true
+rusqlite.workspace = true
+# Only to read the dates in XML; fitparser brings it anyway.
+chrono = { version = "0.4", default-features = false, features = ["std"] }
+fitparser = "0.12.0"
+quick-xml = "0.38"
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
+zip = { version = "9.10.1", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 [dev-dependencies]
-fitparser = "0.12.0"
 tempfile.workspace = true

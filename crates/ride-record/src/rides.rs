@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 
 use crate::RecordError;
+use crate::history::{Imported, Origin};
 use crate::log::{Ride, RideLog, Sample, ends_finished};
 
 /// Whether the rider rode from `a` to `b`. Skipping ahead, they move much
@@ -63,16 +64,22 @@ pub fn zone_seconds(ride: &Ride) -> Option<[u32; 5]> {
 /// Weighted power: the steady power that would have been as hard as the ride.
 /// Half-minute means, to the fourth power so that hard efforts count for more.
 pub fn weighted_power_w(samples: &[Sample]) -> f64 {
-    // A sample is a second. A ride shorter than that is one window.
-    let window = samples.len().clamp(1, 30);
-    let fourths: Vec<f64> = samples
+    // A sample is a second.
+    weighted_power(&samples.iter().map(|s| s.power_w).collect::<Vec<_>>())
+}
+
+/// The same from the watts of each second.
+pub(crate) fn weighted_power(watts: &[f64]) -> f64 {
+    // A ride shorter than that is one window.
+    let window = watts.len().clamp(1, 30);
+    let fourths: Vec<f64> = watts
         .windows(window)
-        .map(|w| (w.iter().map(|s| s.power_w).sum::<f64>() / window as f64).powi(4))
+        .map(|w| (w.iter().sum::<f64>() / window as f64).powi(4))
         .collect();
     (fourths.iter().sum::<f64>() / fourths.len().max(1) as f64).powf(0.25)
 }
 
-/// The figures for one ride.
+/// The figures for one ride. Those an imported ride did not record are `None`.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Summary {
     /// File name within the rides folder; identifies the ride.
@@ -82,13 +89,34 @@ pub struct Summary {
     pub demo: bool,
     pub trainer: String,
     pub duration_s: f64,
-    pub distance_m: f64,
-    pub climbing_m: f64,
-    pub average_power_w: f64,
+    pub distance_m: Option<f64>,
+    pub climbing_m: Option<f64>,
+    pub average_power_w: Option<f64>,
     /// Over the time a heart rate monitor was giving readings.
     pub average_heart_rate_bpm: Option<f64>,
     /// The saved GPX route followed, by name.
     pub route: Option<String>,
+    /// For a ride brought in from elsewhere.
+    pub imported: Option<Origin>,
+}
+
+impl From<Imported> for Summary {
+    fn from(ride: Imported) -> Self {
+        Self {
+            file: ride.file,
+            started_unix_ms: ride.started_unix_ms,
+            simulated: false,
+            demo: false,
+            trainer: String::new(),
+            duration_s: ride.figures.duration_s,
+            distance_m: ride.figures.distance_m,
+            climbing_m: ride.figures.climbing_m,
+            average_power_w: ride.figures.average_power_w,
+            average_heart_rate_bpm: ride.figures.average_heart_rate_bpm,
+            route: None,
+            imported: Some(ride.origin),
+        }
+    }
 }
 
 impl Summary {
@@ -102,11 +130,12 @@ impl Summary {
             demo: ride.header.demo,
             trainer: ride.header.trainer.clone(),
             duration_s: last.map_or(0.0, |s| s.elapsed_s),
-            distance_m: last.map_or(0.0, |s| s.distance_m),
-            climbing_m: climbing_m(&ride.samples),
-            average_power_w: ride.samples.iter().map(|s| s.power_w).sum::<f64>() / n,
+            distance_m: Some(last.map_or(0.0, |s| s.distance_m)),
+            climbing_m: Some(climbing_m(&ride.samples)),
+            average_power_w: Some(ride.samples.iter().map(|s| s.power_w).sum::<f64>() / n),
             average_heart_rate_bpm: heart_rate(&ride.samples).map(|(mean, _)| mean),
             route: ride.header.route.clone(),
+            imported: None,
         }
     }
 
@@ -137,7 +166,7 @@ fn list(dir: &Path, want_finished: bool) -> Vec<Summary> {
         .filter(|p| p.extension().is_some_and(|x| x == "ride"))
         .filter(|p| ends_finished(p).is_ok_and(|f| f == want_finished))
         .filter_map(|p| Summary::read(&p).ok())
-        .filter(|s| s.distance_m > 0.0)
+        .filter(|s| s.distance_m.is_some_and(|m| m > 0.0))
         .collect();
     found.sort_by_key(|s| std::cmp::Reverse(s.started_unix_ms));
     found
@@ -237,9 +266,9 @@ mod tests {
         crashed(dir.path(), 1, 101);
         let s = &unfinished(dir.path())[0];
         assert_eq!(s.duration_s, 101.0);
-        assert_eq!(s.distance_m, 505.0);
-        assert!((s.climbing_m - 10.0).abs() < 1e-6);
-        assert!((s.average_power_w - 200.0).abs() < 1e-9);
+        assert_eq!(s.distance_m, Some(505.0));
+        assert!((s.climbing_m.unwrap() - 10.0).abs() < 1e-6);
+        assert!((s.average_power_w.unwrap() - 200.0).abs() < 1e-9);
         assert_eq!(s.average_heart_rate_bpm, Some(140.0));
     }
 

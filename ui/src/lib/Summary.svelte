@@ -13,6 +13,7 @@
     ZONE_COLOURS,
   } from './format'
   import { headingAt } from './graph'
+  import { describeOrigin } from './history'
   import type { Landmark } from './landmarks'
   import MapView from './MapView.svelte'
   import { britain, type Town } from './places'
@@ -51,7 +52,7 @@
     rideDetail(file)
       .then((r) => {
         ride = r
-        return listStretches(r.simulated, r.demo)
+        return r.imported ? [] : listStretches(r.simulated, r.demo)
       })
       .then((all) => {
         results = resultsOf(all, file)
@@ -68,30 +69,33 @@
   const spot = $derived(reading ?? 0)
 
   /** The FTP of the day, or for a ride without one, today's. */
-  const ftp = $derived(ride?.ftp_w ?? readFtp(localStorage.getItem('ftp')))
+  const ftp = $derived(ride?.ftp_w ?? (ride?.imported ? null : readFtp(localStorage.getItem('ftp'))))
+
+  const whole = (n: number | null, unit: string) => (n === null ? null : `${Math.round(n)} ${unit}`)
+  const speed = (n: number | null) => (n === null ? null : formatSpeed(n))
 
   const figures = $derived(
     ride
       ? [
-          ['Distance', formatDistance(ride.distance_m)],
+          ['Distance', ride.distance_m === null ? null : formatDistance(ride.distance_m)],
           ['Time', formatDuration(ride.duration_s)],
-          ['Climbing', `${Math.round(ride.climbing_m)} m`],
-          ['Average Speed', formatSpeed(ride.average_speed_mps)],
-          ['Top Speed', formatSpeed(ride.max_speed_mps)],
-          ['Average Power', `${Math.round(ride.average_power_w)} W`],
-          ['Top Power', `${Math.round(ride.max_power_w)} W`],
-          ['Weighted Power', `${Math.round(ride.weighted_power_w)} W`],
-          ...(ftp
+          ['Climbing', whole(ride.climbing_m, 'm')],
+          ['Average Speed', speed(ride.average_speed_mps)],
+          ['Top Speed', speed(ride.max_speed_mps)],
+          ['Average Power', whole(ride.average_power_w, 'W')],
+          ['Top Power', whole(ride.max_power_w, 'W')],
+          ['Weighted Power', whole(ride.weighted_power_w, 'W')],
+          ...(ftp && ride.weighted_power_w !== null
             ? [['Training Load', `${Math.round(trainingLoad(ride.duration_s, ride.weighted_power_w, ftp))}`]]
             : []),
-          ['Average Cadence', `${Math.round(ride.average_cadence_rpm)} rpm`],
+          ['Average Cadence', whole(ride.average_cadence_rpm, 'rpm')],
           ...(ride.average_heart_rate_bpm
             ? [
                 ['Average Heart Rate', `${Math.round(ride.average_heart_rate_bpm)} bpm`],
                 ['Top Heart Rate', `${ride.max_heart_rate_bpm} bpm`],
               ]
             : []),
-        ]
+        ].filter(([, value]) => value !== null)
       : [],
   )
 
@@ -115,7 +119,10 @@
   <h1>Ride Summary</h1>
   {#if err}<p class="err" data-testid="summary-error">{err}</p>{/if}
   {#if ride}
-    <p class="muted">{rideDate(ride.started_unix_ms)}</p>
+    {#if ride.imported?.name}<h2>{ride.imported.name}</h2>{/if}
+    <p class="muted">
+      {[rideDate(ride.started_unix_ms), ride.imported && describeOrigin(ride)].filter(Boolean).join(' · ')}
+    </p>
     <dl>
       {#each figures as [name, value] (name)}
         <div>
@@ -124,11 +131,13 @@
         </div>
       {/each}
     </dl>
-    <p class="muted" data-testid="ftp-note">
-      {ftp
-        ? `Training load is for an FTP of ${ftp} W: an hour at that power is 100.`
-        : 'To see the training load of your rides, set your FTP under Rider and Home.'}
-    </p>
+    {#if !ride.imported}
+      <p class="muted" data-testid="ftp-note">
+        {ftp
+          ? `Training load is for an FTP of ${ftp} W: an hour at that power is 100.`
+          : 'To see the training load of your rides, set your FTP under Rider and Home.'}
+      </p>
+    {/if}
     {#if ride.zone_seconds}
       <div class="zones" data-testid="zones">
         <h2>Heart Rate Zones</h2>
@@ -153,7 +162,7 @@
       </div>
     {/if}
     {#if ground === null}
-      <RouteShape line={ride.line} />
+      {#if ride.line.length > 1}<RouteShape line={ride.line} />{/if}
     {:else}
       <div class="map" data-testid="ride-map">
         {#if ground}
@@ -174,13 +183,16 @@
     {#if ride.graph.length > 1}
       <RideGraphs points={ride.graph} onPoint={(i) => (reading = i)} />
     {/if}
-    <label>
-      <input type="checkbox" bind:checked={trim} />
-      Leave Out the First and Last 200 m, to Keep Your Front Door Private
-    </label>
+    {#if !ride.imported}
+      <label>
+        <input type="checkbox" bind:checked={trim} />
+        Leave Out the First and Last 200 m, to Keep Your Front Door Private
+      </label>
+    {/if}
     {#if done}<Exported {done} strava={!ride.simulated && !ride.demo} onError={report} />{/if}
   {/if}
   <div class="actions">
+    {#if !ride?.imported}
     <button
       class="ghost"
       onclick={() => onRace(file)}
@@ -192,6 +204,7 @@
     <button class="ghost" onclick={save} disabled={busy || !ride}>
       {busy ? 'Exporting…' : 'Export FIT'}
     </button>
+    {/if}
     <button onclick={onClose} disabled={starting}>Done</button>
   </div>
 </section>

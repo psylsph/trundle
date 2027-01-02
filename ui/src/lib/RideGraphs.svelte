@@ -3,7 +3,7 @@
   // one reads them all there.
   import { keep } from './choices'
   import { formatDistance, formatDuration } from './format'
-  import { along, linePath, markLabel, marksAlong, nearest, recorded, scaleOf, type Along } from './graph'
+  import { along, hasDistance, linePath, markLabel, marksAlong, nearest, recorded, scaleOf, type Along } from './graph'
   import type { GraphPoint } from './types'
 
   interface Props {
@@ -13,7 +13,9 @@
   }
   let { points, onPoint }: Props = $props()
 
-  let by = $state<Along>(localStorage.getItem('graphBy') === 'distance' ? 'distance' : 'time')
+  let wanted = $state<Along>(localStorage.getItem('graphBy') === 'distance' ? 'distance' : 'time')
+  const far = $derived(hasDistance(points))
+  const by = $derived(far ? wanted : 'time')
   let picked = $state<number | null>(null)
 
   const end = $derived(along(points[points.length - 1], by) || 1)
@@ -26,7 +28,7 @@
     }),
   )
   const here = $derived(picked === null ? null : (points[picked] ?? null))
-  const where = $derived(here && `${formatDuration(here.time_s)}, ${formatDistance(here.distance_m)}`)
+  const where = $derived(here && `${formatDuration(here.time_s)}${here.distance_m === null ? '' : `, ${formatDistance(here.distance_m)}`}`)
 
   function pick(i: number | null) {
     picked = i
@@ -34,7 +36,7 @@
   }
 
   function choose(way: Along) {
-    by = way
+    wanted = way
     keep('graphBy', way)
   }
 
@@ -68,11 +70,13 @@
   <div class="top">
     <h2>Graphs</h2>
     <span class="muted" data-testid="graph-at">{where ?? 'Point at a graph to read it there.'}</span>
-    {#each [['time', 'By Time'], ['distance', 'By Distance']] as const as [way, label] (way)}
-      <button class={by === way ? 'chosen' : 'ghost'} aria-pressed={by === way} onclick={() => choose(way)}>
-        {label}
-      </button>
-    {/each}
+    {#if far}
+      {#each [['time', 'By Time'], ['distance', 'By Distance']] as const as [way, label] (way)}
+        <button class={by === way ? 'chosen' : 'ghost'} aria-pressed={by === way} onclick={() => choose(way)}>
+          {label}
+        </button>
+      {/each}
+    {/if}
   </div>
   <div class="plots">
     {#each graphs as { m, up, ticks, path } (m.name)}

@@ -34,6 +34,7 @@ dirs = "6"
 # The computer's own password store. "sync" and "crypto-rust": over D-Bus, which
 # Bluetooth needs already, with no OpenSSL.
 keyring = { version = "3.6.3", features = ["windows-native", "apple-native", "sync-secret-service", "crypto-rust"] }
+tauri-plugin-dialog = "2"
 
 [dev-dependencies]
 tempfile.workspace = true

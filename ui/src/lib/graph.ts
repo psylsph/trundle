@@ -17,7 +17,7 @@ export interface Measure {
 export const MEASURES: Measure[] = [
   { name: 'Height', unit: 'm', colour: '#9db4bf', of: (p) => p.height_m, fromZero: false, least: 20, digits: 0 },
   { name: 'Power', unit: 'W', colour: '#c98500', of: (p) => p.power_w, fromZero: true, least: 100, digits: 0 },
-  { name: 'Speed', unit: 'km/h', colour: '#3b93dd', of: (p) => p.speed_mps * 3.6, fromZero: true, least: 10, digits: 1 },
+  { name: 'Speed', unit: 'km/h', colour: '#3b93dd', of: (p) => p.speed_mps === null ? null : p.speed_mps * 3.6, fromZero: true, least: 10, digits: 1 },
   { name: 'Heart Rate', unit: 'bpm', colour: '#ee5a4a', of: (p) => p.heart_rate_bpm, fromZero: false, least: 30, digits: 0 },
   { name: 'Cadence', unit: 'rpm', colour: '#1fa38a', of: (p) => p.cadence_rpm, fromZero: true, least: 60, digits: 0 },
 ]
@@ -26,6 +26,9 @@ export const MEASURES: Measure[] = [
 export function recorded(points: GraphPoint[]): Measure[] {
   return MEASURES.filter((m) => points.some((p) => (m.fromZero ? m.of(p) : m.of(p) !== null)))
 }
+
+/** Whether it is known how far along each point was. */
+export const hasDistance = (points: GraphPoint[]) => points.some((p) => p.distance_m !== null)
 
 /** The first of 1, 2, 5, 10, 20… that is no less than `n`. */
 function round(n: number): number {
@@ -55,7 +58,7 @@ export function scaleOf(points: GraphPoint[], { of, fromZero, least }: Measure):
 
 export type Along = 'time' | 'distance'
 
-export const along = (p: GraphPoint, by: Along) => (by === 'time' ? p.time_s : p.distance_m)
+export const along = (p: GraphPoint, by: Along) => (by === 'time' ? p.time_s : (p.distance_m ?? 0))
 
 const SECONDS = [10, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 14400]
 

@@ -47,7 +47,19 @@ vi.mock('./lib/bridge', async (original) => ({
   deleteEngland: async () => {
     kept.england = false
   },
-  listRides: async () => [ride, ...pretend],
+  listRides: async () => [ride, ...pretend, ...elsewhere],
+  importLook: async (on: (p: number) => void) => {
+    on(40)
+    return { new: 1, no_file: 0, first_unix_ms: 1.5e12, last_unix_ms: 1.5e12, here: 0, twice: 2, other: 0, failed: ['3_mill.fit: it is damaged'] }
+  },
+  importRides: async () => {
+    elsewhere.push({
+      ...ride, file: '5.fit', started_unix_ms: 1.5e12, trainer: '', climbing_m: null, average_power_w: null,
+      imported: { kind: 'outdoor', name: 'Sunday With Friends', source: 'Garmin' },
+    })
+    return 1
+  },
+  importStop: async () => {},
   deleteSimulatedRides: async (files: string[]) => {
     const left = pretend.filter((r) => !files.includes((r as { file: string }).file))
     pretend.splice(0, pretend.length, ...left)
@@ -61,7 +73,11 @@ vi.mock('./lib/bridge', async (original) => ({
   quit: async () => {
     quits.push(1)
   },
-  rideDetail: async () => detail,
+  rideDetail: async (file: string) => {
+    const from = elsewhere.find((r) => r.file === file)
+    const none = { max_power_w: null, weighted_power_w: null, average_cadence_rpm: null }
+    return from ? { ...detail, ...from, ...none } : detail
+  },
   rideGround: async () => null,
   listStretches: async (simulated: boolean) =>
     simulated
@@ -244,6 +260,8 @@ const detail = vi.hoisted(() => ({
 }))
 
 const feels = vi.hoisted((): number[] => [])
+/** Rides brought in. */
+const elsewhere = vi.hoisted((): { file: string; [figure: string]: unknown }[] => [])
 /** Simulated rides besides the real one. */
 const pretend = vi.hoisted((): object[] => [])
 const saved = vi.hoisted((): string[] => [])
@@ -503,6 +521,38 @@ describe('deleting simulated rides', () => {
     await fireEvent.click(screen.getByText('Delete for Good'))
     await vi.waitFor(() => expect(screen.queryByText('Delete All Simulated Rides')).toBeNull())
     expect(screen.getAllByText('View').length).toBe(1)
+  })
+})
+
+describe('importing rides', () => {
+  it('shows what there is first, then lists the rides under their year', async () => {
+    const screen = await start()
+    await fireEvent.click(screen.getByText('Past Rides'))
+    await fireEvent.click(await screen.findByText('Import Rides'))
+    await fireEvent.click(screen.getByText('Choose Files'))
+    expect((await screen.findByTestId('found')).textContent).toBe('1 new ride, from 2017.')
+    expect(screen.getByText(/2 recordings are left out/)).toBeTruthy()
+    expect(screen.getByText(/3_mill/)).toBeTruthy()
+    expect(labels(screen.container).filter((l) => lowerCased(l).length)).toEqual([])
+    expect(elsewhere).toHaveLength(0)
+    await fireEvent.click(screen.getByText('Import 1 Ride'))
+    expect((await screen.findByTestId('added')).textContent).toContain('1 ride brought in.')
+    await fireEvent.click(screen.getByText('Done'))
+
+    // The latest year is the one shown.
+    await fireEvent.click(await screen.findByText('1970'))
+    expect(screen.queryByText('Sunday With Friends')).toBeNull()
+    await fireEvent.click(screen.getByText('2017'))
+    expect(screen.getByText('From Garmin')).toBeTruthy()
+    expect(screen.queryByText('Export FIT')).toBeNull()
+
+    await fireEvent.click(screen.getByText('View'))
+    await screen.findByText('Sunday With Friends')
+    expect(screen.getByText('Average Heart Rate')).toBeTruthy()
+    for (const gone of ['Top Power', 'Climbing', 'Race This Ride', 'Export FIT']) {
+      expect(screen.queryByText(gone)).toBeNull()
+    }
+    elsewhere.length = 0
   })
 })
 

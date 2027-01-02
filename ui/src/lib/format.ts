@@ -36,12 +36,16 @@ export function formatDuration(seconds: number): string {
 
 /** One line about a ride, e.g. `"12.34 km in 41:05, 120 m climbed, 182 W average"`. */
 export function describeRide(r: RideSummary): string {
-  const heart =
-    r.average_heart_rate_bpm === null ? '' : `, ${Math.round(r.average_heart_rate_bpm)} bpm average`
-  return (
-    `${formatDistance(r.distance_m)} in ${formatDuration(r.duration_s)}, ` +
-    `${Math.round(r.climbing_m)} m climbed, ${Math.round(r.average_power_w)} W average${heart}`
-  )
+  const time = formatDuration(r.duration_s)
+  const said = (n: number | null, unit: string) => (n === null ? null : `${Math.round(n)} ${unit}`)
+  return [
+    r.distance_m === null ? time : `${formatDistance(r.distance_m)} in ${time}`,
+    said(r.climbing_m, 'm climbed'),
+    said(r.average_power_w, 'W average'),
+    said(r.average_heart_rate_bpm, 'bpm average'),
+  ]
+    .filter(Boolean)
+    .join(', ')
 }
 
 /** Heart rate for the ride screen, or why there is none. */

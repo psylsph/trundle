@@ -10,6 +10,7 @@ import type {
   OpenArea,
   SavedAreas,
   Exported,
+  Found,
   Frame,
   HeartChoice,
   MadeRoute,
@@ -180,6 +181,24 @@ export async function connect(
 /** Finish the ride. Null if it never got going. */
 export async function disconnect(): Promise<RideSummary | null> {
   return invoke('disconnect')
+}
+
+/** Have the rider pick files and see what rides are in them; null if they did not, or stopped it. */
+export async function importLook(onPercent: (p: number) => void): Promise<Found | null> {
+  const progress = new Channel<number>()
+  progress.onmessage = onPercent
+  return invoke('import_look', { progress })
+}
+
+/** Bring in the rides just found; says how many that was, if it was stopped part way too. */
+export async function importRides(onPercent: (p: number) => void): Promise<number> {
+  const progress = new Channel<number>()
+  progress.onmessage = onPercent
+  return invoke('import_rides', { progress })
+}
+
+export async function importStop(): Promise<void> {
+  await invoke('import_stop')
 }
 
 export async function listRides(): Promise<RideSummary[]> {

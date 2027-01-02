@@ -2,6 +2,17 @@
 
 What each version of Trundle brought, newest first.
 
+## Not Yet Released
+
+### New
+
+- **Import Rides**, under Past Rides: bring in years of rides recorded elsewhere, from the zip file
+  Garmin sends when you ask for a copy of your data, or from FIT, TCX and GPX files. You see what is
+  in them before anything is added, and importing again adds only what is new. Each ride opens in the
+  Ride Summary with its figures and graphs, and its map if you have one of those roads. Everything is
+  read on your computer and sent nowhere.
+- Past Rides are listed by year.
+
 ## 2.7.0 (1 January 2027)
 
 ### New

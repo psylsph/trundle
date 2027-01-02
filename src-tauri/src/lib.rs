@@ -8,6 +8,7 @@
 mod backup;
 #[cfg(target_os = "linux")]
 mod gpu;
+mod history;
 mod migrate;
 mod naming;
 mod routes;
@@ -873,6 +874,7 @@ pub struct AppState {
     downloads: Arc<Mutex<Option<routes::Downloads>>>,
     last_export: Arc<Mutex<Option<PathBuf>>>,
     backup: Arc<backup::Backup>,
+    importing: Arc<history::Importing>,
 }
 
 impl AppState {
@@ -895,6 +897,7 @@ impl AppState {
             downloads: Arc::default(),
             last_export: Arc::default(),
             backup: Arc::default(),
+            importing: Arc::default(),
         })
     }
 
@@ -963,10 +966,10 @@ impl AppState {
     }
 
     /// The map with the most of a past ride on it, if that is most of the ride.
-    fn map_under(&self, samples: &[Sample]) -> Option<PathBuf> {
+    fn map_under(&self, places: &[[f64; 2]]) -> Option<PathBuf> {
         let on = |c: &Coverage| {
-            let held = |s: &&Sample| c.contains(s.position[0], s.position[1]);
-            samples.iter().filter(held).count()
+            let held = |p: &&[f64; 2]| c.contains(p[0], p[1]);
+            places.iter().filter(held).count()
         };
         let routes = self.route_maps().into_iter();
         let mut maps: Vec<_> = routes
@@ -977,7 +980,7 @@ impl AppState {
             maps.push((on(&home), self.area_dir()));
         }
         let (held, dir) = maps.into_iter().max_by_key(|m| m.0)?;
-        (held * 2 > samples.len()).then_some(dir)
+        (held * 2 > places.len()).then_some(dir)
     }
 
     /// Where the map being ridden is saved; between rides, home's.
@@ -1399,10 +1402,14 @@ fn save_unfinished(file: String, state: State<'_, AppState>) -> Result<Summary, 
     Ok(saved)
 }
 
-/// Past rides, newest first.
-#[tauri::command]
-fn list_rides(state: State<'_, AppState>) -> Vec<Summary> {
-    titled(&state, rides::finished(&state.rides_dir()))
+/// Past rides, newest first, and those brought in from elsewhere.
+#[tauri::command(async)]
+fn list_rides(state: State<'_, AppState>) -> Result<Vec<Summary>, String> {
+    let mut all = titled(&state, rides::finished(&state.rides_dir()));
+    let imported = state.history().all().map_err(|e| e.to_string())?;
+    all.extend(imported.into_iter().map(Summary::from));
+    all.sort_by_key(|r| std::cmp::Reverse(r.started_unix_ms));
+    Ok(all)
 }
 
 /// Delete rides made with the simulated bike; real ones are refused.
@@ -1722,8 +1729,11 @@ fn delete_route(name: String, state: State<'_, AppState>) -> Result<(), String> 
 }
 
 /// One past ride, for its summary screen.
-#[tauri::command]
+#[tauri::command(async)]
 fn ride_detail(file: String, state: State<'_, AppState>) -> Result<routes::RideDetail, String> {
+    if history::is_imported(&file) {
+        return history::detail(&state, &file);
+    }
     let dir = state.rides_dir();
     let ride = rides::read_finished(&dir, &file).map_err(|e| e.to_string())?;
     let summary = Summary::of(file, &ride);
@@ -1742,11 +1752,24 @@ struct RideGround {
 
 /// `None` if no map kept has most of the ride on it.
 fn ride_ground_of(state: &AppState, file: &str) -> Result<Option<RideGround>, String> {
-    let ride = rides::read_finished(&state.rides_dir(), file).map_err(|e| e.to_string())?;
-    let (roads, ground) = if ride.header.demo {
+    let (demo, places, track) = if history::is_imported(file) {
+        let Some(track) = history::track(state, file)? else {
+            return Ok(None);
+        };
+        (false, history::on_the_grid(&track), track)
+    } else {
+        let ride = rides::read_finished(&state.rides_dir(), file).map_err(|e| e.to_string())?;
+        let places = ride.samples.iter().map(|s| s.position).collect();
+        let track = rides::tracks(&ride.samples)
+            .into_iter()
+            .map(|piece| piece.into_iter().map(lonlat).collect())
+            .collect();
+        (ride.header.demo, places, track)
+    };
+    let (roads, ground) = if demo {
         (geojson_of(&demo_area()?), None)
     } else {
-        let Some(dir) = state.map_under(&ride.samples) else {
+        let Some(dir) = state.map_under(&places) else {
             return Ok(None);
         };
         let (area, coverage) = loader::load(&dir).map_err(|e| e.to_string())?;
@@ -1757,10 +1780,6 @@ fn ride_ground_of(state: &AppState, file: &str) -> Result<Option<RideGround>, St
         });
         (geojson_of(&area), ground)
     };
-    let track = rides::tracks(&ride.samples)
-        .into_iter()
-        .map(|piece| piece.into_iter().map(lonlat).collect())
-        .collect();
     Ok(Some(RideGround {
         roads,
         ground,
@@ -2804,7 +2823,7 @@ async fn let_go(bike: Bike) -> Result<(), String> {
 fn save_ride(recorder: Recorder) -> Result<Option<Summary>, ride_record::RecordError> {
     let path = recorder.finish()?;
     let summary = Summary::read(&path)?;
-    if summary.distance_m < MIN_RIDE_M {
+    if summary.distance_m.unwrap_or(0.0) < MIN_RIDE_M {
         std::fs::remove_file(&path)?;
         return Ok(None);
     }
@@ -3140,6 +3159,7 @@ pub fn run() {
         migrate::adopt_old_dir(&base, &context.config().identifier);
     }
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             // `TRUNDLE_DATA` moves settings and downloads elsewhere.
             let (data_dir, export_dir) = match std::env::var_os("TRUNDLE_DATA") {
@@ -3191,6 +3211,9 @@ pub fn run() {
             delete_simulated_rides,
             ride_detail,
             ride_ground,
+            history::import_look,
+            history::import_rides,
+            history::import_stop,
             list_stretches,
             list_ridden,
             add_route,
@@ -3392,17 +3415,10 @@ mod tests {
         );
 
         // So does the map behind its summary, if there is one.
-        let ridden = |points: &[[f64; 2]]| -> Vec<Sample> {
-            let at = |&position: &[f64; 2]| Sample {
-                position,
-                ..sample(&area, 0, 0.0)
-            };
-            points.iter().map(at).collect()
-        };
-        assert_eq!(state.map_under(&ridden(&near)), Some(state.area_dir()));
-        assert_eq!(state.map_under(&ridden(&far)), Some(own.clone()));
+        assert_eq!(state.map_under(&near), Some(state.area_dir()));
+        assert_eq!(state.map_under(&far), Some(own.clone()));
         let abroad: Vec<_> = near.iter().map(|&[e, n]| [e, n + 90_000.0]).collect();
-        assert_eq!(state.map_under(&ridden(&abroad)), None);
+        assert_eq!(state.map_under(&abroad), None);
         assert_eq!(state.map_under(&[]), None);
 
         // Another route saved under its name does not take over its map.
@@ -3609,7 +3625,7 @@ mod tests {
 
         let moved = Recorder::start(RideLog::create(dir.path(), &header).unwrap());
         moved.push(sample(&demo_area().unwrap(), 1, 60.0));
-        assert_eq!(save_ride(moved).unwrap().unwrap().distance_m, 400.0);
+        assert_eq!(save_ride(moved).unwrap().unwrap().distance_m, Some(400.0));
     }
 
     #[test]

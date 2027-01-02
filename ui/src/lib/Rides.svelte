@@ -1,12 +1,14 @@
 <script lang="ts">
   // Past rides, newest first, each exportable as a FIT file for Strava.
-  // Simulated ones can be deleted; real ones are kept.
+  // Simulated ones can be deleted; real ones are kept. Rides from elsewhere can be brought in.
   import { keep } from './choices'
   import { deleteSimulatedRides, exportRide, listRides } from './bridge'
   import Exported from './Exported.svelte'
+  import Import from './Import.svelte'
   import Ridden from './Ridden.svelte'
   import Stretches from './Stretches.svelte'
   import { describeRide, fileLabel, rideDate } from './format'
+  import { describeOrigin, inYear, yearsOf } from './history'
   import type { Exported as Done, RideSummary } from './types'
 
   interface Props {
@@ -19,7 +21,13 @@
   let rides = $state<RideSummary[] | null>(null)
   let trim = $state(true)
   let hideSim = $state(localStorage.getItem('hideSimulated') === 'true')
-  const shown = $derived((rides ?? []).filter((r) => !(hideSim && r.simulated)))
+  const listed = $derived((rides ?? []).filter((r) => !(hideSim && r.simulated)))
+  const years = $derived(yearsOf(listed))
+  /** The year asked for: with none, or none left in it, the latest. */
+  let asked = $state<number | null>(null)
+  const chosen = $derived(asked !== null && years.includes(asked) ? asked : years[0])
+  const shown = $derived(inYear(listed, chosen))
+  let importing = $state(false)
   let show = $state<'rides' | 'bests' | 'ridden'>('rides')
   /** The file of the ride being exported. */
   let busy = $state<string | null>(null)
@@ -33,13 +41,16 @@
     err = String(e)
   }
 
-  $effect(() => {
-    void arrived
+  const readAgain = () =>
     listRides()
       .then((r) => {
         rides = r
       })
       .catch(report)
+
+  $effect(() => {
+    void arrived
+    void readAgain()
   })
 
   async function remove(files: string[]) {
@@ -87,6 +98,13 @@
   {:else if show === 'ridden'}
   <Ridden />
   {:else}
+  {#if importing}
+    <Import onDone={readAgain} onClose={() => (importing = false)} />
+  {:else}
+    <div class="buttons">
+      <button class="ghost" onclick={() => (importing = true)}>Import Rides</button>
+    </div>
+  {/if}
   <label>
     <input type="checkbox" bind:checked={trim} />
     Leave Out the First and Last 200 m, to Keep Your Front Door Private
@@ -130,14 +148,23 @@
       onError={report}
     />
   {/if}
-  {#if rides && !shown.length}<p>{rides.length ? 'Only simulated rides so far.' : 'No rides yet.'}</p>{/if}
+  {#if rides && !listed.length}<p>{rides.length ? 'Only simulated rides so far.' : 'No rides yet.'}</p>{/if}
+  {#if years.length > 1}
+    <div class="buttons years" data-testid="years">
+      {#each years as year (year)}
+        <button class={year === chosen ? 'chosen' : 'ghost'} aria-pressed={year === chosen} onclick={() => (asked = year)}>
+          {year}
+        </button>
+      {/each}
+    </div>
+  {/if}
   <ul>
     {#each shown as ride (ride.file)}
       <li>
         <span>
           <b>{rideDate(ride.started_unix_ms)}</b>
-          {#if ride.simulated}<small>Simulated</small>{:else if ride.demo}<small>Demo Village</small
-            >{/if}
+          {#if describeOrigin(ride)}<small>{describeOrigin(ride)}</small>{/if}
+          {#if ride.imported?.name}<br />{ride.imported.name}{/if}
           <br />{describeRide(ride)}
         </span>
         <span class="buttons">
@@ -148,9 +175,11 @@
           <button class="ghost" onclick={() => (doomed = null)} disabled={busy !== null}>Keep</button>
           {:else}
           <button class="ghost" onclick={() => onOpen(ride.file)}>View</button>
-          <button class="ghost" onclick={() => save(ride)} disabled={busy !== null}>
-            {busy === ride.file ? 'Exporting…' : 'Export FIT'}
-          </button>
+          {#if !ride.imported}
+            <button class="ghost" onclick={() => save(ride)} disabled={busy !== null}>
+              {busy === ride.file ? 'Exporting…' : 'Export FIT'}
+            </button>
+          {/if}
           {#if ride.simulated}
             <button class="ghost" onclick={() => (doomed = ride.file)} disabled={busy !== null}>
               Delete
@@ -197,6 +226,9 @@
     display: flex;
     gap: 0.5rem;
     white-space: nowrap;
+  }
+  .years {
+    flex-wrap: wrap;
   }
   .all {
     flex-wrap: wrap;

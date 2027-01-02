@@ -44,18 +44,18 @@ pub struct RoutePreview {
     pub path: Vec<[f64; 4]>,
 }
 
-/// The figures and shape of one finished ride.
+/// The figures and shape of one finished ride. `None` is not known, never nought.
 #[derive(Debug, Serialize)]
 pub struct RideDetail {
     #[serde(flatten)]
     pub summary: Summary,
-    pub average_speed_mps: f64,
-    pub max_speed_mps: f64,
-    pub max_power_w: f64,
-    pub weighted_power_w: f64,
+    pub average_speed_mps: Option<f64>,
+    pub max_speed_mps: Option<f64>,
+    pub max_power_w: Option<f64>,
+    pub weighted_power_w: Option<f64>,
     /// The rider's FTP when they rode it, if they had set one.
     pub ftp_w: Option<u16>,
-    pub average_cadence_rpm: f64,
+    pub average_cadence_rpm: Option<f64>,
     pub max_heart_rate_bpm: Option<u8>,
     /// Seconds in each heart rate zone.
     pub zone_seconds: Option<[u32; 5]>,
@@ -67,18 +67,18 @@ pub struct RideDetail {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct GraphPoint {
     pub time_s: f64,
-    pub distance_m: f64,
+    pub distance_m: Option<f64>,
     /// `[lon, lat]`.
-    pub at: [f64; 2],
-    pub height_m: f64,
-    pub speed_mps: f64,
+    pub at: Option<[f64; 2]>,
+    pub height_m: Option<f64>,
+    pub speed_mps: Option<f64>,
     pub power_w: Option<f64>,
     pub cadence_rpm: Option<f64>,
     pub heart_rate_bpm: Option<f64>,
 }
 
 /// Most points in a graph: more than this is only jitter.
-const GRAPH_POINTS: usize = 600;
+pub const GRAPH_POINTS: usize = 600;
 
 fn graph(samples: &[Sample]) -> Vec<GraphPoint> {
     let mean = |piece: &[Sample], of: fn(&Sample) -> Option<f64>| {
@@ -91,10 +91,10 @@ fn graph(samples: &[Sample]) -> Vec<GraphPoint> {
             let last = piece.last()?;
             Some(GraphPoint {
                 time_s: last.elapsed_s,
-                distance_m: last.distance_m,
-                at: lonlat(last.position)?,
-                height_m: last.elevation_m,
-                speed_mps: mean(piece, |s| Some(s.speed_mps))?,
+                distance_m: Some(last.distance_m),
+                at: Some(lonlat(last.position)?),
+                height_m: Some(last.elevation_m),
+                speed_mps: mean(piece, |s| Some(s.speed_mps)),
                 // With the trainer out of touch, there is no telling.
                 power_w: mean(piece, |s| s.connected.then_some(s.power_w)),
                 cadence_rpm: mean(piece, |s| s.connected.then_some(s.cadence_rpm)),
@@ -658,12 +658,12 @@ pub fn detail(summary: Summary, ride: &Ride) -> RideDetail {
     // A point every few seconds is plenty to draw.
     let every = samples.len() / 1500 + 1;
     RideDetail {
-        average_speed_mps: summary.distance_m / summary.duration_s.max(1.0),
-        max_speed_mps: max(|s| s.speed_mps),
-        max_power_w: max(|s| s.power_w),
-        weighted_power_w: rides::weighted_power_w(samples),
+        average_speed_mps: summary.distance_m.map(|m| m / summary.duration_s.max(1.0)),
+        max_speed_mps: Some(max(|s| s.speed_mps)),
+        max_power_w: Some(max(|s| s.power_w)),
+        weighted_power_w: Some(rides::weighted_power_w(samples)),
         ftp_w: ride.header.ftp_w,
-        average_cadence_rpm: pedalled.iter().sum::<f64>() / pedalled.len().max(1) as f64,
+        average_cadence_rpm: Some(pedalled.iter().sum::<f64>() / pedalled.len().max(1) as f64),
         zone_seconds: rides::zone_seconds(ride),
         max_heart_rate_bpm: samples.iter().filter_map(|s| s.heart_rate_bpm).max(),
         line: samples

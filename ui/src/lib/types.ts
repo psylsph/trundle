@@ -301,23 +301,49 @@ export interface RideSummary {
   demo: boolean
   trainer: string
   duration_s: number
-  distance_m: number
-  climbing_m: number
-  average_power_w: number
+  /** Null is not known, never nought. */
+  distance_m: number | null
+  climbing_m: number | null
+  average_power_w: number | null
   average_heart_rate_bpm: number | null
   /** The saved GPX route followed, by name. */
   route: string | null
+  /** For a ride brought in from elsewhere. */
+  imported?: Origin | null
+}
+
+/** Where a ride came from, and what it was called there. */
+export interface Origin {
+  kind: 'outdoor' | 'indoor' | 'virtual' | 'e_bike'
+  name: string | null
+  /** The service; null for a file by itself. */
+  source: string | null
+}
+
+/** What there is to bring in. */
+export interface Found {
+  new: number
+  /** Of those, ones with only figures. */
+  no_file: number
+  first_unix_ms: number | null
+  last_unix_ms: number | null
+  here: number
+  /** Second recordings of a ride by another device. */
+  twice: number
+  /** Walks, swims and the like. */
+  other: number
+  failed: string[]
 }
 
 /** One finished ride, for its summary screen. Lines are `[lon, lat]`. */
 export interface RideDetail extends RideSummary {
-  average_speed_mps: number
-  max_speed_mps: number
-  max_power_w: number
-  weighted_power_w: number
+  average_speed_mps: number | null
+  max_speed_mps: number | null
+  max_power_w: number | null
+  weighted_power_w: number | null
   /** The FTP they had set when they rode it. */
   ftp_w: number | null
-  average_cadence_rpm: number
+  average_cadence_rpm: number | null
   max_heart_rate_bpm: number | null
   /** Seconds in each of the five heart rate zones. */
   zone_seconds: number[] | null
@@ -328,11 +354,11 @@ export interface RideDetail extends RideSummary {
 /** A few seconds of a ride. Null is not known, never nought. */
 export interface GraphPoint {
   time_s: number
-  distance_m: number
+  distance_m: number | null
   /** `[lon, lat]`. */
-  at: [number, number]
-  height_m: number
-  speed_mps: number
+  at: [number, number] | null
+  height_m: number | null
+  speed_mps: number | null
   power_w: number | null
   cadence_rpm: number | null
   heart_rate_bpm: number | null

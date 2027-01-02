@@ -56,7 +56,11 @@ window.__TAURI_INTERNALS__ = {
           roads: { type: 'FeatureCollection', features: [{ type: 'Feature', properties: { id: 1, name: 'Lane', class: 'tertiary', rough: false }, geometry: { type: 'LineString', coordinates: ride.line } }] } },
         ride_ground: window.noMap ? null : { ground: null, track: [ride.graph.map((p) => p.at)],
           roads: { type: 'FeatureCollection', features: [{ type: 'Feature', properties: { id: 1, name: 'Lane', class: 'tertiary', rough: false }, geometry: { type: 'LineString', coordinates: ride.line } }] } },
-        list_rides: [ride, { ...ride, file: 'b', simulated: true }], ride_detail: ride, list_routes: ['Sunday Loop', 'A Rather Long Name for a Route Through Several Villages'].map((title, i) => ({
+        list_rides: [ride, { ...ride, file: 'b', simulated: true },
+          ...Array.from({ length: 9 }, (_, i) => ({ ...ride, file: `${i}.fit`, started_unix_ms: -3e10 * (i + 1),
+            imported: { kind: 'virtual', name: 'A Rather Long Name for a Ride With Everybody Through Several Villages', source: 'Garmin' } }))],
+        import_look: { new: 2162, no_file: 1, first_unix_ms: 1.5e12, last_unix_ms: 1.79e12, here: 12, twice: 46, other: 224,
+          failed: ['a_rather_long_name_for_a_file_without_any_spaces_in_it_from_some_device_or_other.fit: it is damaged'] }, ride_detail: ride, list_routes: ['Sunday Loop', 'A Rather Long Name for a Route Through Several Villages'].map((title, i) => ({
           name: title, title, distance_m: 42000, saved_unix_ms: 1.79e12, ready: !i,
           line: ride.line.map(([x, y]) => [x - i / 2, y - i / 5]) })),
         plan_landmarks: { landmarks: [{ name: 'Tea Pot', kind: 'cafe', at: [-1.05, 51] }], problem: null },
@@ -211,6 +215,14 @@ class Layout(unittest.TestCase):
             for ask in ('Delete All', 'Keep'):
                 page.click(ask, '.rides li')
                 self.check_controls(page)
+            page.click('Import Rides', '[data-testid=import]')
+            self.check_controls(page)
+            page.click('Choose Files', '[data-testid=found]')
+            page.js("(document.querySelector('.import details').open = true)")
+            self.check_controls(page)
+            # The list keeps a good part of the room.
+            self.assertGreater(page.js("document.querySelector('.rides > ul').scrollHeight"), 100)
+            page.click('Not Now', '.rides li')
             page.click('Climbs and Sprints', '[data-testid=stretches] li')
             self.check_controls(page)
             page.click('Roads Ridden', '[data-testid=ridden]')

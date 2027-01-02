@@ -545,7 +545,7 @@ Downloads. intervals.icu gives planned workouts as `.zwo` through its API: a lis
 coming days inside Trundle, only if the rider uses it. That needs the same sign-in as
 uploading rides to it (Ride history and stats, below).
 
-### Ride history and stats (planned 2027-01-01; step 1 is out in 2.5.0, each later step waits for the rider's yes)
+### Ride history and stats (planned 2027-01-01; steps 1 to 3 are built, each later step waits for the rider's yes)
 
 Years of rides from Garmin, brought in once from the copy of a rider's data that Garmin sends
 on request, beside the rides made in Trundle: to look back on, to draw graphs from and to ride
@@ -553,31 +553,35 @@ again. It is all read on this computer. Strava came first in this plan, but on 2
 archive would not download and its API refused the rider's app as inactive; Garmin has the same
 rides. Neither service's API is used.
 
-**What the Garmin copy holds** is not yet known for certain. The rider asked for it on 2027-01-01;
-**look at the real one before building**, showing only counts and field names. Expected, and
-unchecked: a zip with more zips inside, of the files as recorded (mostly `.fit`), and JSON lists of
-activities with their names and kinds. Likely traps: FIT files that are not activities (daily
-health, settings), units in the JSON that are not metres and seconds, names of files that hold the
-account's email address (never to be kept, shown or logged), and activities with no file.
+**What the Garmin copy holds** (looked at 2027-01-02): a zip with six more inside, of 29,666 files. Only
+2,417 of the FIT files are activities, told by the kind in their first message; the rest are sleep, steps
+and settings. Lists in JSON give 2,430 activities with their names and kinds, 2,208 of them on a
+bike, in centimetres, milliseconds and tenths of a metre a second. Nothing links a file to its line
+in the list, so they are matched by start time and length. All but 3 rides have a file. File names hold
+the account's email address, which is never kept or shown. 46 rides are second recordings, by a watch,
+of a ride an app recorded more fully.
 
-**Bringing it in.** Import From Garmin, in Past Rides: pick the zip, see what is in it
+**Bringing it in.** Import Rides, in Past Rides: pick the zip, see what is in it
 (rides, years, how many are here already), then import with a bar and a Cancel button.
 - Cycling only: outdoor, indoor and e-bike rides. Runs, walks and swims are counted
   and left.
 - Figures come from the recorded files. Garmin's lists give only the name, the kind and
   which file, and the figures of rides with no file.
-- Again with a newer copy adds only what is new. A ride already made in Trundle and
-  uploaded elsewhere is known by its start time and length, and Trundle's own is kept.
+- Again with a newer copy adds only what is new. A ride is left out if rides that
+  are kept cover most of its riding time: one made in Trundle and uploaded elsewhere, or one
+  recorded by two devices, of which the one that measured more is kept. Stops do not count, as a
+  device left on overnight would seem to cover the next day's ride.
 - A file that cannot be read is listed by name at the end and does not stop the rest.
 - Single `.fit`, `.tcx` and `.gpx` files go in the same way, for rides after that copy, or from
   another service.
 
 **Keeping it.** `history/` in the data dir holds each original file, untouched, and
-`history.sqlite` a row for each ride with its figures. The database can always be made again
-from the files. Imported rides do not become `.ride` logs: those need BNG positions, which
+`history.sqlite` a row for each ride with its figures. Names and kinds come
+from Garmin's lists, so making the database again takes the zip. Imported rides do not become `.ride` logs: those need BNG positions, which
 only Great Britain has, a power for every second, and a road of the map, and a power that
-was never measured must not read as 0 W. Trundle's own rides get a row too, as
-the lists now read every log whole, which hundreds of rides would make slow.
+was never measured must not read as 0 W. Trundle's own rides are
+to get a row too, with the stats (step 4): the lists still read every log whole, which hundreds of rides would
+make slow. `history/` is not backed up to Google Drive: the zip is its copy.
 
 **Looking at a ride.** Past Rides lists both kinds, by year, with where each is from. An
 imported ride opens in the summary screen with its map, and every ride gets a graph of heart
@@ -612,7 +616,7 @@ Climbs and Sprints leaves them out: wind, traffic and GPS make those times anoth
 
 **In the code:** readers for FIT, TCX and GPX with times, the archive, and the database in
 `ride-record` (`fitparser` moves from the tests to the app; `zip`, `quick-xml`, `flate2` and
-`rusqlite` are added there, `csv` only if Garmin's copy needs it). The figures (best power, estimated FTP, load) are pure functions in
+`rusqlite` are added there). The figures (best power, estimated FTP, load) are pure functions in
 `ride-record::stats`. Samples are put on a one-second clock first, as many devices record only
 now and then, and a gap of over 10 s is a stop. The zip is read in place: names inside it are
 never used as paths, and there are limits to how large a file may unpack and how deep zips may nest. Tests use made-up
@@ -620,7 +624,7 @@ files only: **the rider's archive, which shows their home, never goes in the rep
 
 **Order**, each of use by itself
 1. Backup to Google Drive, and restore (below). Out in 2.5.0.
-2. The import from Garmin, and imported rides in the Past Rides list.
+2. The import from Garmin, and imported rides in the Past Rides list. Built 2027-01-02.
 3. The map and graphs of a ride.
 4. Stats: distance, time and climbing; then heart rate; then power and FTP.
 5. Routes from past rides, and outdoor rides in Roads Ridden and Fill In the Map.
