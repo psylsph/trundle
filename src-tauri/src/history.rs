@@ -40,7 +40,7 @@ fn words(e: impl std::fmt::Display) -> String {
 }
 
 /// When each ride was that is here already, simulated ones aside.
-fn here(state: &AppState) -> Result<Vec<Span>, String> {
+pub fn here(state: &AppState) -> Result<Vec<Span>, String> {
     let imported = state.history().all().map_err(words)?;
     let ours = rides::finished(&state.rides_dir()).into_iter();
     Ok(ours
@@ -116,10 +116,12 @@ pub async fn import_rides(
 ) -> Result<usize, String> {
     let found = state.importing.found.lock().unwrap().take();
     let found = found.ok_or("choose the file again")?;
-    watched(&state, progress, move |state, on| {
+    let brought = watched(&state, progress, move |state, on| {
         found.bring_in(&state.history(), on).map_err(words)
-    })
-    .await?
+    });
+    let brought = brought.await?;
+    state.backup.soon();
+    brought
 }
 
 #[tauri::command]

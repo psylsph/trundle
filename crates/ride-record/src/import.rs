@@ -27,7 +27,7 @@ use crate::read::{self, ENDINGS};
 /// Zips within zips: Garmin's has one inside another.
 const DEEPEST: usize = 3;
 /// The largest file unpacked. A day's ride is a few megabytes.
-const FILE_MOST: u64 = 128 << 20;
+pub(crate) const FILE_MOST: u64 = 128 << 20;
 /// The largest zip within a zip, which has to fit in memory.
 const ZIP_MOST: u64 = 4 << 30;
 /// The names of Garmin's lists end like this.
@@ -59,7 +59,7 @@ pub type Progress<'a> = &'a dyn Fn(f64) -> bool;
 /// Whether rides that are kept cover most of another: then that is a second recording of
 /// them, as nobody rides two at once. Starts and ends differ with the device, and when
 /// the ends are cut off to hide a home.
-fn covered(kept: impl Iterator<Item = Span>, other: Span) -> bool {
+pub(crate) fn covered(kept: impl Iterator<Item = Span>, other: Span) -> bool {
     let shared = |a: Span| (a.1.min(other.1) - a.0.max(other.0)).max(0);
     kept.map(shared).sum::<i64>() * 2 > other.1 - other.0
 }
@@ -485,7 +485,7 @@ fn walk_zip<R: Read + Seek>(
 }
 
 /// What a zip says of its sizes is not to be trusted.
-fn up_to(most: u64, from: impl Read) -> Result<Vec<u8>, String> {
+pub(crate) fn up_to(most: u64, from: impl Read) -> Result<Vec<u8>, String> {
     let mut bytes = Vec::new();
     from.take(most + 1)
         .read_to_end(&mut bytes)

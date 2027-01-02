@@ -105,7 +105,7 @@ pub struct Activity {
 }
 
 /// The figures of a ride.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Figures {
     /// Stops left out.
     pub duration_s: f64,

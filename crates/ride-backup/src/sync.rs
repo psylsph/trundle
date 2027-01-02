@@ -58,12 +58,13 @@ impl Report {
         match kind {
             Kind::Ride => self.rides += 1,
             Kind::Route => self.routes += 1,
-            Kind::Settings => {}
+            // Only who made it knows how many rides are in it.
+            Kind::Settings | Kind::History => {}
         }
     }
 
     /// Carry on past a file that alone is at fault; stop for anything else.
-    fn fail(&mut self, name: &str, e: BackupError) -> Result<(), BackupError> {
+    pub fn fail(&mut self, name: &str, e: BackupError) -> Result<(), BackupError> {
         if !e.is_one_file() {
             return Err(e);
         }
@@ -124,7 +125,7 @@ pub async fn back_up(
 pub type Keep<'a> = &'a mut (dyn FnMut(&Remote, Vec<u8>) -> Result<(), String> + Send);
 
 /// Fetch files of these kinds that are not in `held`, and hand them to `keep`: rides, then
-/// routes, then settings from the newest back.
+/// routes, then settings from the newest back, then the large bundles.
 pub async fn restore(
     cloud: &dyn Cloud,
     kinds: &[Kind],

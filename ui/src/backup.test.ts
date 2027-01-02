@@ -12,6 +12,7 @@ const off: BackupStatus = {
   done: 0,
   total: 0,
   last_unix_ms: null,
+  covers: null,
   simulated: false,
   share: true,
   arrived: 0,
@@ -94,7 +95,7 @@ describe('backup', () => {
   it('says what is sent before anyone signs in, then sends', async () => {
     const screen = await open()
     const button = await screen.findByText('Sign In with Google')
-    expect(screen.container.textContent).toContain('your weight and where home is')
+    expect(screen.container.textContent).toContain('your weight, heart rate, where home is')
     expect(world.calls).toEqual([])
     await fireEvent.click(button)
     expect((await screen.findByTestId('backup-said')).textContent).toBe(
@@ -102,6 +103,20 @@ describe('backup', () => {
     )
     expect(world.calls).toEqual(['sign in', 'send'])
     expect((await screen.findByTestId('backup-last')).textContent).toContain('Last backed up on 1 Jan 1970')
+  })
+
+  it('says how much has a copy, once that is known', async () => {
+    world.status = { ...on }
+    const before = await open()
+    await before.findByTestId('backup-last')
+    expect(before.queryByTestId('backup-covers')).toBeNull()
+    before.unmount()
+    world.status = { ...on, covers: { rides: 2168, routes: 1 } }
+    const screen = await open()
+    const covers = (await screen.findByTestId('backup-covers')).textContent
+    expect(covers?.replace(/\s+/g, ' ').trim()).toBe(
+      '2,168 rides, 1 route and your settings are in Google Drive.',
+    )
   })
 
   it('sends nothing when signing in is stopped', async () => {

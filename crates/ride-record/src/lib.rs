@@ -6,9 +6,10 @@
 //! - [`rides`] — past and unfinished rides, and ride summaries
 //! - [`fit`] — FIT export
 //! - [`import`] — rides recorded elsewhere, read by [`read`] as [`activity`]s and
-//!   kept in [`history`]
+//!   kept in [`history`], and packed for a copy elsewhere by [`bundle`]
 
 pub mod activity;
+pub mod bundle;
 pub mod fit;
 pub mod history;
 pub mod import;
@@ -35,6 +36,8 @@ pub enum RecordError {
     Database(#[from] rusqlite::Error),
     #[error("that ride could not be read: {0}")]
     Unreadable(String),
+    #[error("a copy of imported rides could not be read: {0}")]
+    Bundle(String),
     #[error("the ride recorder stopped unexpectedly")]
     Stopped,
 }

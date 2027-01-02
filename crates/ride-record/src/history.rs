@@ -15,7 +15,7 @@ const COLUMNS: &str = "file, started_unix_ms, kind, name, source, duration_s, \
                        distance_m, climbing_m, average_power_w, average_heart_rate_bpm";
 
 /// A ride brought in, by its figures.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Imported {
     /// Identifies the ride. Its file's name, unless it ends in [`NO_FILE`].
     pub file: String,
@@ -55,7 +55,7 @@ pub const NO_FILE: &str = "listed";
 
 /// The folder they are kept in. Nothing is made there until something is added.
 pub struct History {
-    dir: PathBuf,
+    pub(crate) dir: PathBuf,
 }
 
 impl History {
@@ -64,7 +64,7 @@ impl History {
     }
 
     /// `None` if nothing was ever brought in.
-    fn open(&self) -> Result<Option<Connection>, RecordError> {
+    pub(crate) fn open(&self) -> Result<Option<Connection>, RecordError> {
         let path = self.dir.join(DATABASE);
         Ok(path.exists().then(|| Connection::open(path)).transpose()?)
     }

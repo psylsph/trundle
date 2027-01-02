@@ -4,11 +4,12 @@
 //! Rides and routes also go the other way by themselves, unless the rider says not, so
 //! that every copy of Trundle signed in to the same Drive has them all. One deleted here
 //! is not fetched again, and simulated rides come only where they are backed up too.
+//! Imported rides go in bundles of many (`ride_record::bundle`), last, as they are large.
 //!
 //! Nothing is sent until the rider signs in. Maps are never sent, as they can be
 //! made again. Putting back only ever adds: nothing here is overwritten.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::Path;
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -24,7 +25,7 @@ use serde::{Deserialize, Serialize};
 use tauri::State;
 use tokio::sync::{Mutex as AsyncMutex, Notify};
 
-use crate::{AppState, routes};
+use crate::{AppState, history, routes};
 
 /// After Trundle opens, once its own start is out of the way.
 const AT_START: Duration = Duration::from_secs(15);
@@ -79,6 +80,11 @@ impl Backup {
         self.wake.notify_one();
     }
 
+    /// Stop for a ride, which needs the computer more. The rest goes after it.
+    pub fn give_way(&self) {
+        self.cancel.notify_waiters();
+    }
+
     /// Say what is being done for as long as the answer is held.
     fn working(&self, what: &'static str) -> Working<'_> {
         let mut now = self.now.lock().unwrap();
@@ -112,6 +118,8 @@ struct Kept {
     computer: String,
     on: bool,
     last_unix_ms: Option<i64>,
+    /// What had a copy then.
+    covers: Option<Covers>,
     /// Rides on the simulated bike go, and come, too.
     simulated: bool,
     /// Rides and routes from the rider's other computers are not fetched.
@@ -122,6 +130,23 @@ struct Kept {
     seen: BTreeSet<String>,
     /// Checksums of others' simulated rides, left where they are until wanted.
     passed_over: BTreeSet<String>,
+}
+
+/// Rides and routes here that have a copy in the cloud.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+struct Covers {
+    rides: usize,
+    routes: usize,
+}
+
+/// As it is once everything has been sent.
+fn covers(state: &AppState, simulated: bool) -> Result<Covers, String> {
+    let ours = rides::finished(&state.rides_dir()).into_iter();
+    let ours = ours.filter(|r| simulated || !r.simulated).count();
+    Ok(Covers {
+        rides: ours + state.history().all().map_err(words)?.len(),
+        routes: routes::saved(&state.routes_dir()).len(),
+    })
 }
 
 fn words(e: impl std::fmt::Display) -> String {
@@ -252,7 +277,8 @@ fn corrections(path: &Path) -> Option<BTreeMap<String, String>> {
     }
 }
 
-/// Everything here that could have a copy; `simulated` to take in those rides.
+/// Everything here that could have a copy, but for imported rides; `simulated` to take in
+/// those rides.
 fn gather(state: &AppState, simulated: bool) -> Result<Vec<Item>, String> {
     let (rides_dir, routes_dir) = (state.rides_dir(), state.routes_dir());
     let mut all: Vec<Item> = rides::finished(&rides_dir)
@@ -302,14 +328,14 @@ fn write(path: &Path, bytes: &[u8]) -> Result<(), String> {
         })
 }
 
-/// Keep one file that came back. `rider` becomes true with the first settings that bring
-/// the rider and home, and older ones then leave those alone.
+/// Keep one file that came back, and say how many rides were in it. `rider` becomes true with
+/// the first settings that bring the rider and home, and older ones then leave those alone.
 fn put_back(
     state: &AppState,
     remote: &Remote,
     bytes: &[u8],
     rider: &mut bool,
-) -> Result<(), String> {
+) -> Result<usize, String> {
     match remote.kind {
         Kind::Ride => {
             let number = remote.name.strip_suffix(".ride").unwrap_or_default();
@@ -324,6 +350,7 @@ fn put_back(
                 return Err("a different ride of this name is here already".into());
             }
             write(&path, bytes)?;
+            return Ok(1);
         }
         Kind::Route => {
             let xml = std::str::from_utf8(bytes).map_err(words)?;
@@ -331,7 +358,71 @@ fn put_back(
             routes::save(&state.routes_dir(), &remote.name, xml).map_err(words)?;
         }
         Kind::Settings => put_back_settings(state, bytes, rider)?,
+        Kind::History => {
+            let here = history::here(state)?;
+            let kept = state.history().unpack(&remote.sha256, bytes, &here);
+            return kept.map_err(words);
+        }
     }
+    Ok(0)
+}
+
+/// Bundles of imported rides that are here already.
+fn bundles(state: &AppState) -> Result<sync::Sums, String> {
+    let here = state.history().bundles_here().map_err(words)?;
+    Ok(here.into_iter().map(|sum| (Kind::History, sum)).collect())
+}
+
+async fn off_thread<T: Send + 'static>(
+    state: &AppState,
+    work: impl FnOnce(&AppState) -> Result<T, String> + Send + 'static,
+) -> Result<T, BackupError> {
+    let state = state.clone();
+    tauri::async_runtime::spawn_blocking(move || work(&state))
+        .await
+        .map_err(|e| BackupError::Io(e.to_string()))?
+        .map_err(BackupError::Io)
+}
+
+/// Send the imported rides that are in no bundle there, and add to the report. To be done
+/// after [`fetch_new`]: another computer may have sent the same ones.
+async fn send_history(
+    state: &AppState,
+    cloud: &dyn Cloud,
+    report: &mut Report,
+    progress: sync::Progress<'_>,
+) -> Result<(), BackupError> {
+    let there = cloud.list().await?.into_iter();
+    let there: HashSet<String> = there
+        .filter(|r| r.kind == Kind::History)
+        .map(|r| r.sha256)
+        .collect();
+    let groups = off_thread(state, move |s| s.history().unbundled(&there).map_err(words)).await?;
+    let (mut done, total) = (0, groups.iter().map(Vec::len).sum());
+    for group in groups {
+        progress(done, total);
+        let n = group.len();
+        done += n;
+        let packed = off_thread(state, move |s| {
+            let history = s.history();
+            let (name, bytes) = history.pack(&group).map_err(words)?;
+            let files = group.iter().map(|r| r.file.as_str());
+            history.note_bundle(&sha256(&bytes), files).map_err(words)?;
+            Ok((name, bytes))
+        });
+        let (name, sent) = match packed.await {
+            Ok((name, bytes)) => {
+                let sent = cloud.add(Kind::History, &name, &bytes).await;
+                (name, sent)
+            }
+            Err(e) => ("Imported rides".into(), Err(e)),
+        };
+        match sent {
+            Ok(()) => report.rides += n,
+            Err(e) => report.fail(&name, e)?,
+        }
+    }
+    progress(total, total);
     Ok(())
 }
 
@@ -358,6 +449,7 @@ async fn fetch_new(
         held.extend(kept.seen.iter().map(|sum| (kind, sum.clone())));
     }
     held.extend(unwanted(state, &kept).map_err(io)?);
+    held.extend(bundles(state).map_err(io)?);
     let mut take = |remote: &Remote, bytes: Vec<u8>| {
         if pass_over(state, &mut kept, remote, &bytes)? {
             return Ok(());
@@ -366,12 +458,15 @@ async fn fetch_new(
             let theirs: Bundle = serde_json::from_slice(&bytes).map_err(words)?;
             routes::adopt_titles(&state.routes_dir(), &theirs.titles).map_err(words)?;
         } else {
-            put_back(state, remote, &bytes, &mut false)?;
-            match remote.kind {
-                Kind::Ride => came.rides += 1,
-                _ => came.routes += 1,
+            let rides = put_back(state, remote, &bytes, &mut false)?;
+            let routes = usize::from(remote.kind == Kind::Route);
+            came.rides += rides;
+            came.routes += routes;
+            state.backup.now.lock().unwrap().arrived += rides + routes;
+            if remote.kind == Kind::History {
+                // The rides themselves know what they came in.
+                return Ok(());
             }
-            state.backup.now.lock().unwrap().arrived += 1;
         }
         kept.seen.insert(remote.sha256.clone());
         // Each at once, as the rider can stop this at any time.
@@ -426,11 +521,7 @@ fn now_ms() -> i64 {
 }
 
 async fn gathered(state: &AppState, simulated: bool) -> Result<Vec<Item>, BackupError> {
-    let state = state.clone();
-    tauri::async_runtime::spawn_blocking(move || gather(&state, simulated))
-        .await
-        .map_err(|e| BackupError::Io(e.to_string()))?
-        .map_err(BackupError::Io)
+    off_thread(state, move |s| gather(s, simulated)).await
 }
 
 /// Send what is new, then fetch rides and routes from elsewhere: what was sent, and what
@@ -444,8 +535,10 @@ async fn back_up(state: &AppState) -> Result<Option<(Report, Came)>, BackupError
         let drive = drive(&kept).await?;
         let items = gathered(state, kept.simulated).await?;
         let progress = |done, total| state.backup.progress(done, total);
-        let sent = sync::back_up(&drive, &items, &progress).await?;
-        Ok((sent, fetch_new(state, &drive, &progress).await?))
+        let mut sent = sync::back_up(&drive, &items, &progress).await?;
+        let came = fetch_new(state, &drive, &progress).await?;
+        send_history(state, &drive, &mut sent, &progress).await?;
+        Ok((sent, came))
     };
     let done = tokio::select! {
         done = work => done,
@@ -455,6 +548,7 @@ async fn back_up(state: &AppState) -> Result<Option<(Report, Came)>, BackupError
         Ok((report, _)) if report.failed.is_empty() => {
             let mut kept = kept(state).map_err(io)?;
             kept.last_unix_ms = Some(now_ms());
+            kept.covers = Some(covers(state, kept.simulated).map_err(io)?);
             keep(state, &kept).map_err(io)?;
             state.backup.settle(None);
         }
@@ -505,6 +599,8 @@ pub struct Status {
     done: usize,
     total: usize,
     last_unix_ms: Option<i64>,
+    /// What had a copy then. `None` if that was before this was kept.
+    covers: Option<Covers>,
     problem: Option<Problem>,
     simulated: bool,
     /// Rides and routes come from the rider's other computers.
@@ -530,6 +626,7 @@ pub fn backup_status(state: State<'_, AppState>) -> Result<Status, String> {
         done: now.done,
         total: now.total,
         last_unix_ms: kept.last_unix_ms,
+        covers: kept.covers,
         simulated: kept.simulated,
         share: !kept.apart,
         arrived: now.arrived,
@@ -613,16 +710,17 @@ async fn restore(
     // Simulated ones too: they are here, so they are not missing.
     let mut held = sync::sums(&gathered(state, true).await?);
     held.extend(unwanted(state, &kept).map_err(io)?);
-    let mut passed = 0;
+    held.extend(bundles(state).map_err(io)?);
+    let mut rides = 0;
     let mut take = |remote: &Remote, bytes: Vec<u8>| {
         if pass_over(state, &mut kept, remote, &bytes)? {
-            passed += 1;
             return Ok(());
         }
-        put_back(state, remote, &bytes, rider)
+        rides += put_back(state, remote, &bytes, rider)?;
+        Ok(())
     };
     let mut report = sync::restore(cloud, &Kind::ALL, held, &mut take, progress).await?;
-    report.rides -= passed;
+    report.rides = rides;
     Ok(report)
 }
 
@@ -683,6 +781,7 @@ pub async fn backup_off(state: State<'_, AppState>) -> Result<(), String> {
     // Off first: it must stay off even if the password store will not open.
     kept.on = false;
     kept.last_unix_ms = None;
+    kept.covers = None;
     keep(&state, &kept)?;
     state.backup.settle(None);
     vault(&kept.computer, |e| match e.delete_credential() {
@@ -696,6 +795,8 @@ pub async fn backup_off(state: State<'_, AppState>) -> Result<(), String> {
 mod tests {
     use ride_backup::pretend::PretendCloud;
     use ride_data::store::HomeChoice;
+    use ride_record::activity::{self, Figures};
+    use ride_record::history::{Imported, Origin};
     use ride_record::log::{Header, RideLog, Sample};
 
     use super::*;
@@ -917,6 +1018,97 @@ mod tests {
         assert_eq!(fetched(&one).await, (0, vec!["2.ride".to_string()]));
     }
 
+    fn import(state: &AppState, rides: std::ops::Range<i64>) {
+        let history = state.history();
+        let adding = history.adding().unwrap();
+        for day in rides {
+            let ride = Imported {
+                file: format!("{day}-a.fit"),
+                started_unix_ms: 1_700_000_000_000 + day * 86_400_000,
+                origin: Origin {
+                    kind: activity::Kind::Outdoor,
+                    name: Some(format!("Day {day}")),
+                    source: None,
+                },
+                figures: Figures {
+                    duration_s: 600.0,
+                    ..Figures::default()
+                },
+            };
+            adding.add(&ride, Some(b"fit")).unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn imported_rides_are_sent_once_and_reach_the_other_computer() {
+        let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (one, two) = (computer(a.path()), computer(b.path()));
+        let cloud = PretendCloud::default();
+        // As each does by itself: how many rides went, and how many came.
+        let turn = async |who: &AppState| {
+            let came = fetch_new(who, &cloud, &|_, _| {}).await.unwrap();
+            let mut sent = Report::default();
+            send_history(who, &cloud, &mut sent, &|_, _| {})
+                .await
+                .unwrap();
+            (sent.rides, came.rides, sent.failed.len())
+        };
+        assert_eq!(turn(&one).await, (0, 0, 0));
+        import(&one, 0..5);
+        // Brought in on both before either knew of the other.
+        import(&two, 3..5);
+        *cloud.trouble.lock().unwrap() = Some((
+            "2023-11-14 to 2023-11-18.zip".into(),
+            BackupError::Refused("no".into()),
+        ));
+        assert_eq!(turn(&one).await, (0, 0, 1));
+        *cloud.trouble.lock().unwrap() = None;
+        assert_eq!(turn(&one).await, (5, 0, 0));
+        assert_eq!(turn(&one).await, (0, 0, 0));
+        assert_eq!(turn(&two).await, (0, 3, 0));
+        assert_eq!(two.backup.now.lock().unwrap().arrived, 3);
+        assert_eq!(two.history().all().unwrap(), one.history().all().unwrap());
+        assert_eq!(cloud.names().len(), 1);
+
+        // Only what is new goes the other way.
+        import(&two, 5..6);
+        assert_eq!(turn(&two).await, (1, 0, 0));
+        assert_eq!(turn(&one).await, (0, 1, 0));
+        assert_eq!(turn(&two).await, (0, 0, 0));
+        let all = Covers {
+            rides: 6,
+            routes: 0,
+        };
+        assert_eq!(covers(&one, false).unwrap(), all);
+
+        // And all to a new one, or one that lost them.
+        std::fs::remove_dir_all(one.data_dir.join("history")).unwrap();
+        assert_eq!(fetch(&one, &cloud).await.0.rides, 6);
+        assert_eq!(fetch(&one, &cloud).await.0, Report::default());
+    }
+
+    #[tokio::test]
+    async fn computers_kept_apart_send_imported_rides_but_fetch_none() {
+        let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (one, two) = (computer(a.path()), computer(b.path()));
+        let cloud = PretendCloud::default();
+        let apart = Kept {
+            apart: true,
+            ..kept(&two).unwrap()
+        };
+        keep(&two, &apart).unwrap();
+        import(&one, 0..2);
+        import(&two, 7..8);
+        for who in [&one, &two] {
+            fetch_new(who, &cloud, &|_, _| {}).await.unwrap();
+            send_history(who, &cloud, &mut Report::default(), &|_, _| {})
+                .await
+                .unwrap();
+        }
+        assert_eq!(cloud.names().len(), 2);
+        assert_eq!(two.history().all().unwrap().len(), 1);
+    }
+
     #[test]
     fn a_choice_made_before_rides_were_shared_still_holds() {
         let old: Kept = serde_json::from_str(r#"{"routes_apart":true}"#).unwrap();
@@ -1014,6 +1206,7 @@ mod tests {
             (Kind::Ride, ".ride"),
             (Kind::Route, "a.gpx"),
             (Kind::Settings, "settings-1.json"),
+            (Kind::History, "2020-01-01.zip"),
         ] {
             let remote = Remote {
                 id: "1".into(),

@@ -1,7 +1,7 @@
 <script lang="ts">
   // Copies of rides, routes and settings in the rider's own Google Drive.
   import { backupCancel, backupChoose, backupNow, backupOff, backupRestore, backupSignIn, backupStatus } from './bridge'
-  import { rideDate } from './format'
+  import { count, rideDate } from './format'
   import type { BackupStatus, Restored } from './types'
 
   interface Props {
@@ -46,7 +46,6 @@
     }
   }
 
-  const count = (n: number, what: string) => `${n} ${what}${n === 1 ? '' : 's'}`
   const both = (r: { rides: number; routes: number }) =>
     `${count(r.rides, 'ride')} and ${count(r.routes, 'route')}`
 
@@ -104,7 +103,7 @@
       added by themselves after each ride.
     </p>
     <ul>
-      <li>It sends your rides (not simulated ones), routes and settings, which include your weight and where home is.</li>
+      <li>It sends your rides (not simulated ones), rides you imported, routes and settings. They include your weight, heart rate, where home is and where you rode.</li>
       <li>Rides and routes appear in every copy of Trundle signed in to the same Drive, unless you turn that off.</li>
       <li>Trundle can see only the files it made, and nothing else in your Drive.</li>
       <li>Maps are not sent, as they can be downloaded again.</li>
@@ -124,6 +123,12 @@
         : 'On, and not backed up yet.'}
       New rides are added by themselves, to the Trundle Backup folder in your Google Drive.
     </p>
+    {#if status.covers}
+      <p data-testid="backup-covers">
+        {count(status.covers.rides, 'ride')}, {count(status.covers.routes, 'route')} and your settings
+        are in Google Drive.
+      </p>
+    {/if}
     {#if status.problem && !busy}
       <p class="err" data-testid="backup-problem">{status.problem.said}</p>
     {/if}
@@ -168,7 +173,7 @@
   {#if status?.working && status.working !== 'sign_in'}
     <p data-testid="backup-progress">
       {status.working === 'restoring' ? 'Bringing back' : 'Checking and copying'}{status.total
-        ? `: ${status.done} of ${status.total} files`
+        ? `: ${status.done.toLocaleString('en-GB')} of ${count(status.total, 'file')}`
         : '…'}
     </p>
     <progress max={status.total || 1} value={status.total ? status.done : undefined}></progress>

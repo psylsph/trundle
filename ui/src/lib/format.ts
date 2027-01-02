@@ -79,6 +79,10 @@ export function trainingLoad(seconds: number, weightedW: number, ftpW: number): 
   return (seconds / 3600) * (weightedW / ftpW) ** 2 * 100
 }
 
+/** How many there are, e.g. "2,162 rides". */
+export const count = (n: number, one: string, many = `${one}s`) =>
+  `${n.toLocaleString('en-GB')} ${n === 1 ? one : many}`
+
 /** When a ride started, e.g. "29 Dec 2026, 10:48". */
 export function rideDate(unixMs: number): string {
   return new Date(unixMs).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })

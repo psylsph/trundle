@@ -2766,6 +2766,7 @@ async fn connect(
     state.messages.lock().unwrap().clear();
     state.strap_events.lock().unwrap().clear();
     *state.session.lock().await = Some(session);
+    state.backup.give_way();
     Ok(info)
 }
 

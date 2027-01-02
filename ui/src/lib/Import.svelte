@@ -73,7 +73,8 @@
     {:else}
       <p>
         Bring in rides recorded by other devices and apps: the zip file Garmin sends when you ask for
-        a copy of your data, or FIT, TCX and GPX files. They are read on this computer and sent nowhere.
+        a copy of your data, or FIT, TCX and GPX files. They are read on this computer, and go nowhere
+        else unless Backup is on, which copies them to your own Google Drive.
       </p>
     {/if}
     <div class="buttons">

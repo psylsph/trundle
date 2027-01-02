@@ -43,10 +43,12 @@ pub enum Kind {
     Ride,
     Route,
     Settings,
+    /// Many rides recorded elsewhere, in one zip.
+    History,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 3] = [Kind::Ride, Kind::Route, Kind::Settings];
+    pub const ALL: [Kind; 4] = [Kind::Ride, Kind::Route, Kind::Settings, Kind::History];
 
     /// The folder it goes in.
     pub fn folder(self) -> &'static str {
@@ -54,6 +56,7 @@ impl Kind {
             Kind::Ride => "Rides",
             Kind::Route => "Routes",
             Kind::Settings => "Settings",
+            Kind::History => "Imported Rides",
         }
     }
 
@@ -63,6 +66,7 @@ impl Kind {
             Kind::Ride => "ride",
             Kind::Route => "route",
             Kind::Settings => "settings",
+            Kind::History => "history",
         }
     }
 }

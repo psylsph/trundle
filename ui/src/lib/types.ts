@@ -538,6 +538,8 @@ export interface BackupStatus {
   done: number
   total: number
   last_unix_ms: number | null
+  /** What had a copy then, as far as is known. */
+  covers: { rides: number; routes: number } | null
   /** Simulated rides are backed up too. */
   simulated: boolean
   /** Rides and routes come from the rider's other computers by themselves. */

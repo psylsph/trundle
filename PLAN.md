@@ -581,7 +581,14 @@ from Garmin's lists, so making the database again takes the zip. Imported rides 
 only Great Britain has, a power for every second, and a road of the map, and a power that
 was never measured must not read as 0 W. Trundle's own rides are
 to get a row too, with the stats (step 4): the lists still read every log whole, which hundreds of rides would
-make slow. `history/` is not backed up to Google Drive: the zip is its copy.
+make slow.
+
+`history/` is backed up with the rest, in bundles (`ride_record::bundle`): zips of about 32 MB of files
+each, with a list of the names and figures. A bundle never changes, so it is known by its sum as any
+other file is, and a table in `history.sqlite` says which rides are in which. Rides in no
+bundle that is in the cloud are sent, after what others sent has been fetched, so that two
+computers with the same zip from Garmin do not both send it. A second recording of a ride
+that is there already is left out on arrival too.
 
 **Looking at a ride.** Past Rides lists both kinds, by year, with where each is from. An
 imported ride opens in the summary screen with its map, and every ride gets a graph of heart
@@ -636,7 +643,7 @@ send rides out, and change again for the import.
 main store, so no service has to last. The first is built; the others are proposed, in order:
 - **Google Drive: a full backup** (step 1, out in 2.5.0). Simulated rides stay out unless asked
   for, and a tick box keeps rides and routes the same on each computer. Sign in once in the browser; after each ride, and
-  at each start, Trundle adds what is new to a Trundle Backup folder there: ride logs, history,
+  at each start, Trundle adds what is new to a Trundle Backup folder there: ride logs, imported rides,
   routes, settings and pavement corrections, never maps. Restore puts them back, on a new
   computer too. With the [`drive.file`](https://developers.google.com/workspace/drive/api/guides/api-specific-auth)
   scope Trundle sees only files it made, and Google does not class it as sensitive. A desktop app

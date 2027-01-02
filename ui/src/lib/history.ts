@@ -1,9 +1,8 @@
 /** Rides brought in from elsewhere, in words. */
+import { count } from './format'
 import type { Found, RideSummary } from './types'
 
 const year = (ms: number) => new Date(ms).getFullYear()
-const count = (n: number, one: string, many: string) =>
-  `${n.toLocaleString('en-GB')} ${n === 1 ? one : many}`
 
 /** What there is to bring in. */
 export function describeFound(f: Found): string {

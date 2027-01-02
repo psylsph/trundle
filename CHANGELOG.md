@@ -10,13 +10,19 @@ What each version of Trundle brought, newest first.
   Garmin sends when you ask for a copy of your data, or from FIT, TCX and GPX files. You see what is
   in them before anything is added, and importing again adds only what is new. Each ride opens in the
   Ride Summary with its figures and graphs, and its map if you have one of those roads. Everything is
-  read on your computer and sent nowhere.
+  read on your computer. With Backup on, they are copied to your own Google Drive with your other
+  rides, and appear on your other computers.
 - Past Rides are listed by year.
 - **Carry On with a route** from where you stopped last time, for a long one ridden over several
   days. When your last ride of a route ended part-way, the start screen and the Route Preview say how
   far you got and offer to start from there. It works for rides you have made already.
 - **Save for Later** when you import a route that needs a map: keep it now, and download its map
   and heights when you want to ride it.
+
+### Better
+
+- The Backup screen says how many rides and routes are in Google Drive.
+- A backup under way stops when you start a ride, and carries on after it.
 
 ## 2.7.0 (1 January 2027)
 

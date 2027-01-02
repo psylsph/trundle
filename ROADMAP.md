@@ -53,7 +53,8 @@ rides too. Each step gets its own yes:
   as the rider expected. Still to be seen for real: that, and Restore
 - Step 2, the import from Garmin: built 2027-01-02, not yet released. Tried on the rider's own copy:
   2,162 rides from 2019 on, in about 8 s, none unreadable, and none again the second time. The rider
-  has still to press the button. Imported rides are not backed up: the zip is their copy
+  has brought them in. They are backed up, and go to the other computers, in bundles (asked for
+  by the rider, 2027-01-02); still to be seen for real
 - Step 3: map and graphs in the Ride Summary: out in 2.7.0 for Trundle's own rides, ahead of
   step 2 as the rider asked (2027-01-01); not yet seen on the Windows computer. Imported rides have
   the same
