@@ -4,7 +4,7 @@ What to do next, in priority order, plus live status. The stable spec — what
 the app is, the decisions behind it, and how it is built — is in
 [PLAN.md](PLAN.md).
 
-Status as of 1 January 2027, version 2.7.0. What each version
+Status as of 2 January 2027, version 2.8.0. What each version
 brought is in [CHANGELOG.md](CHANGELOG.md).
 
 ## Where we are
@@ -51,14 +51,14 @@ rides too. Each step gets its own yes:
 - Step 1, backup to Google Drive and restore: out in 2.5.0. The rider's sign-in and first backup
   worked, and routes pass between two computers. Rides do the same by themselves from 2.6.1,
   as the rider expected. Still to be seen for real: that, and Restore
-- Step 2, the import from Garmin: built 2027-01-02, not yet released. Tried on the rider's own copy:
+- Step 2, the import from Garmin: out in 2.8.0. Tried on the rider's own copy:
   2,162 rides from 2019 on, in about 8 s, none unreadable, and none again the second time. The rider
   has brought them in. They are backed up, and go to the other computers, in bundles (asked for
   by the rider, 2027-01-02); still to be seen for real
 - Step 3: map and graphs in the Ride Summary: out in 2.7.0 for Trundle's own rides, ahead of
   step 2 as the rider asked (2027-01-01); not yet seen on the Windows computer. Imported rides have
   the same
-- Step 4, the Fitness screen: built 2027-01-02, not yet released. Load for every ride, Fitness, Fatigue and
+- Step 4, the Fitness screen: out in 2.8.0. Load for every ride, Fitness, Fatigue and
   Form, heart rate, and distance, time and climbing by month and year and added up. The rider left for
   later: a look ahead at Form, FTP over time, time in heart rate zones, best power by year
 - Step 5: ride a past ride again as a route; outdoor rides in Roads Ridden and Fill In the Map
@@ -233,7 +233,7 @@ routes directly (partners only, and its terms allow only its own export).
 | 9 | Real trainer: `FtmsTrainer` + `BtleLink`, reconnect/fade/auto-pause, feel slider | ✅ (Stage 3 gate met: 56-minute ride) |
 | 10 | v1: recorder + crash recovery, past rides + FIT, heart rate, summary, GPX, take me home, generated routes, friends/ghost | ✅ |
 | 11 | Stage B pitched map live; Stage C built and checked on Windows | ✅ |
-| 12 | Packaging: rename, data-dir migration, release installers | ✅ (v2.7.0) |
+| 12 | Packaging: rename, data-dir migration, release installers | ✅ (v2.8.0) |
 
 ## Validation record (Stage 0 spikes and real rides)
 

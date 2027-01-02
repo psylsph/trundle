@@ -3864,7 +3864,7 @@ dependencies = [
 
 [[package]]
 name = "ride-backup"
-version = "2.7.0"
+version = "2.8.0"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -3879,7 +3879,7 @@ dependencies = [
 
 [[package]]
 name = "ride-cli"
-version = "2.7.0"
+version = "2.8.0"
 dependencies = [
  "clap",
  "ride-core",
@@ -3894,7 +3894,7 @@ dependencies = [
 
 [[package]]
 name = "ride-core"
-version = "2.7.0"
+version = "2.8.0"
 dependencies = [
  "bincode",
  "proptest",
@@ -3906,7 +3906,7 @@ dependencies = [
 
 [[package]]
 name = "ride-data"
-version = "2.7.0"
+version = "2.8.0"
 dependencies = [
  "async-trait",
  "flate2",
@@ -3928,7 +3928,7 @@ dependencies = [
 
 [[package]]
 name = "ride-desktop"
-version = "2.7.0"
+version = "2.8.0"
 dependencies = [
  "bincode",
  "dirs 6.0.0",
@@ -3951,7 +3951,7 @@ dependencies = [
 
 [[package]]
 name = "ride-record"
-version = "2.7.0"
+version = "2.8.0"
 dependencies = [
  "chrono",
  "crc32fast",
@@ -3967,7 +3967,7 @@ dependencies = [
 
 [[package]]
 name = "ride-trainer"
-version = "2.7.0"
+version = "2.8.0"
 dependencies = [
  "btleplug",
  "rand 0.9.5",

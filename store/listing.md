@@ -1,4 +1,4 @@
-# Microsoft Store Listing (Version 2.7.0)
+# Microsoft Store Listing (Version 2.8.0)
 
 Each part matches a box on the Store listing page in Partner Center.
 
@@ -36,7 +36,7 @@ ANY SEASON, ANY WEATHER
 With Detailed Scenery, ride in spring, summer, autumn or winter, in sun, mist, rain or snow, from morning to dusk.
 
 TRAIN IF YOU WANT TO
-Hold Power (beta) keeps the trainer at a steady power instead of following the hills. After the ride, see where you went on the map, with graphs of your power, speed, heart rate and cadence, and your Weighted Power and Training Load.
+Hold Power (beta) keeps the trainer at a steady power instead of following the hills. After the ride, see where you went on the map, with graphs of your power, speed, heart rate and cadence, and your Weighted Power and Training Load. The Fitness screen follows your fitness, fatigue and form over the years, and you can bring in years of past rides from Garmin.
 
 MADE FOR YOUR LEGS
 Gradient Feel sets how much of each hill the trainer gives you, from none to all of it. Connect a Bluetooth heart rate strap to see your heart rate and zones as you ride.
