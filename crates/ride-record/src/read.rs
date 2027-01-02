@@ -45,7 +45,7 @@ fn first_message_kind(bytes: &[u8]) -> Option<u8> {
     let fields = message.get(6..6 + 3 * count)?;
     // Then the message itself, after a header of its own.
     let mut at = 6 + 3 * count + 1;
-    for field in fields.chunks_exact(3) {
+    for field in fields.as_chunks::<3>().0 {
         if field[0] == 0 {
             return message.get(at).copied();
         }
