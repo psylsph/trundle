@@ -39,7 +39,8 @@
     busy = true
     err = null
     try {
-      await saveRoute(route)
+      // One partly on the map was saved as it was opened.
+      if (route.gpx) await saveRoute(route)
       onSaved()
     } catch (e) {
       err = String(e)
@@ -66,8 +67,7 @@
     You start where the route starts. Your home and the map round it stay as they are. England only.
   </p>
   <p class="muted small" data-testid="map-later">
-    {route.gpx ? 'You can save the route now and' : 'The route is saved, so you can'} make its map when you want
-    to ride it.
+    Or save the route for later, and make its map when you want to ride it.
   </p>
   {#if progress}
     <Downloading {progress} />
@@ -80,9 +80,7 @@
   {/if}
   <div class="actions">
     <button class="ghost" onclick={onCancel} disabled={busy}>Cancel</button>
-    {#if route.gpx}
-      <button class="ghost" onclick={save} disabled={busy}>Save for Later</button>
-    {/if}
+    <button class="ghost" onclick={save} disabled={busy}>Save for Later</button>
     {#if route.preview}
       <button class="ghost" onclick={onAsItIs} disabled={busy}>Use the Part on My Map</button>
     {/if}

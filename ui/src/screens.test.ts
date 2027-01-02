@@ -634,19 +634,20 @@ describe('the ride button', () => {
 })
 
 describe('a route off the map', () => {
-  it('can be saved without downloading anything', async () => {
+  // None of Far is on the map; part of Edge is, so it is saved already.
+  it.each(['Far', 'Edge'])('can be kept without downloading anything: %s', async (name) => {
     const screen = await start()
     await fireEvent.click(screen.getByText('Routes'))
     const before = fetched.length
-    const file = new File(['<gpx/>'], 'Far.gpx')
+    const file = new File(['<gpx/>'], `${name}.gpx`)
     file.text = async () => '<gpx/>'
     await fireEvent.change(await screen.findByTestId('gpx-file'), { target: { files: [file] } })
     await screen.findByText('This Route Needs a Map')
-    expect(screen.getByTestId('map-later').textContent).toContain('You can save the route now')
     await fireEvent.click(screen.getByText('Save for Later'))
-    expect(await screen.findAllByText('Far')).toBeTruthy()
+    expect(await screen.findAllByText(name)).toBeTruthy()
     expect(screen.queryByText('This Route Needs a Map')).toBeNull()
     expect(fetched).toHaveLength(before)
+    expect(saved).toEqual([name])
     saved.length = 0
   })
 })
